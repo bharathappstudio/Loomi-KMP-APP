@@ -1,0 +1,206 @@
+# Behaviour:
+#   - push to main / manual run : builds everything, keeps files as job artifacts (30 days)
+#   - push a tag like v1.0.0    : builds everything, uploads to the Package Registry,
+#                                 and creates a GitLab Release with download links
+
+stages:
+  - build
+  - release
+
+workflow:
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v/
+    - if: $CI_COMMIT_BRANCH == "main"
+    - if: $CI_PIPELINE_SOURCE == "web"
+
+variables:
+  GRADLE_USER_HOME: "$CI_PROJECT_DIR/.gradle"
+  GRADLE_OPTS: "-Dorg.gradle.daemon=false"
+  PACKAGE_REGISTRY_URL: "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/loomi/${CI_COMMIT_TAG}"
+
+default:
+  cache:
+    key: "gradle-$CI_JOB_NAME"
+    paths:
+      - .gradle/caches
+      - .gradle/wrapper
+
+# ---------------------------------------------------------------------------
+# Shared script for Linux/macOS jobs: checksum every file in dist/ and,
+# on tag pipelines, upload them to the Generic Package Registry.
+# ---------------------------------------------------------------------------
+.unix_publish:
+  script:
+    - cd dist
+    - |
+      for f in *; do
+        if command -v sha256sum >/dev/null 2>&1; then
+          sha256sum "$f" > "$f.sha256"
+        else
+          shasum -a 256 "$f" > "$f.sha256"
+        fi
+      done
+    - cat *.sha256
+    - |
+      if [ -n "$CI_COMMIT_TAG" ]; then
+        for f in *; do
+          echo "Uploading $f"
+          curl --fail --header "JOB-TOKEN: $CI_JOB_TOKEN" --upload-file "$f" "$PACKAGE_REGISTRY_URL/$f"
+        done
+      fi
+    - cd ..
+
+# ---------------------------------------------------------------------------
+# Android APK
+# ---------------------------------------------------------------------------
+build-android:
+  stage: build
+  image: mingc/android-build-box:latest   # includes Android SDK; pin a version and check its JDK
+  script:
+    - chmod +x ./gradlew
+    - ./gradlew :app:assembleDebug
+    - mkdir -p dist
+    - cp app/build/outputs/apk/debug/app-debug.apk dist/Loomi-android-debug.apk
+    - !reference [.unix_publish, script]
+  artifacts:
+    paths:
+      - dist/
+    expire_in: 30 days
+
+# ---------------------------------------------------------------------------
+# Desktop: Linux (.deb)
+# ---------------------------------------------------------------------------
+build-desktop-linux:
+  stage: build
+  image: eclipse-temurin:17-jdk
+  before_script:
+    - apt-get update -qq && apt-get install -y -qq fakeroot binutils dpkg-dev curl
+  script:
+    - chmod +x ./gradlew
+    - ./gradlew :desktop:packageDeb --info
+    - mkdir -p dist
+    - cp desktop/build/compose/binaries/main/*/*.deb dist/Loomi-linux-amd64.deb
+    - !reference [.unix_publish, script]
+  artifacts:
+    paths:
+      - dist/
+    expire_in: 30 days
+
+# ---------------------------------------------------------------------------
+# Desktop: macOS (.dmg)
+# Needs a macOS runner (GitLab.com hosted macOS runners: Premium/Ultimate, beta).
+# Remove this job and its release link if you don't have one.
+# ---------------------------------------------------------------------------
+build-desktop-macos:
+  stage: build
+  tags:
+    - saas-macos-medium-m1
+  image: macos-14-xcode-15              # check docs.gitlab.com for current image names
+  before_script:
+    - brew install openjdk@17
+    - export JAVA_HOME="$(brew --prefix openjdk@17)/libexec/openjdk.jdk/Contents/Home"
+    - export PATH="$JAVA_HOME/bin:$PATH"
+    - java -version
+  script:
+    - chmod +x ./gradlew
+    - ./gradlew :desktop:packageDmg --info
+    - mkdir -p dist
+    - cp desktop/build/compose/binaries/main/*/*.dmg dist/Loomi-macos.dmg
+    - !reference [.unix_publish, script]
+  artifacts:
+    paths:
+      - dist/
+    expire_in: 30 days
+
+# ---------------------------------------------------------------------------
+# Desktop: Windows (.exe + .msi)
+# Needs a Windows runner (GitLab.com hosted Windows runners, beta; PowerShell shell).
+# Remove this job and its release links if you don't have one.
+# ---------------------------------------------------------------------------
+build-desktop-windows:
+  stage: build
+  tags:
+    - saas-windows-medium-amd64
+  before_script:
+    - choco install temurin17 wixtoolset -y --no-progress
+    - |
+      $env:JAVA_HOME = (Get-ChildItem "C:\Program Files\Eclipse Adoptium" -Directory | Where-Object Name -like "jdk-17*" | Select-Object -First 1).FullName
+      $env:PATH = "$env:JAVA_HOME\bin;$env:PATH"
+      $wix = (Get-ChildItem "C:\Program Files (x86)" -Directory | Where-Object Name -like "WiX Toolset*" | Select-Object -First 1).FullName
+      $env:PATH = "$wix\bin;$env:PATH"
+      java -version
+  script:
+    - .\gradlew.bat :desktop:packageExe :desktop:packageMsi --info
+    - |
+      New-Item -ItemType Directory -Force dist | Out-Null
+      Copy-Item desktop/build/compose/binaries/main/exe/*.exe dist/Loomi-windows.exe
+      Copy-Item desktop/build/compose/binaries/main/msi/*.msi dist/Loomi-windows.msi
+      (Get-ChildItem dist) | ForEach-Object {
+        $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
+        "$hash  $($_.Name)" | Out-File -Encoding ascii "$($_.FullName).sha256"
+      }
+      Get-Content dist/*.sha256
+    - |
+      if ($env:CI_COMMIT_TAG) {
+        (Get-ChildItem dist) | ForEach-Object {
+          Write-Host "Uploading $($_.Name)"
+          curl.exe --fail --header "JOB-TOKEN: $env:CI_JOB_TOKEN" --upload-file $_.FullName "$env:PACKAGE_REGISTRY_URL/$($_.Name)"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+        }
+      }
+  artifacts:
+    paths:
+      - dist/
+    expire_in: 30 days
+
+# ---------------------------------------------------------------------------
+# Create the GitLab Release (tags only) and link the uploaded files
+# ---------------------------------------------------------------------------
+release:
+  stage: release
+  image: registry.gitlab.com/gitlab-org/cli:latest
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v/
+  needs:
+    - build-android
+    - build-desktop-linux
+    - build-desktop-macos
+    - build-desktop-windows
+  script:
+    - echo "Creating release $CI_COMMIT_TAG"
+  release:
+    tag_name: $CI_COMMIT_TAG
+    name: "Loomi $CI_COMMIT_TAG"
+    description: "Automated release of Loomi $CI_COMMIT_TAG"
+    assets:
+      links:
+        - name: "Android APK (debug)"
+          url: "${PACKAGE_REGISTRY_URL}/Loomi-android-debug.apk"
+          link_type: package
+        - name: "Android APK SHA-256"
+          url: "${PACKAGE_REGISTRY_URL}/Loomi-android-debug.apk.sha256"
+          link_type: other
+        - name: "Linux .deb"
+          url: "${PACKAGE_REGISTRY_URL}/Loomi-linux-amd64.deb"
+          link_type: package
+        - name: "Linux .deb SHA-256"
+          url: "${PACKAGE_REGISTRY_URL}/Loomi-linux-amd64.deb.sha256"
+          link_type: other
+        - name: "macOS .dmg"
+          url: "${PACKAGE_REGISTRY_URL}/Loomi-macos.dmg"
+          link_type: package
+        - name: "macOS .dmg SHA-256"
+          url: "${PACKAGE_REGISTRY_URL}/Loomi-macos.dmg.sha256"
+          link_type: other
+        - name: "Windows .exe"
+          url: "${PACKAGE_REGISTRY_URL}/Loomi-windows.exe"
+          link_type: package
+        - name: "Windows .exe SHA-256"
+          URL: "${PACKAGE_REGISTRY_URL}/Loomi-windows.exe.sha256"
+          link_type: other
+        - name: "Windows .msi"
+          url: "${PACKAGE_REGISTRY_URL}/Loomi-windows.msi"
+          link_type: package
+        - name: "Windows .msi SHA-256"
+          url: "${PACKAGE_REGISTRY_URL}/Loomi-windows.msi.sha256"
+          link_type: other
