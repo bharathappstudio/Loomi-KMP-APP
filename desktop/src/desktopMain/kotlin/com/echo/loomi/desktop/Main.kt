@@ -2,6 +2,7 @@ package com.echo.loomi.desktop
 
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowPosition
@@ -95,6 +96,7 @@ fun startApp() = application {
             exitApplication()
         },
         title = "LOOMI",
+        icon = painterResource("icon.png"),
         state = rememberWindowState(
             position = WindowPosition(Alignment.Center),
             width = 1100.dp, 

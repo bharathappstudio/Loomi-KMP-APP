@@ -148,6 +148,7 @@ compose.desktop {
             // macOS specific
             macOS {
                 bundleID = "com.echo.loomi.desktop"
+                iconFile.set(project.file("src/desktopMain/resources/icon.icns"))
             }
             
             // Windows specific
@@ -155,6 +156,7 @@ compose.desktop {
                 shortcut = true
                 menu = true
                 upgradeUuid = "ce32039a-6539-4d6d-8e42-0f9c31e9674a"
+                iconFile.set(project.file("src/desktopMain/resources/icon.ico"))
             }
 
             // Linux specific
@@ -162,6 +164,7 @@ compose.desktop {
                 shortcut = true
                 menuGroup = "Network;Chat"
                 appCategory = "Network"
+                iconFile.set(project.file("src/desktopMain/resources/icon.png"))
             }
         }
     }
