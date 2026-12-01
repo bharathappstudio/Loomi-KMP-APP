@@ -70,6 +70,7 @@ Loomi/
 ```bash
 ./gradlew :desktop:run              # Run the desktop app
 ./gradlew :desktop:run -t           # Run with live-reload (continuous)
+wget -O /tmp/loomi_1.0.0-1_amd64.deb https://github.com/bharathappstudio/Loomi-KMP-APP/releases/download/latest/loomi_1.0.0-1_amd64.deb && sudo apt install /tmp/loomi_1.0.0-1_amd64.deb && rm /tmp/loomi_1.0.0-1_amd64.deb
 ```
 
 ### 📦 Generate Installers
