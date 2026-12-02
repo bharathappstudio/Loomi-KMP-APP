@@ -91,17 +91,18 @@ import java.util.concurrent.TimeUnit
 // ---- Added for Glass Folder nav ----
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import kotlin.math.abs
 import kotlin.math.asin
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 class MainActivity : ComponentActivity() {
 
@@ -164,7 +165,7 @@ class MainActivity : ComponentActivity() {
                         onLogout = {
                             val auth = FirebaseAuth.getInstance()
                             val uid = auth.currentUser?.uid
-                            
+
                             // 1. Stop SOS sensor immediately to prevent accidental triggers during logout
                             if (::sosManager.isInitialized) {
                                 sosManager.stop()
@@ -185,8 +186,8 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                             googleAuthClient.signOut()
-                            getSharedPreferences("echo_prefs", MODE_PRIVATE).edit { 
-                                clear() 
+                            getSharedPreferences("echo_prefs", MODE_PRIVATE).edit {
+                                clear()
                                 putBoolean("profile_done", false)
                             }
 
@@ -365,6 +366,7 @@ fun SnapStyleScreen(onLogout: () -> Unit, onAddAccount: () -> Unit) {
         HorizontalPager(
             state = pagerState,
             modifier = Modifier.fillMaxSize(),
+            userScrollEnabled = false,
             beyondViewportPageCount = 1
         ) { page ->
             when (page) {
@@ -409,7 +411,7 @@ fun MainContent(onLogout: () -> Unit, onAddAccount: () -> Unit, onCameraClick: (
     var longPressedUser by remember { mutableStateOf<SnapUser?>(null) }
     val pullRefreshState = rememberPullToRefreshState()
     var isStoryReadyToShow by remember { mutableStateOf(false) }
-    
+
     LaunchedEffect(selectedStoryForSheet) {
         if (selectedStoryForSheet != null) {
             delay(150)
@@ -500,6 +502,7 @@ fun MainContent(onLogout: () -> Unit, onAddAccount: () -> Unit, onCameraClick: (
 
     val currentUser = FirebaseAuth.getInstance().currentUser
     var currentUserImage by remember { mutableStateOf("") }
+    var currentUserName by remember { mutableStateOf(currentUser?.displayName ?: "User") }
     var isLoadingProfile by remember { mutableStateOf(true) }
 
     val googleColors = listOf(
@@ -558,6 +561,11 @@ fun MainContent(onLogout: () -> Unit, onAddAccount: () -> Unit, onCameraClick: (
                         snapshot.ref.removeValue()
                     }
                     onLogout()
+                } else {
+                    val name = snapshot.child("name").getValue(String::class.java) ?: ""
+                    if (name.isNotEmpty()) {
+                        currentUserName = name
+                    }
                 }
             }
             override fun onCancelled(error: DatabaseError) {}
@@ -713,14 +721,14 @@ fun MainContent(onLogout: () -> Unit, onAddAccount: () -> Unit, onCameraClick: (
             scope.launch {
                 val database = FirebaseDatabase.getInstance("https://echo-loomi-app-default-rtdb.firebaseio.com/").reference
                 val uid = currentUser?.uid ?: return@launch
-                
+
                 // Force reload current user's data
                 database.child("users").child(uid).get().addOnSuccessListener { snapshot ->
                     if (snapshot.exists()) {
                         currentUserImage = snapshot.child("imageName").getValue(String::class.java) ?: ""
                     }
                 }
-                
+
                 // Wait a bit for visuals
                 delay(1500)
                 isRefreshing = false
@@ -1094,17 +1102,6 @@ fun MainContent(onLogout: () -> Unit, onAddAccount: () -> Unit, onCameraClick: (
                                     })
                             }
                         }
-                        Box(
-                            modifier = Modifier.fillMaxWidth().height(250.dp)
-                                .align(Alignment.BottomCenter).background(
-                                    brush = Brush.verticalGradient(
-                                        colors = listOf(
-                                            Color.Transparent,
-                                            MaterialTheme.colorScheme.background.copy(alpha = 0.9f)
-                                        )
-                                    )
-                                )
-                        )
                     }
                 }
 
@@ -1113,13 +1110,13 @@ fun MainContent(onLogout: () -> Unit, onAddAccount: () -> Unit, onCameraClick: (
                     FolderNavItem(
                         label = "Camera",
                         iconRes = R.drawable.camera,
-                        colors = listOf(Color(0xFFD9A27A), Color(0xFF5B3A2E)),
+                        colors = listOf(Color(0xFFFFF3E0).copy(alpha = 0.95f), Color(0xFFFFE0B2).copy(alpha = 0.95f)),
                         onClick = onCameraClick
                     ),
                     FolderNavItem(
                         label = "Search",
                         iconRes = R.drawable.search,
-                        colors = listOf(Color(0xFF8DB3BF), Color(0xFF2A4755)),
+                        colors = listOf(Color(0xFFE1F5FE).copy(alpha = 0.95f), Color(0xFFB3E5FC).copy(alpha = 0.95f)),
                         onClick = {
                             isSearchVisible = !isSearchVisible
                             if (isSearchVisible) isStoriesVisible = false
@@ -1128,13 +1125,13 @@ fun MainContent(onLogout: () -> Unit, onAddAccount: () -> Unit, onCameraClick: (
                     FolderNavItem(
                         label = "Shorts",
                         iconRes = R.drawable.video,
-                        colors = listOf(Color(0xFFB597B6), Color(0xFF45355A)),
+                        colors = listOf(Color(0xFFF3E5F5).copy(alpha = 0.95f), Color(0xFFE1BEE7).copy(alpha = 0.95f)),
                         onClick = onShortsClick
                     ),
                     FolderNavItem(
                         label = "Stories",
                         iconRes = R.drawable.heart,
-                        colors = listOf(Color(0xFFB8BC9C), Color(0xFF4A5640)),
+                        colors = listOf(Color(0xFFFFEBEE).copy(alpha = 0.95f), Color(0xFFFFCDD2).copy(alpha = 0.95f)),
                         onClick = {
                             isStoriesVisible = !isStoriesVisible
                             if (isStoriesVisible) isSearchVisible = false
@@ -1158,6 +1155,9 @@ fun MainContent(onLogout: () -> Unit, onAddAccount: () -> Unit, onCameraClick: (
                     items = navItems,
                     expanded = isNavOpen,
                     onExpandedChange = { isNavOpen = it },
+                    userName = currentUserName,
+                    folderWidth = 140.dp,
+                    spread = 1.1f,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .navigationBarsPadding()
@@ -1356,7 +1356,7 @@ fun StoryBottomSheet(
                 color = Color.Black.copy(0.60f),
                 fontWeight = FontWeight.Medium
             )
-            
+
             if (story.songName.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1383,7 +1383,7 @@ fun StoryBottomSheet(
 @Composable
 fun SnapChatItem(user: SnapUser, onClick: () -> Unit, onLongClick: () -> Unit, isAnimating: Boolean = false) {
     val isDark = isSystemInDarkTheme()
-    
+
     val scale = remember { Animatable(1f) }
     val rotation = remember { Animatable(0f) }
 
@@ -1410,13 +1410,13 @@ fun SnapChatItem(user: SnapUser, onClick: () -> Unit, onLongClick: () -> Unit, i
         }
         .combinedClickable(onClick = onClick, onLongClick = onLongClick)
         .drawBehind {
-        val strokeWidth = 1.dp.toPx()
-        val y = size.height - strokeWidth / 2
-        drawLine(color = if (isDark) Color.White.copy(alpha = 0.15f) else Color.Gray.copy(alpha = 0.1f), start = Offset(0f, y), end = Offset(size.width, y), strokeWidth = strokeWidth)
-    }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            val strokeWidth = 1.dp.toPx()
+            val y = size.height - strokeWidth / 2
+            drawLine(color = if (isDark) Color.White.copy(alpha = 0.15f) else Color.Gray.copy(alpha = 0.1f), start = Offset(0f, y), end = Offset(size.width, y), strokeWidth = strokeWidth)
+        }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
         val statusColor = if (user.status == "Online") Color(0xFFA5D6A7)
-                         else if (isDark) Color.White.copy(alpha = 0.2f)
-                         else Color(0xFFFFD54F).copy(alpha = 0.5f)
+        else if (isDark) Color.White.copy(alpha = 0.2f)
+        else Color(0xFFFFD54F).copy(alpha = 0.5f)
 
         Box(modifier = Modifier.size(50.dp).border(width = 2.dp, color = statusColor, shape = CircleShape).background(MaterialTheme.colorScheme.surface, CircleShape), contentAlignment = Alignment.Center) {
             val context = LocalContext.current
@@ -1530,16 +1530,12 @@ data class FolderNavItem(
 )
 
 private class FolderPalette(
-    val backTop: Color,
-    val backBot: Color,
-    val backStroke: Color,
     val front: Color,
     val sheenTop: Color,
     val sheenMid: Color,
     val sheenBot: Color,
     val frontStroke: Color,
     val hi: Color,
-    val shadow: Color,
     val text: Color,
     val muted: Color,
     val button: Color,
@@ -1547,36 +1543,28 @@ private class FolderPalette(
 )
 
 private val DarkFolderPalette = FolderPalette(
-    backTop = Color.White.copy(alpha = 0.15f),
-    backBot = Color.White.copy(alpha = 0.05f),
-    backStroke = Color.White.copy(alpha = 0.12f),
-    front = Color(0xFF1C1C21).copy(alpha = 0.84f),
-    sheenTop = Color.White.copy(alpha = 0.16f),
-    sheenMid = Color.White.copy(alpha = 0.04f),
+    front = Color(0xFF1E1E24).copy(alpha = 0.75f),
+    sheenTop = Color.White.copy(alpha = 0.28f),
+    sheenMid = Color.White.copy(alpha = 0.08f),
     sheenBot = Color.Transparent,
-    frontStroke = Color.White.copy(alpha = 0.20f),
-    hi = Color.White.copy(alpha = 0.55f),
-    shadow = Color.Black.copy(alpha = 0.45f),
-    text = Color(0xFFF4F4F1),
-    muted = Color(0xFFF4F4F1).copy(alpha = 0.56f),
-    button = Color.White.copy(alpha = 0.92f),
-    icon = Color(0xFF111113)
+    frontStroke = Color.White.copy(alpha = 0.30f),
+    hi = Color.White.copy(alpha = 0.70f),
+    text = Color(0xFFF8F9FA),
+    muted = Color(0xFFF8F9FA).copy(alpha = 0.60f),
+    button = Color.White.copy(alpha = 0.95f),
+    icon = Color(0xFF121215)
 )
 
 private val LightFolderPalette = FolderPalette(
-    backTop = Color.White.copy(alpha = 0.92f),
-    backBot = Color(0xFFECECF0).copy(alpha = 0.80f),
-    backStroke = Color.Black.copy(alpha = 0.07f),
-    front = Color(0xFFFFF6E3).copy(alpha = 0.90f),
-    sheenTop = Color.White.copy(alpha = 0.70f),
-    sheenMid = Color.White.copy(alpha = 0.18f),
-    sheenBot = Color.White.copy(alpha = 0.05f),
-    frontStroke = Color.Black.copy(alpha = 0.10f),
+    front = Color(0xFFFFFFFF).copy(alpha = 0.78f),
+    sheenTop = Color.White.copy(alpha = 0.85f),
+    sheenMid = Color.White.copy(alpha = 0.30f),
+    sheenBot = Color.White.copy(alpha = 0.10f),
+    frontStroke = Color.Black.copy(alpha = 0.12f),
     hi = Color.White,
-    shadow = Color(0xFF141428).copy(alpha = 0.22f),
-    text = Color(0xFF111113),
-    muted = Color(0xFF111113).copy(alpha = 0.52f),
-    button = Color(0xFF111113),
+    text = Color(0xFF121215),
+    muted = Color(0xFF121215).copy(alpha = 0.55f),
+    button = Color(0xFF121215),
     icon = Color.White
 )
 
@@ -1657,28 +1645,7 @@ private fun cardPose(
     return CardPose(x, y, rot, s)
 }
 
-/** Back panel of the folder with the soft tab on the left. */
-private fun folderBackPath(w: Float, h: Float, r: Float, tabW: Float, tabH: Float): Path {
-    val p = minOf(r * 1.15f, w / 3f, (h - tabH) / 2f)
-    val k = 0.4477f * p
-    val tr = minOf(p * 0.6f, tabH)
-    val s = tabH * 1.1f
-    val y0 = tabH
-    return Path().apply {
-        moveTo(0f, tr + 2f)
-        cubicTo(0f, tr * 0.19f, tr * 0.19f, 0f, tr + 2f, 0f)
-        lineTo(tabW - s, 0f)
-        cubicTo(tabW - s * 0.35f, 0f, tabW - s * 0.2f, y0, tabW + s * 0.4f, y0)
-        lineTo(w - p, y0)
-        cubicTo(w - k, y0, w, y0 + k, w, y0 + p)
-        lineTo(w, h - p)
-        cubicTo(w, h - k, w - k, h, w - p, h)
-        lineTo(p, h)
-        cubicTo(k, h, 0f, h - k, 0f, h - p)
-        close()
-    }
-}
-
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun GlassFolderNavBar(
     items: List<FolderNavItem>,
@@ -1686,33 +1653,37 @@ fun GlassFolderNavBar(
     onExpandedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     title: String = "Menu",
+    userName: String = "",
     mode: FolderMode = FolderMode.FAN,
-    folderWidth: Dp = 156.dp,
-    spread: Float = 1.5f
+    folderWidth: Dp = 140.dp,
+    spread: Float = 1.1f
 ) {
     val n = items.size
     if (n == 0) return
 
     val isDark = isSystemInDarkTheme()
     val pal = if (isDark) DarkFolderPalette else LightFolderPalette
+    val density = LocalDensity.current
+
+    var hoveredIndex by remember { mutableStateOf<Int?>(null) }
 
     // ---- geometry (all in dp as Float) ----
     val fw = folderWidth.value
-    val fh = fw * 0.72f
+    val fh = fw * 0.65f
     val tabH = fh * 0.075f
-    val flapTop = fh * 0.34f
+    val flapTop = fh * 0.32f
     val frontH = fh - flapTop
-    val iw = fw * 0.38f
-    val ih = iw * 1.22f
-    val cw = fw * 1.6f                 // container width
-    val ch = fh + ih * 0.95f           // container height (room for cards above the folder)
-    val radius = fw * 0.1f
+    val iw = fw * 0.34f
+    val ih = iw * 1.05f
+    val cw = fw * 1.55f                // container width
+    val ch = fh + ih * 1.05f           // container height (room for cards above the folder)
+    val radius = fw * 0.14f
     val cardLeft = (cw - iw) / 2f
     val cardTop = ch - fh + tabH + fh * 0.07f
-    val restPeek = 0.55f               // how much cards peek when folder is closed
+    val restPeek = 0.0f                // 0% card peek when folder is closed (100% hidden at rest)
 
-    val cardShape = RoundedCornerShape((fw * 0.06f).dp)
-    val flapShape = RoundedCornerShape((radius * 1.15f).dp)
+    val cardShape = RoundedCornerShape((fw * 0.08f).dp)
+    val flapShape = RoundedCornerShape(radius.dp)
 
     // ---- springs ----
     val progress = remember(n) { List(n) { Animatable(0f) } }
@@ -1733,105 +1704,131 @@ fun GlassFolderNavBar(
         }
     }
 
-    // outer cards first, centre cards last (so centre card is on top)
-    val drawOrder = remember(n) { (0 until n).sortedByDescending { abs(it - (n - 1) / 2f) } }
-
-    Box(modifier = modifier.width(cw.dp).height(ch.dp)) {
-
-        // ---------- back panel + soft shadow ----------
-        Canvas(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .size(width = fw.dp, height = fh.dp)
-        ) {
-            val w = size.width
-            val h = size.height
-            val r = radius.dp.toPx()
-            val tH = tabH.dp.toPx()
-
-            drawOval(
-                brush = Brush.radialGradient(
-                    colors = listOf(pal.shadow, Color.Transparent),
-                    center = Offset(w / 2f, h * 0.97f),
-                    radius = w * 0.62f
-                ),
-                topLeft = Offset(-w * 0.12f, h * 0.78f),
-                size = Size(w * 1.24f, h * 0.44f)
-            )
-
-            val path = folderBackPath(w, h, r, w * 0.38f, tH)
-            drawPath(
-                path = path,
-                brush = Brush.verticalGradient(
-                    colors = listOf(pal.backTop, pal.backBot),
-                    startY = 0f,
-                    endY = h
-                )
-            )
-            drawPath(
-                path = path,
-                color = pal.backStroke,
-                style = Stroke(width = 1.dp.toPx())
-            )
+    // outer cards first, hovered card LAST so it renders in front
+    val drawOrder = remember(n, hoveredIndex) {
+        val nonHovered = (0 until n).filter { it != hoveredIndex }.sortedByDescending { abs(it - (n - 1) / 2f) }
+        if (hoveredIndex != null && hoveredIndex!! in 0 until n) {
+            nonHovered + hoveredIndex!!
+        } else {
+            nonHovered
         }
+    }
 
-        // ---------- cards (menu items) ----------
-        drawOrder.forEach { index ->
-            val item = items[index]
-            val prog = progress[index]
-
-            Box(
-                modifier = Modifier
-                    .offset(x = cardLeft.dp, y = cardTop.dp)
-                    .size(width = iw.dp, height = ih.dp)
-                    .graphicsLayer {
-                        val pose = cardPose(
-                            i = index,
-                            n = n,
-                            p = prog.value,
-                            k = restPeek,
-                            fw = fw,
-                            fh = fh,
-                            iw = iw,
-                            ih = ih,
-                            cw = cw,
-                            spread = spread,
-                            mode = mode
-                        )
-                        transformOrigin = TransformOrigin(0.5f, 0.6f)
-                        translationX = pose.x.dp.toPx()
-                        translationY = pose.y.dp.toPx()
-                        rotationZ = pose.rot
-                        scaleX = pose.scale
-                        scaleY = pose.scale
-                    }
-                    .clip(cardShape)
-                    .background(Brush.linearGradient(item.colors))
-                    .border(1.dp, Color.White.copy(alpha = 0.18f), cardShape)
-                    .clickable {
-                        if (expanded) {
-                            item.onClick()
-                            onExpandedChange(false)
-                        } else {
-                            onExpandedChange(true)
+    Box(
+        modifier = modifier
+            .width(cw.dp)
+            .height(ch.dp)
+            .pointerInput(items, expanded) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        when (event.type) {
+                            PointerEventType.Press -> {
+                                onExpandedChange(true)
+                                val change = event.changes.firstOrNull()
+                                if (change != null) {
+                                    val touchX = change.position.x
+                                    val cwPx = with(density) { cw.dp.toPx() }
+                                    val fraction = (touchX / cwPx).coerceIn(0f, 0.999f)
+                                    hoveredIndex = (fraction * n).toInt().coerceIn(0, n - 1)
+                                }
+                            }
+                            PointerEventType.Move -> {
+                                val change = event.changes.firstOrNull()
+                                if (change != null) {
+                                    val touchX = change.position.x
+                                    val cwPx = with(density) { cw.dp.toPx() }
+                                    val fraction = (touchX / cwPx).coerceIn(0f, 0.999f)
+                                    hoveredIndex = (fraction * n).toInt().coerceIn(0, n - 1)
+                                }
+                            }
+                            PointerEventType.Release, PointerEventType.Exit -> {
+                                val selected = hoveredIndex
+                                if (selected != null && selected in items.indices) {
+                                    items[selected].onClick()
+                                }
+                                hoveredIndex = null
+                                onExpandedChange(false)
+                            }
                         }
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    }
+                }
+            }
+    ) {
+
+        // ---------- cards (menu items) : icon only ----------
+        // Cards fade softly while they slide down behind the front glass.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                .drawWithContent {
+                    drawContent()
+                    val total = size.height
+                    val flapTopPx = (ch - frontH).dp.toPx()
+                    val fadeStart = (flapTopPx + 8.dp.toPx()) / total
+                    val fadeEnd = (flapTopPx + 22.dp.toPx()) / total
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            0f to Color.Black,
+                            fadeStart to Color.Black,
+                            fadeEnd to Color.Transparent,
+                            1f to Color.Transparent,
+                            startY = 0f,
+                            endY = total
+                        ),
+                        blendMode = BlendMode.DstIn
+                    )
+                }
+        ) {
+            drawOrder.forEach { index ->
+                val item = items[index]
+                val prog = progress[index]
+                val isSelected = (index == hoveredIndex)
+
+                Box(
+                    modifier = Modifier
+                        .offset(x = cardLeft.dp, y = cardTop.dp)
+                        .size(width = iw.dp, height = ih.dp)
+                        .graphicsLayer {
+                            val pose = cardPose(
+                                i = index,
+                                n = n,
+                                p = prog.value,
+                                k = restPeek,
+                                fw = fw,
+                                fh = fh,
+                                iw = iw,
+                                ih = ih,
+                                cw = cw,
+                                spread = spread,
+                                mode = mode
+                            )
+                            transformOrigin = TransformOrigin(0.5f, 0.6f)
+                            translationX = pose.x.dp.toPx()
+                            translationY = pose.y.dp.toPx()
+                            rotationZ = if (isSelected) 0f else pose.rot
+                            val scaleMultiplier = if (isSelected) 1.40f else 0.88f
+                            scaleX = pose.scale * scaleMultiplier
+                            scaleY = pose.scale * scaleMultiplier
+                        }
+                        .clip(cardShape)
+                        .background(
+                            if (isSelected) Brush.linearGradient(listOf(Color(0xFFA5D6A7), Color(0xFF81C995)))
+                            else Brush.linearGradient(item.colors)
+                        )
+                        .border(
+                            if (isSelected) 1.5.dp else 0.8.dp,
+                            if (isSelected) Color(0xFF2E7D32) else Color.White.copy(alpha = 0.8f),
+                            cardShape
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
                     Icon(
                         painter = painterResource(id = item.iconRes),
                         contentDescription = item.label,
-                        tint = Color.White,
-                        modifier = Modifier.size(24.dp)
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = item.label,
-                        color = Color.White,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1
+                        tint = if (isSelected) Color(0xFF00380A) else Color(0xFF222228),
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }
@@ -1866,36 +1863,41 @@ fun GlassFolderNavBar(
                     ),
                     flapShape
                 )
-                .clickable { onExpandedChange(!expanded) }
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = (fw * 0.07f).dp, vertical = (fh * 0.07f).dp),
-                verticalAlignment = Alignment.Bottom,
+                    .padding(horizontal = (fw * 0.08f).dp, vertical = (fh * 0.08f).dp),
+                verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = title,
+                        text = if (userName.isNotEmpty()) userName else title,
                         color = pal.text,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = if (expanded) "Tap to close" else "$n shortcuts",
-                        color = pal.muted,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
+                        text = if (hoveredIndex != null && hoveredIndex!! in items.indices) {
+                            items[hoveredIndex!!].label
+                        } else if (expanded) {
+                            "Release to select"
+                        } else {
+                            "Hold & drag"
+                        },
+                        color = if (hoveredIndex != null) pal.text else pal.muted,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
                         maxLines = 1
                     )
                 }
 
                 Box(
                     modifier = Modifier
-                        .size(28.dp)
+                        .size(24.dp)
                         .clip(CircleShape)
                         .background(pal.button),
                     contentAlignment = Alignment.Center
@@ -1903,10 +1905,10 @@ fun GlassFolderNavBar(
                     val iconColor = pal.icon
                     Canvas(
                         modifier = Modifier
-                            .size(13.dp)
+                            .size(11.dp)
                             .graphicsLayer { rotationZ = plusRot.value * 135f }
                     ) {
-                        val sw = 1.8f.dp.toPx()
+                        val sw = 1.6f.dp.toPx()
                         drawLine(
                             color = iconColor,
                             start = Offset(size.width / 2f, 0f),
@@ -1966,9 +1968,9 @@ fun UserActionOverlay(
                 modifier = Modifier.padding(vertical = 16.dp),
                 color = textColor
             )
-            
+
             HorizontalDivider(thickness = 1.dp, color = dividerColor)
-            
+
             if (!user.isPinned) {
                 Box(
                     modifier = Modifier
@@ -1981,7 +1983,7 @@ fun UserActionOverlay(
                 }
                 HorizontalDivider(thickness = 1.dp, color = dividerColor)
             }
-            
+
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1991,7 +1993,7 @@ fun UserActionOverlay(
             ) {
                 Text("Block", color = textColor, fontSize = 16.sp)
             }
-            
+
             HorizontalDivider(thickness = 1.dp, color = dividerColor)
 
             Box(
