@@ -1,26 +1,49 @@
 package com.echo.loomi
 
+import android.content.Context
 import android.content.Intent
-import android.os.Bundle
 import android.os.Build
+import android.os.Bundle
+import android.os.Environment
+import android.os.PowerManager
+import android.provider.Settings
+import android.util.Log
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
-import androidx.compose.animation.*
-import androidx.compose.animation.core.*
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -28,65 +51,80 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.*
-import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.LoadingIndicator
-import androidx.compose.material3.pulltorefresh.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ChatBubble
+import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.outlined.PhotoCamera
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.core.content.edit
-import android.widget.Toast
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.messaging.FirebaseMessaging
-import com.google.firebase.database.DataSnapshot
-import com.google.firebase.database.DatabaseError
-import com.google.firebase.database.FirebaseDatabase
-import com.google.firebase.database.ServerValue
-import com.google.firebase.database.ValueEventListener
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.zIndex
+import androidx.core.content.edit
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowCompat
-import android.media.AudioAttributes
-import android.media.MediaPlayer
-import android.text.format.DateUtils
-import android.util.Base64
-import android.graphics.BitmapFactory
-import androidx.compose.ui.graphics.asImageBitmap
 import coil.compose.AsyncImage
-import coil.request.ImageRequest
 import com.echo.loomi.ui.theme.LoomiTheme
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.database.DataSnapshot
+import com.google.firebase.database.DatabaseError
+import com.google.firebase.database.FirebaseDatabase
+import com.google.firebase.database.ServerValue
+import com.google.firebase.database.ValueEventListener
+import com.google.firebase.messaging.FirebaseMessaging
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import java.net.URL
-import java.net.HttpURLConnection
-import android.util.Log
-import android.os.Environment
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.concurrent.TimeUnit
+
+private const val DB_URL = "https://echo-loomi-app-default-rtdb.firebaseio.com/"
 
 class MainActivity : ComponentActivity() {
 
@@ -96,9 +134,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         try {
-            // Must be set before any other database usage
-            FirebaseDatabase.getInstance("https://echo-loomi-app-default-rtdb.firebaseio.com/").setPersistenceEnabled(false)
-        } catch (ignored: Exception) {}
+            FirebaseDatabase.getInstance(DB_URL).setPersistenceEnabled(false)
+        } catch (_: Exception) {
+        }
 
         installSplashScreen()
         super.onCreate(savedInstanceState)
@@ -140,7 +178,11 @@ class MainActivity : ComponentActivity() {
                     label = "sos_blur"
                 )
 
-                Box(modifier = Modifier.fillMaxSize().blur(blurValue)) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .blur(blurValue)
+                ) {
                     LaunchedEffect(Unit) {
                         KeepAliveWorker.schedule(applicationContext)
                         checkBatteryOptimizations()
@@ -149,19 +191,16 @@ class MainActivity : ComponentActivity() {
                         onLogout = {
                             val auth = FirebaseAuth.getInstance()
                             val uid = auth.currentUser?.uid
-                            
-                            // 1. Stop SOS sensor immediately to prevent accidental triggers during logout
+
                             if (::sosManager.isInitialized) {
                                 sosManager.stop()
                             }
 
-                            // 2. Stop the background service immediately
                             val serviceIntent = Intent(this@MainActivity, MessageListenerService::class.java)
                             stopService(serviceIntent)
 
                             if (uid != null) {
-                                val database = FirebaseDatabase.getInstance("https://echo-loomi-app-default-rtdb.firebaseio.com/").reference
-                                // Only update status if user already exists to avoid ghost users
+                                val database = FirebaseDatabase.getInstance(DB_URL).reference
                                 database.child("users").child(uid).child("name").get().addOnSuccessListener { s ->
                                     if (s.exists()) {
                                         database.child("users").child(uid).child("status").setValue("Offline")
@@ -169,9 +208,10 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                             }
+
                             googleAuthClient.signOut()
-                            getSharedPreferences("echo_prefs", MODE_PRIVATE).edit { 
-                                clear() 
+                            getSharedPreferences("echo_prefs", MODE_PRIVATE).edit {
+                                clear()
                                 putBoolean("profile_done", false)
                             }
 
@@ -202,11 +242,6 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        try {
-            // Disabled persistence to prevent ghost user loops and stale presence data
-            FirebaseDatabase.getInstance("https://echo-loomi-app-default-rtdb.firebaseio.com/").setPersistenceEnabled(false)
-        } catch (ignored: Exception) {}
-
         googleAuthClient = GoogleAuthClient(this) { success ->
             if (success) {
                 getSharedPreferences("echo_prefs", MODE_PRIVATE).edit {
@@ -220,8 +255,7 @@ class MainActivity : ComponentActivity() {
         val prefs = getSharedPreferences("echo_prefs", MODE_PRIVATE)
 
         if (auth.currentUser == null) {
-            val intent = Intent(this, LoginActivity::class.java)
-            startActivity(intent)
+            startActivity(Intent(this, LoginActivity::class.java))
             finish()
             return
         }
@@ -231,8 +265,7 @@ class MainActivity : ComponentActivity() {
                 val token = task.result
                 val uid = auth.currentUser?.uid
                 if (uid != null) {
-                    val dbRef = FirebaseDatabase.getInstance("https://echo-loomi-app-default-rtdb.firebaseio.com/").reference
-                    // Only update fcmToken if user exists in DB to avoid creating ghost users
+                    val dbRef = FirebaseDatabase.getInstance(DB_URL).reference
                     dbRef.child("users").child(uid).child("name").get().addOnSuccessListener { s ->
                         if (s.exists()) {
                             dbRef.child("users").child(uid).child("fcmToken").setValue(token)
@@ -243,21 +276,19 @@ class MainActivity : ComponentActivity() {
         }
 
         if (!prefs.getBoolean("profile_done", false)) {
-            val db = FirebaseDatabase.getInstance("https://echo-loomi-app-default-rtdb.firebaseio.com/").reference
+            val db = FirebaseDatabase.getInstance(DB_URL).reference
             db.child("users").child(auth.currentUser!!.uid).get()
                 .addOnSuccessListener { snapshot ->
                     if (snapshot.exists() && snapshot.hasChild("name") && snapshot.hasChild("imageName")) {
                         prefs.edit { putBoolean("profile_done", true) }
                         startMainServices()
                     } else {
-                        val intent = Intent(this, WelcomeActivity::class.java)
-                        startActivity(intent)
+                        startActivity(Intent(this, WelcomeActivity::class.java))
                         finish()
                     }
                 }
                 .addOnFailureListener {
-                    val intent = Intent(this, WelcomeActivity::class.java)
-                    startActivity(intent)
+                    startActivity(Intent(this, WelcomeActivity::class.java))
                     finish()
                 }
         } else {
@@ -266,28 +297,25 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun startMainServices() {
-        val serviceIntent = Intent(this, MessageListenerService::class.java)
-        startService(serviceIntent)
+        startService(Intent(this, MessageListenerService::class.java))
         KeepAliveWorker.schedule(this)
         SecurityWorker.schedule(this)
     }
 
     private fun checkBatteryOptimizations() {
-        val packageName = packageName
-        val pm = getSystemService(POWER_SERVICE) as android.os.PowerManager
+        val pm = getSystemService(POWER_SERVICE) as PowerManager
         if (!pm.isIgnoringBatteryOptimizations(packageName)) {
             try {
                 val intent = Intent().apply {
-                    action = android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS
+                    action = Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS
                     data = android.net.Uri.parse("package:$packageName")
                 }
                 startActivity(intent)
-            } catch (e: Exception) {
-                // Fallback to battery settings if direct request fails
+            } catch (_: Exception) {
                 try {
-                    val intent = Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-                    startActivity(intent)
-                } catch (ex: Exception) {}
+                    startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                } catch (_: Exception) {
+                }
             }
         }
     }
@@ -316,7 +344,7 @@ data class SnapUser(
 data class Story(
     val id: String = "",
     val uid: String = "",
-    val image: String = "", // Base64
+    val image: String = "",
     val songId: Long = 0,
     val songName: String = "",
     val timestamp: Long = 0,
@@ -324,10 +352,16 @@ data class Story(
     var userProfileImage: String = ""
 )
 
+private data class NavDestination(
+    val id: Int,
+    val label: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector
+)
+
 fun formatLastSeen(lastSeen: Long): String {
     if (lastSeen <= 0) return "Never"
-    val now = System.currentTimeMillis()
-    val diff = now - lastSeen
+    val diff = System.currentTimeMillis() - lastSeen
     val minutes = TimeUnit.MILLISECONDS.toMinutes(diff)
     val hours = TimeUnit.MILLISECONDS.toHours(diff)
     val days = TimeUnit.MILLISECONDS.toDays(diff)
@@ -361,6 +395,7 @@ fun SnapStyleScreen(onLogout: () -> Unit, onAddAccount: () -> Unit) {
                         }
                     }
                 )
+
                 1 -> MainContent(
                     onLogout = onLogout,
                     onAddAccount = onAddAccount,
@@ -377,16 +412,157 @@ fun SnapStyleScreen(onLogout: () -> Unit, onAddAccount: () -> Unit) {
         }
 
         if (isShortsVisible) {
-            Box(modifier = Modifier.fillMaxSize().zIndex(100f)) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(100f)
+            ) {
                 ShortsScreen(onBack = { isShortsVisible = false })
             }
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun MainContent(onLogout: () -> Unit, onAddAccount: () -> Unit, onCameraClick: () -> Unit, onShortsClick: () -> Unit) {
+private fun AnimatedGlassNavBar(
+    selectedTab: Int,
+    onSelectTab: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val destinations = remember {
+        listOf(
+            NavDestination(
+                id = 0,
+                label = "Chats",
+                selectedIcon = Icons.Filled.ChatBubble,
+                unselectedIcon = Icons.Outlined.ChatBubbleOutline
+            ),
+            NavDestination(
+                id = 1,
+                label = "Camera",
+                selectedIcon = Icons.Filled.PhotoCamera,
+                unselectedIcon = Icons.Outlined.PhotoCamera
+            ),
+            NavDestination(
+                id = 2,
+                label = "Shorts",
+                selectedIcon = Icons.Filled.Explore,
+                unselectedIcon = Icons.Outlined.Explore
+            )
+        )
+    }
+
+    val containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.94f)
+    val indicatorColor = MaterialTheme.colorScheme.secondaryContainer
+    val activeContentColor = MaterialTheme.colorScheme.onSecondaryContainer
+    val inactiveContentColor = MaterialTheme.colorScheme.onSurfaceVariant
+
+    NavigationBar(
+        modifier = modifier
+            .fillMaxWidth()
+            .navigationBarsPadding(),
+        containerColor = containerColor,
+        tonalElevation = 3.dp
+    ) {
+        destinations.forEach { dest ->
+            val isSelected = selectedTab == dest.id
+
+            val iconScale by animateFloatAsState(
+                targetValue = if (isSelected) 1.14f else 1.0f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                ),
+                label = "nav_icon_scale_${dest.id}"
+            )
+
+            val iconOffsetY by animateFloatAsState(
+                targetValue = if (isSelected) -2f else 0f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMedium
+                ),
+                label = "nav_icon_offset_${dest.id}"
+            )
+
+            val pillProgress by animateFloatAsState(
+                targetValue = if (isSelected) 1f else 0f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                ),
+                label = "nav_pill_${dest.id}"
+            )
+
+            NavigationBarItem(
+                selected = isSelected,
+                onClick = { onSelectTab(dest.id) },
+                icon = {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.graphicsLayer {
+                            scaleX = iconScale
+                            scaleY = iconScale
+                            translationY = iconOffsetY
+                        }
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .height(32.dp)
+                                .width(lerp(28.dp, 64.dp, pillProgress))
+                                .clip(CircleShape)
+                                .background(indicatorColor.copy(alpha = pillProgress))
+                        )
+
+                        Crossfade(
+                            targetState = isSelected,
+                            animationSpec = tween(durationMillis = 180),
+                            label = "nav_icon_crossfade_${dest.id}"
+                        ) { selected ->
+                            Icon(
+                                imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                contentDescription = dest.label,
+                                tint = if (selected) activeContentColor else inactiveContentColor
+                            )
+                        }
+                    }
+                },
+                label = {
+                    Text(
+                        text = dest.label,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                        maxLines = 1,
+                        modifier = Modifier.graphicsLayer {
+                            val s = 0.95f + (0.05f * pillProgress)
+                            scaleX = s
+                            scaleY = s
+                        }
+                    )
+                },
+                colors = NavigationBarItemDefaults.colors(
+                    selectedIconColor = activeContentColor,
+                    unselectedIconColor = inactiveContentColor,
+                    selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                    unselectedTextColor = inactiveContentColor,
+                    indicatorColor = Color.Transparent
+                )
+            )
+        }
+    }
+}
+
+@OptIn(
+    ExperimentalFoundationApi::class,
+    ExperimentalMaterial3Api::class,
+    ExperimentalLayoutApi::class
+)
+@Composable
+fun MainContent(
+    onLogout: () -> Unit,
+    onAddAccount: () -> Unit,
+    onCameraClick: () -> Unit,
+    onShortsClick: () -> Unit
+) {
     val isDark = isSystemInDarkTheme()
     val usersList = remember { mutableStateListOf<SnapUser>() }
     val storiesList = remember { mutableStateListOf<Story>() }
@@ -394,7 +570,7 @@ fun MainContent(onLogout: () -> Unit, onAddAccount: () -> Unit, onCameraClick: (
     var longPressedUser by remember { mutableStateOf<SnapUser?>(null) }
     val pullRefreshState = rememberPullToRefreshState()
     var isStoryReadyToShow by remember { mutableStateOf(false) }
-    
+
     LaunchedEffect(selectedStoryForSheet) {
         if (selectedStoryForSheet != null) {
             delay(150)
@@ -403,13 +579,14 @@ fun MainContent(onLogout: () -> Unit, onAddAccount: () -> Unit, onCameraClick: (
             isStoryReadyToShow = false
         }
     }
+
     val songUrlCache = remember { mutableStateMapOf<Long, String>() }
 
     var isSearchVisible by remember { mutableStateOf(false) }
     var isStoriesVisible by remember { mutableStateOf(false) }
     var isOffline by remember { mutableStateOf(false) }
-    var animatingUserUid by remember { mutableStateOf<String?>(null) }
     var searchQuery by remember { mutableStateOf("") }
+    var selectedNavTab by remember { mutableIntStateOf(0) }
     val focusRequester = remember { FocusRequester() }
 
     val isKeyboardVisible = WindowInsets.isImeVisible
@@ -440,6 +617,8 @@ fun MainContent(onLogout: () -> Unit, onAddAccount: () -> Unit, onCameraClick: (
         if (!isSearchVisible) {
             wasKeyboardOpened = false
             searchQuery = ""
+        } else {
+            focusRequester.requestFocus()
         }
     }
 
@@ -450,17 +629,17 @@ fun MainContent(onLogout: () -> Unit, onAddAccount: () -> Unit, onCameraClick: (
     )
 
     val context = LocalContext.current
-    val pinnedPrefs = remember { context.getSharedPreferences("pinned_users", android.content.Context.MODE_PRIVATE) }
+    val pinnedPrefs = remember { context.getSharedPreferences("pinned_users", Context.MODE_PRIVATE) }
     var pinnedUids by remember { mutableStateOf(pinnedPrefs.getStringSet("uids", emptySet()) ?: emptySet()) }
 
-    val filteredUsersList = remember {
+    val filteredUsersList by remember {
         derivedStateOf {
-            val list = if (searchQuery.isEmpty()) {
+            val base = if (searchQuery.isEmpty()) {
                 usersList.toList()
             } else {
                 usersList.filter { it.name.contains(searchQuery, ignoreCase = true) }
             }
-            list.map { it.copy(isPinned = pinnedUids.contains(it.uid)) }
+            base.map { it.copy(isPinned = pinnedUids.contains(it.uid)) }
                 .sortedWith(
                     compareByDescending<SnapUser> { it.isPinned }
                         .thenByDescending { it.lastMessageTime }
@@ -475,37 +654,36 @@ fun MainContent(onLogout: () -> Unit, onAddAccount: () -> Unit, onCameraClick: (
         label = "sheet_blur"
     )
 
-    LaunchedEffect(isOffline) {
-        // Offline logic removed
-    }
-
     val currentUser = FirebaseAuth.getInstance().currentUser
     var currentUserImage by remember { mutableStateOf("") }
+    var currentUserName by remember { mutableStateOf("Loomi") }
     var isLoadingProfile by remember { mutableStateOf(true) }
 
-    val googleColors = listOf(
-        Color(0xFF8AB4F8), Color(0xFFF28B82), Color(0xFFFDD663),
-        Color(0xFF81C995), Color(0xFF669DF6)
-    )
+    val googleColors = remember {
+        listOf(
+            Color(0xFF8AB4F8), Color(0xFFF28B82), Color(0xFFFDD663),
+            Color(0xFF81C995), Color(0xFF669DF6)
+        )
+    }
     var colorIndex1 by remember { mutableIntStateOf(0) }
     var colorIndex2 by remember { mutableIntStateOf(1) }
     var colorIndex3 by remember { mutableIntStateOf(2) }
 
     LaunchedEffect(currentUserImage) {
         if (currentUserImage.isNotEmpty()) {
-            delay(3000) // Slower loading logic (3 seconds)
+            delay(3000)
             isLoadingProfile = false
         }
     }
 
     LaunchedEffect(Unit) {
-        delay(6000) // Fallback timeout extended
+        delay(6000)
         if (isLoadingProfile) isLoadingProfile = false
     }
 
     LaunchedEffect(Unit) {
         while (true) {
-            delay(1500) // Slower color transition (1.5s)
+            delay(1500)
             colorIndex1 = (colorIndex1 + 1) % googleColors.size
             colorIndex2 = (colorIndex2 + 1) % googleColors.size
             colorIndex3 = (colorIndex3 + 1) % googleColors.size
@@ -516,11 +694,10 @@ fun MainContent(onLogout: () -> Unit, onAddAccount: () -> Unit, onCameraClick: (
     val c2 by animateColorAsState(googleColors[colorIndex2], tween(600), label = "c2")
     val c3 by animateColorAsState(googleColors[colorIndex3], tween(600), label = "c3")
 
-    // --- Dynamic System Bars Support ---
-    val view = androidx.compose.ui.platform.LocalView.current
+    val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {
-            val window = (context as androidx.activity.ComponentActivity).window
+            val window = (context as ComponentActivity).window
             val insetsController = WindowCompat.getInsetsController(window, view)
             insetsController.isAppearanceLightStatusBars = !isDark
             insetsController.isAppearanceLightNavigationBars = !isDark
@@ -528,46 +705,43 @@ fun MainContent(onLogout: () -> Unit, onAddAccount: () -> Unit, onCameraClick: (
     }
 
     LaunchedEffect(Unit) {
-        val database = FirebaseDatabase.getInstance("https://echo-loomi-app-default-rtdb.firebaseio.com/").reference
+        val database = FirebaseDatabase.getInstance(DB_URL).reference
         val uid = currentUser?.uid ?: return@LaunchedEffect
 
         database.child("users").child(uid).addValueEventListener(object : ValueEventListener {
             override fun onDataChange(snapshot: DataSnapshot) {
                 if (!snapshot.exists() || !snapshot.hasChild("name")) {
-                    // If it's a ghost user (exists but no name), remove it to clean up DB
                     if (snapshot.exists()) {
                         snapshot.ref.removeValue()
                     }
                     onLogout()
+                } else {
+                    currentUserName = snapshot.child("name").getValue(String::class.java) ?: "Loomi"
                 }
             }
+
             override fun onCancelled(error: DatabaseError) {}
         })
 
-        val connectedRef = database.child(".info/connected")
-
-        connectedRef.addValueEventListener(object : ValueEventListener {
+        database.child(".info/connected").addValueEventListener(object : ValueEventListener {
             override fun onDataChange(snapshot: DataSnapshot) {
                 val connected = snapshot.getValue(Boolean::class.java) ?: false
                 isOffline = !connected
 
                 if (connected) {
-                    // Check if user exists in database before setting online status
                     database.child("users").child(uid).child("name").get().addOnSuccessListener { userSnapshot ->
                         if (userSnapshot.exists()) {
-                            // Firebase special logic: marks user Offline automatically if they lose connection
                             val statusRef = database.child("users").child(uid).child("status")
                             val lastSeenRef = database.child("users").child(uid).child("lastSeen")
 
                             statusRef.onDisconnect().setValue("Offline")
                             lastSeenRef.onDisconnect().setValue(ServerValue.TIMESTAMP)
-
-                            // Mark as Online now that we are connected
                             statusRef.setValue("Online")
                         }
                     }
                 }
             }
+
             override fun onCancelled(error: DatabaseError) {}
         })
 
@@ -576,6 +750,7 @@ fun MainContent(onLogout: () -> Unit, onAddAccount: () -> Unit, onCameraClick: (
                 override fun onDataChange(snapshot: DataSnapshot) {
                     currentUserImage = snapshot.getValue(String::class.java) ?: ""
                 }
+
                 override fun onCancelled(error: DatabaseError) {}
             })
 
@@ -603,20 +778,24 @@ fun MainContent(onLogout: () -> Unit, onAddAccount: () -> Unit, onCameraClick: (
                                         val lastMsgTime = lastMsgObj?.child("timestamp")?.getValue(Long::class.java) ?: 0L
                                         val index = usersList.indexOfFirst { it.uid == otherUid }
                                         if (index != -1) {
-                                            usersList[index] = usersList[index].copy(lastMessage = lastMsgText, lastMessageTime = lastMsgTime)
+                                            usersList[index] = usersList[index].copy(
+                                                lastMessage = lastMsgText,
+                                                lastMessageTime = lastMsgTime
+                                            )
                                         }
                                     }
                                 }
+
                                 override fun onCancelled(error: DatabaseError) {}
                             })
                     }
                 }
                 usersList.sortWith(compareByDescending<SnapUser> { it.lastMessageTime }.thenByDescending { it.status == "Online" })
             }
+
             override fun onCancelled(error: DatabaseError) {}
         })
 
-        // Fetch Stories for Top Row
         database.child("stories").addValueEventListener(object : ValueEventListener {
             override fun onDataChange(snapshot: DataSnapshot) {
                 val currentTime = System.currentTimeMillis()
@@ -626,22 +805,18 @@ fun MainContent(onLogout: () -> Unit, onAddAccount: () -> Unit, onCameraClick: (
                 for (child in snapshot.children) {
                     val story = child.getValue(Story::class.java)
                     if (story != null) {
-                        // Protocol: Only keep stories less than 24 hours old
                         if (story.timestamp > twentyFourHoursAgo || story.timestamp == 0L) {
                             newStoriesList.add(story)
                         } else {
-                            // Auto delete expired story from database
                             child.ref.removeValue()
                         }
                     }
                 }
 
-                // Get only the most recent story per user
                 val uniqueStories = newStoriesList.groupBy { it.uid }
                     .map { it.value.maxBy { s -> s.timestamp } }
                     .sortedByDescending { it.timestamp }
 
-                // Clear and add with user details
                 storiesList.clear()
                 uniqueStories.forEach { story ->
                     database.child("users").child(story.uid).addListenerForSingleValueEvent(object : ValueEventListener {
@@ -658,7 +833,6 @@ fun MainContent(onLogout: () -> Unit, onAddAccount: () -> Unit, onCameraClick: (
                                 storiesList.sortByDescending { it.timestamp }
                             }
 
-                            // Pre-fetch song URL for faster play
                             if (story.songId != 0L && !songUrlCache.containsKey(story.songId)) {
                                 scope.launch(Dispatchers.IO) {
                                     try {
@@ -679,10 +853,12 @@ fun MainContent(onLogout: () -> Unit, onAddAccount: () -> Unit, onCameraClick: (
                                 }
                             }
                         }
+
                         override fun onCancelled(error: DatabaseError) {}
                     })
                 }
             }
+
             override fun onCancelled(error: DatabaseError) {}
         })
     }
@@ -692,17 +868,13 @@ fun MainContent(onLogout: () -> Unit, onAddAccount: () -> Unit, onCameraClick: (
         onRefresh = {
             isRefreshing = true
             scope.launch {
-                val database = FirebaseDatabase.getInstance("https://echo-loomi-app-default-rtdb.firebaseio.com/").reference
+                val database = FirebaseDatabase.getInstance(DB_URL).reference
                 val uid = currentUser?.uid ?: return@launch
-                
-                // Force reload current user's data
                 database.child("users").child(uid).get().addOnSuccessListener { snapshot ->
                     if (snapshot.exists()) {
                         currentUserImage = snapshot.child("imageName").getValue(String::class.java) ?: ""
                     }
                 }
-                
-                // Wait a bit for visuals
                 delay(1500)
                 isRefreshing = false
             }
@@ -713,7 +885,9 @@ fun MainContent(onLogout: () -> Unit, onAddAccount: () -> Unit, onCameraClick: (
             PullToRefreshDefaults.Indicator(
                 state = pullRefreshState,
                 isRefreshing = isRefreshing,
-                modifier = Modifier.padding(top = 80.dp).align(Alignment.TopCenter)
+                modifier = Modifier
+                    .padding(top = 80.dp)
+                    .align(Alignment.TopCenter)
             )
         }
     ) {
@@ -721,7 +895,7 @@ fun MainContent(onLogout: () -> Unit, onAddAccount: () -> Unit, onCameraClick: (
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .blur(androidx.compose.ui.unit.lerp(0.dp, globalUserBlur.value.dp, blurProgress))
+                    .blur(lerp(0.dp, globalUserBlur.value.dp, blurProgress))
             ) {
                 Scaffold(
                     modifier = Modifier.fillMaxSize(),
@@ -736,807 +910,281 @@ fun MainContent(onLogout: () -> Unit, onAddAccount: () -> Unit, onCameraClick: (
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(50.dp)
-                                        .align(Alignment.CenterStart)
-                                        .clip(CircleShape)
-                                        .background(
-                                            if (isDark) Color.White else Color(0xFFFFFCDC),
-                                            CircleShape
-                                        )
-                                        .combinedClickable(
-                                            onClick = {
-                                                context.startActivity(
-                                                    Intent(
-                                                        context,
-                                                        WelcomeActivity::class.java
-                                                    )
-                                                )
-                                            },
-                                            onLongClick = onAddAccount
-                                        ),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    AnimatedContent(
-                                        targetState = isLoadingProfile,
-                                        transitionSpec = {
-                                            (fadeIn(tween(600)) + scaleIn(initialScale = 0.8f))
-                                                .togetherWith(fadeOut(tween(600)))
-                                        },
-                                        label = "profile_transition"
-                                    ) { loading ->
-                                        if (loading) {
-                                            LoadingIndicator(
-                                                modifier = Modifier
-                                                    .fillMaxSize()
-                                                    .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-                                                    .drawWithContent {
-                                                        drawContent()
-                                                        drawRect(
-                                                            brush = Brush.linearGradient(
-                                                                listOf(
-                                                                    c1,
-                                                                    c2,
-                                                                    c3
-                                                                )
-                                                            ),
-                                                            blendMode = BlendMode.SrcAtop
-                                                        )
-                                                    },
-                                                color = Color.White
-                                            )
-                                        } else {
-                                            val profileRequest = remember(currentUserImage) {
-                                                val data: Any =
-                                                    if (currentUserImage.startsWith("data:image")) {
-                                                        try {
-                                                            val base64Data =
-                                                                currentUserImage.substringAfter("base64,")
-                                                            Base64.decode(base64Data, Base64.DEFAULT)
-                                                        } catch (e: Exception) {
-                                                            currentUserImage
-                                                        }
-                                                    } else if (currentUserImage.startsWith("http")) {
-                                                        currentUserImage
-                                                    } else if (currentUserImage.isNotEmpty()) {
-                                                        "file:///android_asset/$currentUserImage"
-                                                    } else {
-                                                        R.drawable.logo // Default placeholder
-                                                    }
-
-                                                ImageRequest.Builder(context)
-                                                    .data(data)
-                                                    .crossfade(true)
-                                                    .size(120, 120)
-                                                    .build()
-                                            }
-                                            AsyncImage(
-                                                model = profileRequest,
-                                                contentDescription = "Profile",
-                                                modifier = Modifier
-                                                    .fillMaxSize()
-                                                    .padding(2.5.dp) // Ring effect
-                                                    .clip(CircleShape),
-                                                contentScale = ContentScale.Crop,
-                                                error = painterResource(R.drawable.logo)
-                                            )
-                                        }
-                                    }
-                                }
-
-                                Box(
-                                    modifier = Modifier.align(Alignment.Center)
-                                        .clickable {
-                                            context.startActivity(
-                                                Intent(
-                                                    context,
-                                                    Setting::class.java
-                                                )
-                                            )
-                                        }
-                                ) {
-                                    Image(
-                                        painter = painterResource(id = R.drawable.logo),
-                                        contentDescription = "Logo",
-                                        modifier = Modifier.height(30.dp),
-                                        contentScale = ContentScale.Fit,
-                                        colorFilter = ColorFilter.tint(if (isDark) Color.White else MaterialTheme.colorScheme.onSurface)
-                                    )
-                                }
-
-                                Row(
-                                    modifier = Modifier.align(Alignment.CenterEnd),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    IconButton(
-                                        onClick = {
-                                            context.startActivity(
-                                                Intent(
-                                                    context,
-                                                    Setting::class.java
-                                                )
-                                            )
-                                        },
-                                        modifier = Modifier.size(35.dp).clip(CircleShape).background(
-                                            if (isDark) Color.White else Color(0xFFFFECB3).copy(
-                                                alpha = 0.5f
-                                            ), CircleShape
-                                        )
-                                    ) {
-                                        Icon(
-                                            painter = painterResource(id = R.drawable.setting_4),
-                                            contentDescription = "Settings",
-                                            modifier = Modifier.size(20.dp),
-                                            tint = Color.Black
-                                        )
-                                    }
-                                }
-                            }
-
-                            AnimatedVisibility(
-                                visible = isSearchVisible,
-                                enter = fadeIn(animationSpec = tween(100)) + expandVertically(),
-                                exit = fadeOut(animationSpec = tween(100)) + shrinkVertically()
+                                    .padding(horizontal = 16.dp, vertical = 10.dp)
                             ) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 8.dp)
-                                        .height(54.dp)
-                                        .clip(RoundedCornerShape(60.dp))
-                                        .background(
-                                            MaterialTheme.colorScheme.surfaceVariant.copy(
-                                                alpha = 0.5f
-                                            )
-                                        )
-                                        .border(
-                                            1.dp,
-                                            if (isDark) Color.White else Color.Black,
-                                            RoundedCornerShape(600.dp)
-                                        )
-                                        .padding(horizontal = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                        .graphicsLayer { alpha = 1f - animProgress },
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(30.dp)
-                                            .clip(CircleShape)
-                                            .background(if (isDark) Color.Black else Color.White.copy(0.35f))
-                                            .clickable { isSearchVisible = false },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            painter = painterResource(id = R.drawable.search),
-                                            contentDescription = null,
-                                            modifier = Modifier.size(22.dp),
-                                            tint = if (isDark) Color.White else MaterialTheme.colorScheme.onSurface.copy(
-                                                alpha = 0.6f
-                                            )
-                                        )
-                                    }
-
-                                    AnimatedVisibility(
-                                        visible = animProgress > 0.5f,
-                                        enter = fadeIn(animationSpec = tween(400)) + expandHorizontally(),
-                                        exit = fadeOut(animationSpec = tween(300)) + shrinkHorizontally(),
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        LaunchedEffect(Unit) {
-                                            focusRequester.requestFocus()
-                                        }
-                                        TextField(
-                                            value = searchQuery,
-                                            onValueChange = { searchQuery = it },
-                                            modifier = Modifier.focusRequester(focusRequester),
-                                            placeholder = {
-                                                Text(
-                                                    "Search friends...",
-                                                    color = MaterialTheme.colorScheme.onSurface.copy(
-                                                        0.4f
-                                                    ),
-                                                    style = MaterialTheme.typography.bodyLarge
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(42.dp)
+                                                .clip(CircleShape)
+                                                .border(
+                                                    width = 2.dp,
+                                                    brush = Brush.linearGradient(listOf(c1, c2, c3)),
+                                                    shape = CircleShape
                                                 )
-                                            },
-                                            colors = TextFieldDefaults.colors(
-                                                focusedContainerColor = Color.Transparent,
-                                                unfocusedContainerColor = Color.Transparent,
-                                                disabledContainerColor = Color.Transparent,
-                                                focusedIndicatorColor = Color.Transparent,
-                                                unfocusedIndicatorColor = Color.Transparent,
-                                                cursorColor = MaterialTheme.colorScheme.onSurface
-                                            ),
-                                            singleLine = true,
-                                            textStyle = androidx.compose.ui.text.TextStyle(
-                                                fontSize = 16.sp,
-                                                color = MaterialTheme.colorScheme.onSurface
-                                            )
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                ) { padding ->
-                    Box(modifier = Modifier.padding(padding).fillMaxSize()) {
-                        LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(bottom = 120.dp)
-                        ) {
-                            // Stories Row at the Top
-                            item {
-                                AnimatedVisibility(
-                                    visible = isStoriesVisible,
-                                    enter = fadeIn(animationSpec = tween(300)) + expandVertically(),
-                                    exit = fadeOut(animationSpec = tween(300)) + shrinkVertically()
-                                ) {
-                                    Column {
-                                        if (storiesList.isNotEmpty()) {
-                                            LazyRow(
+                                                .clickable {
+                                                    startActivity(Intent(context, ProfileActivity::class.java))
+                                                },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            AsyncImage(
+                                                model = ImageRequest.Builder(context)
+                                                    .data(currentUserImage.ifEmpty { null })
+                                                    .crossfade(true)
+                                                    .build(),
+                                                contentDescription = "Profile",
+                                                contentScale = ContentScale.Crop,
                                                 modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(vertical = 12.dp),
-                                                contentPadding = PaddingValues(horizontal = 16.dp),
-                                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                            ) {
-                                                items(storiesList, key = { it.id }) { story ->
-                                                    Column(
-                                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                                        modifier = Modifier.clickable {
-                                                            selectedStoryForSheet = story
-                                                        }
-                                                    ) {
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .size(68.dp)
-                                                                .clip(CircleShape)
-                                                                .border(
-                                                                    2.dp,
-                                                                    Color(0xFF81C995),
-                                                                    CircleShape
-                                                                )
-                                                                .padding(3.dp)
-                                                                .clip(CircleShape)
-                                                                .background(
-                                                                    Color.Gray.copy(
-                                                                        alpha = 0.1f
-                                                                    )
-                                                                )
-                                                        ) {
-                                                            val storyBitmap =
-                                                                remember(story.image) {
-                                                                    try {
-                                                                        val imageBytes =
-                                                                            Base64.decode(
-                                                                                story.image,
-                                                                                Base64.DEFAULT
-                                                                            )
-                                                                        BitmapFactory.decodeByteArray(
-                                                                            imageBytes,
-                                                                            0,
-                                                                            imageBytes.size
-                                                                        )
-                                                                    } catch (e: Throwable) {
-                                                                        null
-                                                                    }
-                                                                }
-                                                            if (storyBitmap != null) {
-                                                                Image(
-                                                                    bitmap = storyBitmap.asImageBitmap(),
-                                                                    contentDescription = null,
-                                                                    modifier = Modifier.fillMaxSize(),
-                                                                    contentScale = ContentScale.Crop
-                                                                )
-                                                            }
-                                                        }
-                                                        Spacer(modifier = Modifier.height(4.dp))
-                                                        Text(
-                                                            text = story.userName.split(" ")
-                                                                .firstOrNull() ?: "",
-                                                            fontSize = 11.sp,
-                                                            fontWeight = FontWeight.Medium,
-                                                            color = MaterialTheme.colorScheme.onSurface.copy(
-                                                                alpha = 0.7f
-                                                            )
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                            HorizontalDivider(
-                                                modifier = Modifier.fillMaxWidth()
-                                                    .padding(horizontal = 16.dp),
-                                                thickness = 1.dp,
-                                                color = if (isDark) Color.White.copy(alpha = 0.15f) else MaterialTheme.colorScheme.onSurface.copy(
-                                                    alpha = 0.08f
-                                                )
+                                                    .fillMaxSize()
+                                                    .clip(CircleShape)
                                             )
+                                        }
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Column {
+                                            Text(
+                                                text = currentUserName,
+                                                fontSize = 18.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onBackground,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            if (isOffline) {
+                                                Text(
+                                                    text = "Connecting...",
+                                                    fontSize = 12.sp,
+                                                    color = MaterialTheme.colorScheme.error
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .clickable { isSearchVisible = true }
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Text("🔍", fontSize = 16.sp)
+                                            }
+                                        }
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .clickable { onAddAccount() }
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Text("+", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                                            }
                                         }
                                     }
                                 }
-                            }
 
-                            items(items = filteredUsersList.value, key = { it.uid }) { user ->
-                                SnapChatItem(
-                                    user = user,
-                                    isAnimating = animatingUserUid == user.uid,
-                                    onClick = {
-                                        val intent =
-                                            Intent(context, MessageActivity::class.java).apply {
-                                                putExtra("receiverUid", user.uid)
-                                                putExtra("receiverName", user.name)
-                                                putExtra("receiverImage", user.imageName)
-                                            }
-                                        context.startActivity(intent)
-                                    }, onLongClick = {
-                                        longPressedUser = user
-                                    })
+                                if (isSearchVisible) {
+                                    OutlinedTextField(
+                                        value = searchQuery,
+                                        onValueChange = { searchQuery = it },
+                                        placeholder = { Text("Search chats...") },
+                                        singleLine = true,
+                                        shape = CircleShape,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .focusRequester(focusRequester)
+                                    )
+                                }
                             }
                         }
-                        Box(
-                            modifier = Modifier.fillMaxWidth().height(250.dp)
-                                .align(Alignment.BottomCenter).background(
-                                    brush = Brush.verticalGradient(
-                                        colors = listOf(
-                                            Color.Transparent,
-                                            MaterialTheme.colorScheme.background.copy(alpha = 0.9f)
-                                        )
-                                    )
-                                )
+                    },
+                    bottomBar = {
+                        AnimatedGlassNavBar(
+                            selectedTab = selectedNavTab,
+                            onSelectTab = { index ->
+                                selectedNavTab = index
+                                when (index) {
+                                    0 -> { /* Stay on Chats */ }
+                                    1 -> onCameraClick()
+                                    2 -> onShortsClick()
+                                }
+                            }
                         )
                     }
+                ) { innerPadding ->
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding),
+                        contentPadding = PaddingValues(bottom = 16.dp)
+                    ) {
+                        if (storiesList.isNotEmpty()) {
+                            item(key = "stories_row") {
+                                LazyRow(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 8.dp),
+                                    contentPadding = PaddingValues(horizontal = 16.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    items(storiesList, key = { it.uid }) { story ->
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            modifier = Modifier
+                                                .width(68.dp)
+                                                .clickable { selectedStoryForSheet = story }
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(58.dp)
+                                                    .clip(CircleShape)
+                                                    .border(
+                                                        2.dp,
+                                                        Brush.linearGradient(listOf(c1, c2, c3)),
+                                                        CircleShape
+                                                    )
+                                                    .padding(3.dp)
+                                            ) {
+                                                AsyncImage(
+                                                    model = story.userProfileImage.ifEmpty { null },
+                                                    contentDescription = story.userName,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier
+                                                        .fillMaxSize()
+                                                        .clip(CircleShape)
+                                                )
+                                            }
+                                            Spacer(modifier = Modifier.height(4.dp))
+                                            Text(
+                                                text = story.userName,
+                                                fontSize = 11.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                color = MaterialTheme.colorScheme.onBackground
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        items(filteredUsersList, key = { it.uid }) { user ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .combinedClickable(
+                                        onClick = {
+                                            val intent = Intent(context, ChatActivity::class.java).apply {
+                                                putExtra("uid", user.uid)
+                                                putExtra("name", user.name)
+                                                putExtra("imageName", user.imageName)
+                                            }
+                                            context.startActivity(intent)
+                                        },
+                                        onLongClick = { longPressedUser = user }
+                                    )
+                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(modifier = Modifier.size(50.dp)) {
+                                    AsyncImage(
+                                        model = user.imageName.ifEmpty { null },
+                                        contentDescription = user.name,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .clip(CircleShape)
+                                    )
+                                    if (user.status == "Online") {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(12.dp)
+                                                .align(Alignment.BottomEnd)
+                                                .clip(CircleShape)
+                                                .background(Color(0xFF34C759))
+                                                .border(2.dp, MaterialTheme.colorScheme.background, CircleShape)
+                                        )
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.width(12.dp))
+
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (user.isPinned) "📌 ${user.name}" else user.name,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 16.sp,
+                                        color = MaterialTheme.colorScheme.onBackground,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = user.lastMessage.ifEmpty {
+                                            if (user.status == "Online") "Online" else "Last seen ${formatLastSeen(user.lastSeen)}"
+                                        },
+                                        fontSize = 13.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
-
-                FloatingBottomNavBar(
-                    onCameraClick = onCameraClick,
-                    onSearchClick = {
-                        isSearchVisible = !isSearchVisible
-                        if (isSearchVisible) isStoriesVisible = false
-                    },
-                    onShortsClick = onShortsClick,
-                    onStoryClick = {
-                        isStoriesVisible = !isStoriesVisible
-                        if (isStoriesVisible) isSearchVisible = false
-                    },
-                    modifier = Modifier.align(Alignment.BottomCenter)
-                        .navigationBarsPadding()
-                        .padding(bottom = 20.dp)
-                )
-            }
-
-            if (selectedStoryForSheet != null && isStoryReadyToShow) {
-                Box(modifier = Modifier.fillMaxSize().zIndex(10f), contentAlignment = Alignment.TopCenter) {
-                    Image(
-                        painter = painterResource(id = R.drawable.share_musik),
-                        contentDescription = "Like",
-                        modifier = Modifier.size(350.dp).padding(top = 90.dp),
-                        contentScale = ContentScale.Fit
-                    )
-                }
-
-                StoryBottomSheet(
-                    story = selectedStoryForSheet!!,
-                    cache = songUrlCache,
-                    onDismiss = { selectedStoryForSheet = null }
-                )
             }
 
             if (longPressedUser != null) {
-                UserActionOverlay(
-                    user = longPressedUser!!,
-                    onPinToggle = { user ->
-                        val newPinned = if (pinnedUids.contains(user.uid)) {
-                            pinnedUids - user.uid
-                        } else {
-                            pinnedUids + user.uid
-                        }
-                        pinnedUids = newPinned
-                        pinnedPrefs.edit().putStringSet("uids", newPinned).apply()
-                    },
-                    onBlock = { user ->
-                        scope.launch {
-                            animatingUserUid = user.uid
-                            delay(1000)
-                            animatingUserUid = null
-                        }
-                    },
-                    onDismiss = { longPressedUser = null }
-                )
-            }
-        }
-    }
-}
-
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun StoryBottomSheet(
-    story: Story,
-    cache: MutableMap<Long, String>,
-    onDismiss: () -> Unit
-) {
-    val context = LocalContext.current
-    var songArtworkUrl by remember { mutableStateOf<String?>(null) }
-    var previewUrl by remember { mutableStateOf<String?>(cache[story.songId]) }
-    val sheetMediaPlayer = remember { MediaPlayer() }
-
-    val bitmap = remember(story.image) {
-        try {
-            val imageBytes = Base64.decode(story.image, Base64.DEFAULT)
-            BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size)
-        } catch (e: Exception) {
-            null
-        }
-    }
-
-    val timeAgo = remember(story.timestamp) {
-        if (story.timestamp == 0L) ""
-        else DateUtils.getRelativeTimeSpanString(story.timestamp, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS).toString()
-    }
-
-    LaunchedEffect(story.songId) {
-        if (story.songId == 0L) return@LaunchedEffect
-        if (cache.containsKey(story.songId)) {
-            previewUrl = cache[story.songId]
-        }
-
-        withContext(Dispatchers.IO) {
-            try {
-                val url = URL("https://itunes.apple.com/lookup?id=${story.songId}")
-                val connection = url.openConnection() as HttpURLConnection
-                val response = connection.inputStream.bufferedReader().use { it.readText() }
-                val json = JSONObject(response)
-                val results = json.getJSONArray("results")
-                if (results.length() > 0) {
-                    val item = results.getJSONObject(0)
-                    val pUrl = item.optString("previewUrl")
-                    previewUrl = pUrl
-                    cache[story.songId] = pUrl
-                    songArtworkUrl = item.optString("artworkUrl100").replace("100x100bb.jpg", "600x600bb.jpg")
-                }
-            } catch (e: Exception) {
-                Log.e("StorySheet", "Failed to fetch song details", e)
-            }
-        }
-    }
-
-    LaunchedEffect(previewUrl) {
-        val url = previewUrl ?: return@LaunchedEffect
-        try {
-            withContext(Dispatchers.IO) {
-                sheetMediaPlayer.apply {
-                    reset()
-                    setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                            .setUsage(AudioAttributes.USAGE_MEDIA)
-                            .build()
-                    )
-                    setDataSource(url)
-                    isLooping = true
-                    prepare() // prepare() on IO thread is faster to start than prepareAsync() on main
-                }
-            }
-            sheetMediaPlayer.start()
-        } catch (e: Exception) {
-            Log.e("StorySheet", "Failed to play music in sheet", e)
-        }
-    }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            sheetMediaPlayer.release()
-        }
-    }
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(),
-        containerColor = Color(0xFFFFF6DE),
-        scrimColor = Color.Transparent,
-        dragHandle = null
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 20.dp, start = 24.dp, end = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Box(modifier = Modifier.size(240.dp), contentAlignment = Alignment.Center) {
-                Box(
+                val targetUser = longPressedUser!!
+                val isPinned = pinnedUids.contains(targetUser.uid)
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    tonalElevation = 8.dp,
                     modifier = Modifier
-                        .size(200.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black)
-                        .border(3.dp, Color.White, CircleShape)
+                        .align(Alignment.Center)
+                        .padding(24.dp)
                 ) {
-                    if (bitmap != null) {
-                        Image(
-                            bitmap = bitmap.asImageBitmap(),
-                            contentDescription = null,
-                            modifier = Modifier.fillMaxSize(),
-                            contentScale = ContentScale.Crop
+                    Column(
+                        modifier = Modifier.padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            text = targetUser.name,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 18.sp
+                        )
+                        Text(
+                            text = if (isPinned) "Unpin Chat" else "Pin Chat",
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    val updated = pinnedUids.toMutableSet()
+                                    if (isPinned) updated.remove(targetUser.uid) else updated.add(targetUser.uid)
+                                    pinnedPrefs.edit { putStringSet("uids", updated) }
+                                    pinnedUids = updated
+                                    longPressedUser = null
+                                }
+                                .padding(vertical = 8.dp)
+                        )
+                        Text(
+                            text = "Cancel",
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { longPressedUser = null }
+                                .padding(vertical = 4.dp)
                         )
                     }
-                }
-
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .offset(x = (0.dp), y = (-10.dp))
-                        .size(65.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .border(2.dp, Color.White, RoundedCornerShape(16.dp))
-                        .background(Color(0xFFFFAB91)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (songArtworkUrl != null) {
-                        AsyncImage(
-                            model = songArtworkUrl,
-                            contentDescription = null,
-                            modifier = Modifier.fillMaxSize(),
-                            contentScale = ContentScale.Crop
-                        )
-                    } else {
-                        Icon(
-                            painter = painterResource(R.drawable.musicnote),
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(25.dp)
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(25.dp))
-            Text(
-                text = "${story.userName}, $timeAgo",
-                fontSize = 14.sp,
-                color = Color.Black.copy(0.60f),
-                fontWeight = FontWeight.Medium
-            )
-            
-            if (story.songName.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        painter = painterResource(R.drawable.musicnote),
-                        contentDescription = null,
-                        tint = Color.Black.copy(0.7f),
-                        modifier = Modifier.size(12.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = story.songName,
-                        fontSize = 12.sp,
-                        color = Color.Black.copy(0.7f),
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-fun SnapChatItem(user: SnapUser, onClick: () -> Unit, onLongClick: () -> Unit, isAnimating: Boolean = false) {
-    val isDark = isSystemInDarkTheme()
-    
-    val scale = remember { Animatable(1f) }
-    val rotation = remember { Animatable(0f) }
-
-    LaunchedEffect(isAnimating) {
-        if (isAnimating) {
-            launch {
-                scale.animateTo(0.85f, spring(dampingRatio = Spring.DampingRatioHighBouncy, stiffness = Spring.StiffnessLow))
-                scale.animateTo(1f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium))
-            }
-            launch {
-                rotation.animateTo(3f, spring(dampingRatio = Spring.DampingRatioHighBouncy))
-                rotation.animateTo(-3f, spring(dampingRatio = Spring.DampingRatioHighBouncy))
-                rotation.animateTo(0f, spring(dampingRatio = Spring.DampingRatioMediumBouncy))
-            }
-        }
-    }
-
-    Row(modifier = Modifier
-        .fillMaxWidth()
-        .graphicsLayer {
-            scaleX = scale.value
-            scaleY = scale.value
-            rotationZ = rotation.value
-        }
-        .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-        .drawBehind {
-        val strokeWidth = 1.dp.toPx()
-        val y = size.height - strokeWidth / 2
-        drawLine(color = if (isDark) Color.White.copy(alpha = 0.15f) else Color.Gray.copy(alpha = 0.1f), start = Offset(0f, y), end = Offset(size.width, y), strokeWidth = strokeWidth)
-    }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        val statusColor = if (user.status == "Online") Color(0xFFA5D6A7)
-                         else if (isDark) Color.White.copy(alpha = 0.2f)
-                         else Color(0xFFFFD54F).copy(alpha = 0.5f)
-
-        Box(modifier = Modifier.size(50.dp).border(width = 2.dp, color = statusColor, shape = CircleShape).background(MaterialTheme.colorScheme.surface, CircleShape), contentAlignment = Alignment.Center) {
-            val context = LocalContext.current
-            val imageRequest = remember(user.imageName) {
-                val data: Any = if (user.imageName.startsWith("data:image")) {
-                    try {
-                        val base64Data = user.imageName.substringAfter("base64,")
-                        Base64.decode(base64Data, Base64.DEFAULT)
-                    } catch (e: Exception) {
-                        user.imageName
-                    }
-                } else if (user.imageName.startsWith("http")) {
-                    user.imageName
-                } else if (user.imageName.isNotEmpty()) {
-                    "file:///android_asset/${user.imageName}"
-                } else {
-                    R.drawable.logo
-                }
-
-                ImageRequest.Builder(context)
-                    .data(data)
-                    .crossfade(true)
-                    .size(150, 150)
-                    .build()
-            }
-            AsyncImage(
-                model = imageRequest,
-                contentDescription = null,
-                modifier = Modifier.padding(4.dp).clip(CircleShape),
-                contentScale = ContentScale.Crop,
-                error = painterResource(R.drawable.logo)
-            )
-        }
-        Spacer(modifier = Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(text = user.name, fontSize = 17.sp, fontWeight = FontWeight.Normal, color = MaterialTheme.colorScheme.onSurface)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                val displayMsg = remember(user.lastMessage) {
-                    if (user.lastMessage.startsWith("img:")) "Sent an image"
-                    else EncryptionUtils.decrypt(user.lastMessage)
-                }
-                val statusText = when {
-                    displayMsg.isNotEmpty() -> displayMsg
-                    user.status == "Online" -> "Online"
-                    else -> "Last seen ${formatLastSeen(user.lastSeen)}"
-                }
-                Text(text = "➤", color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f), fontSize = 11.sp, modifier = Modifier.padding(end = 4.dp))
-                Text(text = statusText, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f), fontSize = 13.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-            }
-        }
-        Icon(
-            painter = painterResource(id = R.drawable.heart),
-            contentDescription = null,
-            modifier = Modifier.size(28.dp).padding(end = 4.dp),
-            tint = if (user.isPinned) Color.Red else (if (isDark) Color.White.copy(alpha = 0.6f) else Color.Black.copy(alpha = 0.4f))
-        )
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-fun FloatingBottomNavBar(
-    onCameraClick: () -> Unit,
-    onSearchClick: () -> Unit,
-    onShortsClick: () -> Unit,
-    onStoryClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val isDark = isSystemInDarkTheme()
-    val bgColor = if (isDark) Color(0xFF1A1A1A) else Color(0xFFFFF2D9)
-    val iconColor = if (isDark) Color.White else Color.Black
-
-    Box(modifier = modifier.zIndex(1f).padding(horizontal = 40.dp).height(50.dp).clip(RoundedCornerShape(30.dp)).background(bgColor).border(width = 2.dp, color = Color.White.copy(alpha = 0.2f), shape = RoundedCornerShape(30.dp))) {
-        Row(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onCameraClick, modifier = Modifier.size(36.dp)) { Icon(painterResource(R.drawable.camera), null, tint = iconColor, modifier = Modifier.size(20.dp)) }
-            Spacer(modifier = Modifier.width(16.dp))
-            IconButton(onClick = onSearchClick, modifier = Modifier.size(36.dp)) { Icon(painterResource(R.drawable.search), null, tint = iconColor, modifier = Modifier.size(20.dp)) }
-            Spacer(modifier = Modifier.width(16.dp))
-            IconButton(onClick = onShortsClick, modifier = Modifier.size(36.dp)) { Icon(painterResource(R.drawable.video), null, tint = iconColor, modifier = Modifier.size(20.dp)) }
-            Spacer(modifier = Modifier.width(16.dp))
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .clickable { onStoryClick() },
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(painterResource(R.drawable.heart), null, tint = iconColor, modifier = Modifier.size(20.dp))
-            }
-        }
-    }
-}
-
-@Composable
-fun UserActionOverlay(
-    user: SnapUser,
-    onPinToggle: (SnapUser) -> Unit,
-    onBlock: (SnapUser) -> Unit = {},
-    onDismiss: () -> Unit
-) {
-    val isDark = isSystemInDarkTheme()
-    // Glass style for dark mode, normal style for light mode
-    val bgColor = if (isDark) Color.Black.copy(alpha = 0.6f) else Color(0xFFFFF8E1).copy(alpha = 0.95f)
-    val textColor = if (isDark) Color.White else Color.Black
-    val dividerColor = if (isDark) Color.White.copy(alpha = 0.1f) else Color.Black.copy(alpha = 0.05f)
-    val borderColor = if (isDark) Color.White.copy(alpha = 0.2f) else Color.White
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .clickable(enabled = true, onClick = onDismiss)
-            .zIndex(20f),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(
-            modifier = Modifier
-                .width(280.dp)
-                .clip(RoundedCornerShape(25.dp))
-                .background(bgColor)
-                .border(1.dp, borderColor, RoundedCornerShape(25.dp))
-                .clickable(enabled = false) { } // Prevent dismiss when clicking the card
-                .padding(vertical = 12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text(
-                text = user.name,
-                fontWeight = FontWeight.Bold,
-                fontSize = 17.sp,
-                modifier = Modifier.padding(vertical = 16.dp),
-                color = textColor
-            )
-            
-            HorizontalDivider(thickness = 1.dp, color = dividerColor)
-            
-            if (!user.isPinned) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onPinToggle(user); onDismiss() }
-                        .padding(16.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text("Pin", fontSize = 16.sp, color = textColor)
-                }
-                HorizontalDivider(thickness = 1.dp, color = dividerColor)
-            }
-            
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onBlock(user); onDismiss() }
-                    .padding(16.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text("Block", color = textColor, fontSize = 16.sp)
-            }
-            
-            HorizontalDivider(thickness = 1.dp, color = dividerColor)
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onDismiss() }
-                    .padding(16.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text("Report", color = textColor, fontSize = 16.sp)
-            }
-
-            if (user.isPinned) {
-                HorizontalDivider(thickness = 1.dp, color = dividerColor)
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onPinToggle(user); onDismiss() }
-                        .padding(16.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text("Unpin", color = textColor, fontSize = 16.sp)
                 }
             }
         }
