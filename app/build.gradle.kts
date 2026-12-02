@@ -126,3 +126,11 @@ dependencies {
     debugImplementation(libs.androidx.compose.ui.test.manifest)
     debugImplementation(libs.androidx.compose.ui.tooling)
 }
+```[cite: 1, 2]
+
+---
+
+### Quick Checklist Before Running
+
+* Save all four secrets in **Settings > Secrets and variables > Actions**: `LOOMI_KEYSTORE_BASE64`, `LOOMI_STORE_PASSWORD`, `LOOMI_KEY_ALIAS` (`key13`), and `LOOMI_KEY_PASSWORD`[cite: 1, 5].
+* Push both files to `main` (or run **Release Loomi App & Desktop Packages** from **Actions**) and verify on the **Releases** page that only the `.apk`, `.deb`, `.exe`, `.msi`, and `.dmg` files appear[cite: 2].
