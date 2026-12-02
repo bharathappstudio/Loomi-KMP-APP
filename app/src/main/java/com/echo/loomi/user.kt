@@ -546,7 +546,7 @@ private fun checkInstallPermission(context: Context): Boolean {
 }
 
 private fun startDownload(context: Context, manager: DownloadManager): Long {
-    val url = "https://github.com/bharathappstudio/Loomi/releases/download/KMP/app-release.apk"
+    val url = "https://github.com/bharathappstudio/Loomi-KMP-APP/releases/download/latest/app-release.apk"
     val file = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "update.apk")
     
     // Clean up before starting
