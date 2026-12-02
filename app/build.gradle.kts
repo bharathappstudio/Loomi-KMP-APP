@@ -23,7 +23,7 @@ android {
         versionName = "1.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        
+
         // Removed x86/x86_64 to save ~25MB. APK will only work on real ARM devices.
         ndk {
             abiFilters.addAll(listOf("armeabi-v7a", "arm64-v8a"))
@@ -32,11 +32,13 @@ android {
 
     signingConfigs {
         create("release") {
-            // Replace with your actual path and credentials
-            storeFile = file("/home/bharath/Downloads/loomi.jks")
-            storePassword = "jarvisbharath07"
-            keyAlias = "key13"
-            keyPassword = "jarvisbharath07"
+            val keystorePath = System.getenv("LOOMI_KEYSTORE_PATH")
+            if (!keystorePath.isNullOrBlank()) {
+                storeFile = file(keystorePath)
+            }
+            storePassword = System.getenv("LOOMI_STORE_PASSWORD")
+            keyAlias = System.getenv("LOOMI_KEY_ALIAS")
+            keyPassword = System.getenv("LOOMI_KEY_PASSWORD")
         }
     }
 
@@ -49,14 +51,14 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            
+
             // Further optimization
             ndk {
                 debugSymbolLevel = "none"
             }
         }
     }
-    
+
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
