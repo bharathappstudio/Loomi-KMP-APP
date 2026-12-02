@@ -21,7 +21,6 @@ env:
   GH_REPO: ${{ github.repository }}
 
 jobs:
-  # Creates the release once, so the build jobs below don't race each other.
   prepare-release:
     name: Prepare GitHub Release
     runs-on: ubuntu-latest
@@ -34,7 +33,6 @@ jobs:
         run: |
           set -euo pipefail
 
-          # For branch pushes, keep a rolling "latest" tag pointing at this commit
           if [[ "$GITHUB_REF" != refs/tags/* ]]; then
             git tag -f "$RELEASE_TAG"
             git push -f origin "refs/tags/$RELEASE_TAG"
@@ -54,7 +52,7 @@ jobs:
           fi
 
   build-android:
-    name: Build Android APK & SHA-256
+    name: Build Android Release APK
     needs: prepare-release
     runs-on: ubuntu-latest
     steps:
@@ -74,21 +72,32 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x ./gradlew
 
-      - name: Build Android APK
-        run: ./gradlew :app:assembleDebug
-
-      - name: Generate SHA-256 Checksum for APK
+      - name: Decode Release Keystore to Runner Temp
+        env:
+          KEYSTORE_BASE64: ${{ secrets.LOOMI_KEYSTORE_BASE64 }}
+          KEYSTORE_OUT: ${{ runner.temp }}/loomi.jks
         run: |
-          cd app/build/outputs/apk/debug
-          sha256sum app-debug.apk > app-debug.apk.sha256
-          cat app-debug.apk.sha256
+          set -euo pipefail
+          echo "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_OUT"
 
-      - name: Upload Android APK and SHA to Release
+      - name: Build Android Release APK
+        env:
+          LOOMI_KEYSTORE_PATH: ${{ runner.temp }}/loomi.jks
+          LOOMI_STORE_PASSWORD: ${{ secrets.LOOMI_STORE_PASSWORD }}
+          LOOMI_KEY_ALIAS: ${{ secrets.LOOMI_KEY_ALIAS }}
+          LOOMI_KEY_PASSWORD: ${{ secrets.LOOMI_KEY_PASSWORD }}
+        run: ./gradlew :app:assembleRelease
+
+      - name: Upload Release APK Only
         run: |
-          gh release upload "$RELEASE_TAG" \
-            app/build/outputs/apk/debug/app-debug.apk \
-            app/build/outputs/apk/debug/app-debug.apk.sha256 \
-            --clobber
+          set -euo pipefail
+          shopt -s nullglob
+          apks=(app/build/outputs/apk/release/*.apk)
+          if [ ${#apks[@]} -eq 0 ]; then
+            echo "::error::No release APK found"
+            exit 1
+          fi
+          gh release upload "$RELEASE_TAG" "${apks[@]}" --clobber
 
   build-desktop:
     name: Build Desktop on ${{ matrix.os }}
@@ -127,30 +136,17 @@ jobs:
         run: chmod +x ./gradlew
 
       - name: Build Desktop Packages
-        run: ./gradlew ${{ matrix.tasks }} --info
+        run: ./gradlew ${{ matrix.tasks }}
 
-      - name: Generate SHA-256 Checksum for Desktop Binaries
+      - name: Upload Desktop Packages Only
         run: |
           set -euo pipefail
-          shopt -s nullglob
-          cd desktop/build/compose/binaries/main
-          for f in */*.deb */*.exe */*.msi */*.dmg; do
-            dir=$(dirname "$f")
-            file=$(basename "$f")
-            # sha256sum on Linux/Windows, shasum on macOS
-            (cd "$dir" && { sha256sum "$file" 2>/dev/null || shasum -a 256 "$file"; } > "$file.sha256")
-            cat "$dir/$file.sha256"
-          done
-
-      - name: Upload Desktop Packages and SHA to Release
-        run: |
           shopt -s nullglob
           files=(
             desktop/build/compose/binaries/main/*/*.deb
             desktop/build/compose/binaries/main/*/*.exe
             desktop/build/compose/binaries/main/*/*.msi
             desktop/build/compose/binaries/main/*/*.dmg
-            desktop/build/compose/binaries/main/*/*.sha256
           )
           if [ ${#files[@]} -eq 0 ]; then
             echo "::warning::No desktop packages found to upload"
