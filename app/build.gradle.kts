@@ -4,7 +4,6 @@ plugins {
     alias(libs.plugins.google.services)
 }
 
-// Dummy task to satisfy IDE sync requirement for Gradle 9.x/Kotlin 2.x
 tasks.register("prepareKotlinBuildScriptModel") {}
 
 android {
@@ -24,7 +23,6 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-        // Removed x86/x86_64 to save ~25MB. APK will only work on real ARM devices.
         ndk {
             abiFilters.addAll(listOf("armeabi-v7a", "arm64-v8a"))
         }
@@ -51,8 +49,6 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-
-            // Further optimization
             ndk {
                 debugSymbolLevel = "none"
             }
@@ -74,6 +70,7 @@ android {
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
     }
+
     buildFeatures {
         compose = true
     }
