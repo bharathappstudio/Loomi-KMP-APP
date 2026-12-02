@@ -78,7 +78,8 @@ jobs:
           KEYSTORE_OUT: ${{ runner.temp }}/loomi.jks
         run: |
           set -euo pipefail
-          echo "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_OUT"
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE_OUT"
+          test -s "$KEYSTORE_OUT"
 
       - name: Build Android Release APK
         env:
