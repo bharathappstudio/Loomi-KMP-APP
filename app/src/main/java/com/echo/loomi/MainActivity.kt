@@ -1660,7 +1660,7 @@ fun GlassFolderNavBar(
     title: String = "Menu",
     userName: String = "",
     mode: FolderMode = FolderMode.FAN,
-    folderWidth: Dp = 140.dp,
+    folderWidth: Dp = 200.dp,
     spread: Float = 1.1f
 ) {
     val n = items.size
@@ -1695,7 +1695,7 @@ fun GlassFolderNavBar(
 
     val cardShape = RoundedCornerShape((fw * 0.08f).dp)
     val flapShape = RoundedCornerShape(radius.dp)
-    val selectedBrush = remember { Brush.linearGradient(listOf(Color(0xFFC8E6C9), Color(0xFFA5D6A7))) }
+    val selectedBrush = remember { Brush.linearGradient(listOf(Color(0xFFC8E6C9), Color(0xFFC8E6C9))) }
 
     // x position (container dp) of every card when fully open -> used to find the card under the finger
     val openCenters = remember(n, fw, fh, iw, ih, cw, spread, mode) {
@@ -1937,7 +1937,7 @@ fun GlassFolderNavBar(
                             } else if (expanded) {
                                 "Release to select"
                             } else {
-                                "Hold & drag"
+                                "Hold"
                             },
                             color = if (selectedIndex in items.indices) pal.text else pal.muted,
                             fontSize = 10.sp,
