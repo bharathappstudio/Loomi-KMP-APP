@@ -92,8 +92,6 @@ import java.util.concurrent.TimeUnit
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -1694,13 +1692,13 @@ fun GlassFolderNavBar(
 
     LaunchedEffect(expanded) {
         val target = if (expanded) 1f else 0f
-        val springSpec = spring<Float>(dampingRatio = 0.70f, stiffness = 550f)
+        val springSpec = spring<Float>(dampingRatio = 0.67f, stiffness = 320f)
         launch { flap.animateTo(target, springSpec) }
         launch { plusRot.animateTo(target, springSpec) }
         progress.forEachIndexed { i, anim ->
             launch {
                 val order = if (expanded) n - 1 - i else i
-                delay(order * 18L)
+                delay(order * 38L)
                 anim.animateTo(target, springSpec)
             }
         }
@@ -1720,31 +1718,38 @@ fun GlassFolderNavBar(
         modifier = modifier
             .width(cw.dp)
             .height(ch.dp)
-            .pointerInput(items) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    onExpandedChange(true)
-
-                    val cwPx = with(density) { cw.dp.toPx() }
-                    val fracDown = (down.position.x / cwPx).coerceIn(0f, 0.999f)
-                    hoveredIndex = (fracDown * n).toInt().coerceIn(0, n - 1)
-
-                    val pointerId = down.id
+            .pointerInput(items, expanded) {
+                awaitPointerEventScope {
                     while (true) {
                         val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == pointerId }
-                        if (change == null || !change.pressed) {
-                            val selected = hoveredIndex
-                            if (selected != null && selected in items.indices) {
-                                items[selected].onClick()
+                        when (event.type) {
+                            PointerEventType.Press -> {
+                                onExpandedChange(true)
+                                val change = event.changes.firstOrNull()
+                                if (change != null) {
+                                    val touchX = change.position.x
+                                    val cwPx = with(density) { cw.dp.toPx() }
+                                    val fraction = (touchX / cwPx).coerceIn(0f, 0.999f)
+                                    hoveredIndex = (fraction * n).toInt().coerceIn(0, n - 1)
+                                }
                             }
-                            hoveredIndex = null
-                            onExpandedChange(false)
-                            break
-                        } else {
-                            val dragX = change.position.x
-                            val frac = (dragX / cwPx).coerceIn(0f, 0.999f)
-                            hoveredIndex = (frac * n).toInt().coerceIn(0, n - 1)
+                            PointerEventType.Move -> {
+                                val change = event.changes.firstOrNull()
+                                if (change != null) {
+                                    val touchX = change.position.x
+                                    val cwPx = with(density) { cw.dp.toPx() }
+                                    val fraction = (touchX / cwPx).coerceIn(0f, 0.999f)
+                                    hoveredIndex = (fraction * n).toInt().coerceIn(0, n - 1)
+                                }
+                            }
+                            PointerEventType.Release, PointerEventType.Exit -> {
+                                val selected = hoveredIndex
+                                if (selected != null && selected in items.indices) {
+                                    items[selected].onClick()
+                                }
+                                hoveredIndex = null
+                                onExpandedChange(false)
+                            }
                         }
                     }
                 }
@@ -1803,13 +1808,13 @@ fun GlassFolderNavBar(
                             translationX = pose.x.dp.toPx()
                             translationY = pose.y.dp.toPx()
                             rotationZ = if (isSelected) 0f else pose.rot
-                            val scaleMultiplier = if (isSelected) 1.05f else 0.95f
+                            val scaleMultiplier = if (isSelected) 1.40f else 0.88f
                             scaleX = pose.scale * scaleMultiplier
                             scaleY = pose.scale * scaleMultiplier
                         }
                         .clip(cardShape)
                         .background(
-                            if (isSelected) Brush.linearGradient(listOf(Color(0xFFC8E6C9), Color(0xFFA5D6A7)))
+                            if (isSelected) Brush.linearGradient(listOf(Color(0xFFA5D6A7), Color(0xFF81C995)))
                             else Brush.linearGradient(item.colors)
                         )
                         .border(
@@ -1822,7 +1827,7 @@ fun GlassFolderNavBar(
                     Icon(
                         painter = painterResource(id = item.iconRes),
                         contentDescription = item.label,
-                        tint = if (isSelected) Color(0xFF1B5E20) else Color(0xFF222228),
+                        tint = if (isSelected) Color(0xFF00380A) else Color(0xFF222228),
                         modifier = Modifier.size(20.dp)
                     )
                 }
