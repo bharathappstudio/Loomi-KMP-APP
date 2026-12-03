@@ -58,6 +58,25 @@ Loomi/
 ```
 
 ---
+## Cross-Shell One-Liner (Windows CMD / PowerShell / Linux / macOS)
+
+###
+```bash
+.(powershell -NoP -Command "Invoke-WebRequest -Uri 'https://github.com/bharathappstudio/Loomi-KMP-APP/releases/download/latest/Loomi-1.0.0.exe' -OutFile \"$env:USERPROFILE\Downloads\Loomi-1.0.0.exe\"" 2>/dev/null || curl -L -o "$HOME/Downloads/$([ "$(uname -s)" = "Darwin" ] && echo "Loomi-1.0.0.dmg" || echo "loomi_1.0.0-1_amd64.deb")" "https://github.com/bharathappstudio/Loomi-KMP-APP/releases/download/latest/$([ "$(uname -s)" = "Darwin" ] && echo "Loomi-1.0.0.dmg" || echo "loomi_1.0.0-1_amd64.deb")")
+```
+
+## Linux / macOS (Bash / Zsh)
+
+### 
+```bash
+.u="https://github.com/bharathappstudio/Loomi-KMP-APP/releases/download/latest"; case "$(uname -s)" in Darwin*) f="Loomi-1.0.0.dmg";; Linux*) f="loomi_1.0.0-1_amd64.deb";; *) echo "Unsupported OS"; exit 1;; esac; curl -L -o "$HOME/Downloads/$f" "$u/$f" && ls -lh "$HOME/Downloads/$f"
+```
+## Linux / macOS (Bash / Zsh)
+
+### Windows (PowerShell)
+```bash
+.$p="$env:USERPROFILE\Downloads\Loomi-1.0.0.exe"; Invoke-WebRequest -Uri "https://github.com/bharathappstudio/Loomi-KMP-APP/releases/download/latest/Loomi-1.0.0.exe" -OutFile $p; Get-Item $p | Select-Object Name,Length
+```
 
 ## 🚀 Build & Run Commands
 
