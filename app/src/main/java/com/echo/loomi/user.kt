@@ -396,49 +396,19 @@ fun HelloWorld() {
                 }
             }
 
-            // Main Content Area (Logs & SOS)
+            // Main Content Area (Only P.Grid Animation)
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
                 contentAlignment = Alignment.Center
             ) {
-                // Console Logs
-                val listState = rememberLazyListState()
-                // Auto-scroll to bottom of the console
-                LaunchedEffect(downloadLogs.size) {
-                    if (downloadLogs.isNotEmpty()) {
-                        listState.animateScrollToItem(downloadLogs.size - 1)
-                    }
-                }
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
-                ) {
-                    items(downloadLogs) { log ->
-                        Text(
-                            text = log,
-                            color = black.copy(alpha = 0.8f),
-                            fontSize = 10.sp,
-                            fontFamily = FontFamily.Monospace,
-                            textAlign = TextAlign.Start,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 1.dp),
-                            maxLines = 1
-                        )
-                    }
-                }
-
-                // SOS Icon (Hides on shake/download start)
-                if (showSos) {
-                    Image(
-                        painter = painterResource(id = R.drawable.sos),
-                        contentDescription = "SOS",
-                        modifier = Modifier.size(200.dp)
-                    )
-                }
+                MonoLoader(
+                    animation = MonoLoaderType.PixelGrid,
+                    color = Color.Black,
+                    size = 90.dp,
+                    speed = 0.8f
+                )
             }
 
             // BOTTOM AREA (Includes Update UI and Footer)

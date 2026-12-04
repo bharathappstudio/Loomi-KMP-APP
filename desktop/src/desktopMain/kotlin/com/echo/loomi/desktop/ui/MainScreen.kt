@@ -42,6 +42,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.input.key.*
+import com.echo.loomi.MonoLoader
+import com.echo.loomi.MonoLoaderType
 import com.echo.loomi.desktop.network.DesktopAudioService
 import com.echo.loomi.desktop.network.FirebaseClient
 import com.echo.loomi.desktop.network.LiveKitClient
@@ -899,20 +901,38 @@ fun ChatPane(
             ProfileImage(receiver.imageName, 44.dp)
             Spacer(modifier = Modifier.width(12.dp))
             Column {
-                Text(
-                    receiver.name,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = textColor
-                )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        receiver.name,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = textColor
+                    )
+                    MonoLoader(
+                        animation = MonoLoaderType.Shift,
+                        color = textColor.copy(0.6f),
+                        size = 16.dp,
+                        speed = 1f
+                    )
+                }
                 val isOnline = receiver.status.equals("Online", ignoreCase = true) && 
                               (System.currentTimeMillis() - receiver.lastSeen < 60000)
-                Text(
-                    text = if (isOnline) "Online" else "Offline",
-                    fontSize = 12.sp,
-                    color = if (isOnline) Color(0xFF34C759) else secondaryColor,
-                    fontWeight = FontWeight.Medium
-                )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = if (isOnline) "Online" else "Offline",
+                        fontSize = 12.sp,
+                        color = if (isOnline) Color(0xFF34C759) else secondaryColor,
+                        fontWeight = FontWeight.Medium
+                    )
+                    if (isOnline) {
+                        MonoLoader(
+                            animation = MonoLoaderType.Pulse,
+                            color = Color(0xFF34C759),
+                            size = 12.dp,
+                            speed = 0.8f
+                        )
+                    }
+                }
             }
             Spacer(modifier = Modifier.weight(1f))
             IconButton(onClick = onCall) {

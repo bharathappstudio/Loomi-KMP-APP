@@ -539,20 +539,36 @@ fun MessageTopBar(
                 Spacer(Modifier.width(12.dp))
                 
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = receiverName,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
-                        letterSpacing = 0.5.sp
-                    )
-                    if (isTyping) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
-                            text = "typing...",
-                            fontSize = 12.sp,
-                            color = Color(0xFF5856D6),
-                            fontWeight = FontWeight.Medium
+                            text = receiverName,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
+                            letterSpacing = 0.5.sp
                         )
+                        MonoLoader(
+                            animation = MonoLoaderType.Shift,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                            size = 18.dp,
+                            speed = 1f
+                        )
+                    }
+                    if (isTyping) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = "typing",
+                                fontSize = 12.sp,
+                                color = Color(0xFF5856D6),
+                                fontWeight = FontWeight.Medium
+                            )
+                            MonoLoader(
+                                animation = MonoLoaderType.Pulse,
+                                color = Color(0xFF5856D6),
+                                size = 16.dp,
+                                speed = 0.8f
+                            )
+                        }
                     }
                 }
 
@@ -771,33 +787,14 @@ fun ChatBubble(msg: ChatMessage, isMe: Boolean, onImageClick: (String) -> Unit) 
                     }
                 }
             } else {
-                // End-to-End Decryption with One-Line Time integration
+                // End-to-End Decryption with SoftHeading Animation
                 val decryptedMessage = EncryptionUtils.decrypt(msg.message)
-                val timeColor = (if (isDark) Color.White else Color.Black).copy(alpha = 0.5f)
                 
-                val annotatedContent = buildAnnotatedString {
-                    // First, parse the markdown (bold text)
-                    val parts = decryptedMessage.split("**")
-                    parts.forEachIndexed { index, part ->
-                        if (index % 2 == 1) {
-                            withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(part) }
-                        } else {
-                            append(part)
-                        }
-                    }
-                    
-                    // Then append the time with a different style
-                    append("  ")
-                    withStyle(SpanStyle(fontSize = 11.sp, color = timeColor, fontWeight = FontWeight.Normal)) {
-                        append(formatMessageTime(msg.timestamp))
-                    }
-                }
-
-                Text(
-                    text = annotatedContent,
+                SoftHeading(
+                    text = decryptedMessage,
                     fontSize = 16.sp,
-                    lineHeight = 22.sp,
-                    color = if (isDark) Color.White else Color(0xB3000000)
+                    color = if (isDark) Color.White else Color.Black,
+                    stagger = 0.03f
                 )
             }
         }
