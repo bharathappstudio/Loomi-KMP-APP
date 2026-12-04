@@ -104,6 +104,16 @@ import kotlin.math.abs
 import kotlin.math.asin
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.math.sqrt
+import kotlin.math.roundToInt
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.util.lerp
 
 class MainActivity : ComponentActivity() {
 
@@ -362,6 +372,7 @@ fun SnapStyleScreen(onLogout: () -> Unit, onAddAccount: () -> Unit) {
     val pagerState = rememberPagerState(initialPage = 1) { 2 }
     val scope = rememberCoroutineScope()
     var isShortsVisible by remember { mutableStateOf(false) }
+    var folderLaunch by remember { mutableStateOf<FolderLaunch?>(null) }
 
     Box(modifier = Modifier.fillMaxSize()) {
         HorizontalPager(
@@ -389,7 +400,8 @@ fun SnapStyleScreen(onLogout: () -> Unit, onAddAccount: () -> Unit) {
                     },
                     onShortsClick = {
                         isShortsVisible = true
-                    }
+                    },
+                    onFolderLaunch = { folderLaunch = it }
                 )
             }
         }
@@ -399,17 +411,35 @@ fun SnapStyleScreen(onLogout: () -> Unit, onAddAccount: () -> Unit) {
                 ShortsScreen(onBack = { isShortsVisible = false })
             }
         }
+
+        // Apple-style "open" animation of the card you released in the folder menu
+        folderLaunch?.let { info ->
+            FolderOpenOverlay(
+                info = info,
+                onAction = { info.item.onClick() },
+                onFinished = { folderLaunch = null },
+                modifier = Modifier.zIndex(200f)
+            )
+        }
     }
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun MainContent(onLogout: () -> Unit, onAddAccount: () -> Unit, onCameraClick: () -> Unit, onShortsClick: () -> Unit) {
+fun MainContent(
+    onLogout: () -> Unit,
+    onAddAccount: () -> Unit,
+    onCameraClick: () -> Unit,
+    onShortsClick: () -> Unit,
+    onFolderLaunch: ((FolderLaunch) -> Unit)? = null
+) {
     val isDark = isSystemInDarkTheme()
     val usersList = remember { mutableStateListOf<SnapUser>() }
     val storiesList = remember { mutableStateListOf<Story>() }
     var selectedStoryForSheet by remember { mutableStateOf<Story?>(null) }
     var longPressedUser by remember { mutableStateOf<SnapUser?>(null) }
+    // true while the pin/block/report menu is open (false = it is playing its exit animation)
+    var userMenuOpen by remember { mutableStateOf(false) }
     val pullRefreshState = rememberPullToRefreshState()
     var isStoryReadyToShow by remember { mutableStateOf(false) }
 
@@ -442,7 +472,7 @@ fun MainContent(onLogout: () -> Unit, onAddAccount: () -> Unit, onCameraClick: (
     BackHandler(enabled = isNavOpen || isSearchVisible || isStoriesVisible || selectedStoryForSheet != null || longPressedUser != null) {
         when {
             isNavOpen -> isNavOpen = false
-            longPressedUser != null -> longPressedUser = null
+            longPressedUser != null -> userMenuOpen = false
             selectedStoryForSheet != null -> selectedStoryForSheet = null
             isSearchVisible -> isSearchVisible = false
             isStoriesVisible -> isStoriesVisible = false
@@ -492,8 +522,8 @@ fun MainContent(onLogout: () -> Unit, onAddAccount: () -> Unit, onCameraClick: (
     }
 
     val blurProgress by animateFloatAsState(
-        targetValue = if (selectedStoryForSheet != null || longPressedUser != null) 1f else 0f,
-        animationSpec = tween(200),
+        targetValue = if (selectedStoryForSheet != null || userMenuOpen) 1f else 0f,
+        animationSpec = tween(420, easing = FastOutSlowInEasing),
         label = "sheet_blur"
     )
 
@@ -1100,6 +1130,7 @@ fun MainContent(onLogout: () -> Unit, onAddAccount: () -> Unit, onCameraClick: (
                                         context.startActivity(intent)
                                     }, onLongClick = {
                                         longPressedUser = user
+                                        userMenuOpen = true
                                     })
                             }
                         }
@@ -1140,18 +1171,42 @@ fun MainContent(onLogout: () -> Unit, onAddAccount: () -> Unit, onCameraClick: (
                     )
                 )
 
-                GlassFolderNavBar(
-                    items = navItems,
-                    expanded = isNavOpen,
-                    onExpandedChange = { isNavOpen = it },
-                    userName = currentUserName,
-                    folderWidth = 140.dp,
-                    spread = 1.1f,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .navigationBarsPadding()
-                        .padding(bottom = 8.dp)
-                )
+                val context = LocalContext.current
+                val navPrefs = remember { context.getSharedPreferences("echo_prefs", android.content.Context.MODE_PRIVATE) }
+                val modernNavbarEnabled = navPrefs.getBoolean("modern_navbar", true)
+
+                if (modernNavbarEnabled) {
+                    GlassFolderNavBar(
+                        items = navItems,
+                        expanded = isNavOpen,
+                        onExpandedChange = { isNavOpen = it },
+                        userName = currentUserName,
+                        folderWidth = 140.dp,
+                        spread = 1.1f,
+                        onItemLaunch = onFolderLaunch,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .padding(bottom = 8.dp)
+                    )
+                } else {
+                    FloatingBottomNavBar(
+                        onCameraClick = onCameraClick,
+                        onSearchClick = {
+                            isSearchVisible = !isSearchVisible
+                            if (isSearchVisible) isStoriesVisible = false
+                        },
+                        onShortsClick = onShortsClick,
+                        onStoryClick = {
+                            isStoriesVisible = !isStoriesVisible
+                            if (isStoriesVisible) isSearchVisible = false
+                        },
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .padding(bottom = 16.dp)
+                    )
+                }
             }
 
             if (selectedStoryForSheet != null && isStoryReadyToShow) {
@@ -1174,6 +1229,7 @@ fun MainContent(onLogout: () -> Unit, onAddAccount: () -> Unit, onCameraClick: (
             if (longPressedUser != null) {
                 UserActionOverlay(
                     user = longPressedUser!!,
+                    visible = userMenuOpen,
                     onPinToggle = { user ->
                         val newPinned = if (pinnedUids.contains(user.uid)) {
                             pinnedUids - user.uid
@@ -1190,7 +1246,8 @@ fun MainContent(onLogout: () -> Unit, onAddAccount: () -> Unit, onCameraClick: (
                             animatingUserUid = null
                         }
                     },
-                    onDismiss = { longPressedUser = null }
+                    onDismiss = { userMenuOpen = false },
+                    onExited = { if (!userMenuOpen) longPressedUser = null }
                 )
             }
         }
@@ -1349,11 +1406,11 @@ fun StoryBottomSheet(
             if (story.songName.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        painter = painterResource(R.drawable.musicnote),
-                        contentDescription = null,
-                        tint = Color.Black.copy(0.7f),
-                        modifier = Modifier.size(12.dp)
+                    MonoLoader(
+                        animation = MonoLoaderType.Rhythm,
+                        color = Color.Black.copy(0.7f),
+                        size = 14.dp,
+                        speed = 0.8f
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
@@ -1503,11 +1560,12 @@ fun FloatingBottomNavBar(
 }
 
 // =====================================================================================
-//  GLASS FOLDER NAV BAR  (hold -> drag -> release)
-//  - Closed  : only the front glass is visible, cards are fully hidden (0%).
-//  - Hold    : cards spring out of the folder in a fan.
-//  - Drag    : the card nearest to your finger turns light green and grows 5%.
-//  - Release : runs the selected card's action. Release away from cards = cancel.
+//  GLASS FOLDER NAV BAR  (modern: hold -> drag -> release -> Apple-style open)
+//  - Closed  : only the frosted glass dock is visible, cards are fully hidden.
+//  - Hold    : cards spring out of the folder in a fan. NOTHING is selected yet.
+//  - Drag    : slide your finger onto a card -> it turns light green and grows 5%.
+//  - Release : on a selected card -> that card opens full screen (Apple style), then its
+//              action runs. Release anywhere else -> nothing happens, folder just closes.
 // =====================================================================================
 
 enum class FolderMode { FAN, POP }
@@ -1517,6 +1575,13 @@ data class FolderNavItem(
     val iconRes: Int,
     val colors: List<Color>,
     val onClick: () -> Unit
+)
+
+/** Everything FolderOpenOverlay needs to animate the released card into a full screen. */
+class FolderLaunch(
+    val item: FolderNavItem,
+    val rect: Rect,        // where the card is on screen (window pixels)
+    val cornerPx: Float    // corner radius of the card (pixels)
 )
 
 private class FolderPalette(
@@ -1562,6 +1627,7 @@ private val FolderBaseRot = floatArrayOf(-3.5f, 2.5f, -1.2f, 4f, -4.5f, 1.5f, -2
 private const val RAD_TO_DEG = 57.29578f
 private const val DEG_TO_RAD = 0.017453292f
 private const val FOLDER_MIN_HOLD_MS = 150L   // quick taps do nothing, you must hold
+private val FolderSelectedGreen = Color(0xFFC8E6C9)
 
 private class CardPose(val x: Float, val y: Float, val rot: Float, val scale: Float)
 
@@ -1637,18 +1703,40 @@ private fun cardPose(
     return CardPose(x, y, rot, s)
 }
 
-/** Index of the card whose open-position is nearest to the finger (x in container dp), or -1 if too far. */
-private fun pickFolderCard(xDp: Float, centers: FloatArray, maxDist: Float): Int {
+/** Distance from the finger to a card centre, measured in "card radii" (1.0 = edge of the card zone). */
+private fun folderDist(fx: Float, fy: Float, cx: FloatArray, cy: FloatArray, rx: Float, ry: Float, i: Int): Float {
+    val dx = (fx - cx[i]) / rx
+    val dy = (fy - cy[i]) / ry
+    return sqrt(dx * dx + dy * dy)
+}
+
+/**
+ * Card under the finger, or -1 if the finger is not on any card.
+ * Positions are in container dp. The current card gets a little extra room so it doesn't flicker.
+ */
+private fun pickFolderCard(
+    fx: Float,
+    fy: Float,
+    cx: FloatArray,
+    cy: FloatArray,
+    rx: Float,
+    ry: Float,
+    current: Int
+): Int {
     var best = -1
-    var bestDist = Float.MAX_VALUE
-    for (i in centers.indices) {
-        val dist = abs(xDp - centers[i])
-        if (dist < bestDist) {
-            bestDist = dist
+    var bestD = Float.MAX_VALUE
+    for (i in cx.indices) {
+        val d = folderDist(fx, fy, cx, cy, rx, ry, i)
+        if (d < bestD) {
+            bestD = d
             best = i
         }
     }
-    return if (bestDist <= maxDist) best else -1
+    if (current in cx.indices) {
+        val curD = folderDist(fx, fy, cx, cy, rx, ry, current)
+        if (curD <= 1.2f && (bestD > 1f || curD - bestD < 0.15f)) return current
+    }
+    return if (bestD <= 1f) best else -1
 }
 
 @Composable
@@ -1661,7 +1749,8 @@ fun GlassFolderNavBar(
     userName: String = "",
     mode: FolderMode = FolderMode.FAN,
     folderWidth: Dp = 200.dp,
-    spread: Float = 1.1f
+    spread: Float = 1.1f,
+    onItemLaunch: ((FolderLaunch) -> Unit)? = null
 ) {
     val n = items.size
     if (n == 0) return
@@ -1674,9 +1763,14 @@ fun GlassFolderNavBar(
     // always use the newest lambdas / items inside the long-running gesture coroutine
     val currentItems by rememberUpdatedState(items)
     val currentOnExpandedChange by rememberUpdatedState(onExpandedChange)
+    val currentOnLaunch by rememberUpdatedState(onItemLaunch)
 
-    // card under the finger (-1 = none)
+    // card under the finger (-1 = none). Holding alone selects NOTHING.
     var selectedIndex by remember { mutableIntStateOf(-1) }
+    // card that was just launched: hidden instantly because the open-overlay takes over
+    var hiddenIndex by remember { mutableIntStateOf(-1) }
+    // where this nav sits on screen (window px), needed for the open animation
+    val containerPos = remember { FloatArray(2) }
 
     // ---- geometry (all in dp as Float) ----
     val fw = folderWidth.value
@@ -1688,18 +1782,24 @@ fun GlassFolderNavBar(
     val ih = iw * 1.05f
     val cw = fw * 1.55f                // container width
     val ch = fh + ih * 1.05f           // container height (room for cards above the folder)
-    val radius = fw * 0.14f
+    val radius = fw * 0.16f
     val cardLeft = (cw - iw) / 2f
     val cardTop = ch - fh + tabH + fh * 0.07f
+    val flapTopY = ch - frontH         // y of the glass dock inside the container
     val restPeek = 0.0f                // 0 = cards fully hidden when not holding
 
     val cardShape = RoundedCornerShape((fw * 0.08f).dp)
     val flapShape = RoundedCornerShape(radius.dp)
-    val selectedBrush = remember { Brush.linearGradient(listOf(Color(0xFFC8E6C9), Color(0xFFC8E6C9))) }
 
-    // x position (container dp) of every card when fully open -> used to find the card under the finger
-    val openCenters = remember(n, fw, fh, iw, ih, cw, spread, mode) {
-        FloatArray(n) { i -> cw / 2f + cardPose(i, n, 1f, 0f, fw, fh, iw, ih, cw, spread, mode).x }
+    // final (fully open) pose + centre of every card, used to find the card under the finger
+    val openPoses = remember(n, fw, fh, iw, ih, cw, spread, mode) {
+        Array(n) { i -> cardPose(i, n, 1f, 0f, fw, fh, iw, ih, cw, spread, mode) }
+    }
+    val openCx = remember(openPoses, cardLeft, iw) {
+        FloatArray(n) { i -> cardLeft + iw / 2f + openPoses[i].x }
+    }
+    val openCy = remember(openPoses, cardTop, ih) {
+        FloatArray(n) { i -> cardTop + ih / 2f + openPoses[i].y }
     }
 
     // ---- springs ----
@@ -1742,11 +1842,16 @@ fun GlassFolderNavBar(
         if (selectedIndex in 0 until n) ordered + selectedIndex else ordered
     }
 
-    // The container itself has NO touch handling, so the empty space above the folder never blocks your list.
+    // The container itself has NO touch handling, so the empty space above the dock never blocks your list.
     Box(
         modifier = modifier
             .width(cw.dp)
             .height(ch.dp)
+            .onGloballyPositioned { coords ->
+                val pos = coords.positionInRoot()
+                containerPos[0] = pos.x
+                containerPos[1] = pos.y
+            }
     ) {
 
         // ---------- cards (menu items) : icon only ----------
@@ -1758,7 +1863,7 @@ fun GlassFolderNavBar(
                 .drawWithContent {
                     drawContent()
                     val total = size.height
-                    val flapTopPx = (ch - frontH).dp.toPx()
+                    val flapTopPx = flapTopY.dp.toPx()
                     val fadeStart = (flapTopPx + 8.dp.toPx()) / total
                     val fadeEnd = (flapTopPx + 22.dp.toPx()) / total
                     drawRect(
@@ -1807,14 +1912,22 @@ fun GlassFolderNavBar(
                                 val sc = pose.scale * 0.88f * (1f + 0.05f * s)   // selected card grows only 5%
                                 scaleX = sc
                                 scaleY = sc
-                                alpha = (p * 3.5f).coerceIn(0f, 1f)             // fully invisible when closed
+                                shadowElevation = (4f + 6f * s).dp.toPx()
+                                shape = cardShape
+                                clip = false
+                                alpha = if (hiddenIndex == index) 0f else (p * 3.5f).coerceIn(0f, 1f)
                             }
                             .clip(cardShape)
                             .background(Brush.linearGradient(item.colors))
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(Color.White.copy(alpha = 0.35f), Color.Transparent)
+                                )
+                            )
                             .drawBehind {
                                 // light green selection fade-in
                                 drawRect(
-                                    brush = selectedBrush,
+                                    color = FolderSelectedGreen,
                                     alpha = sel.value.coerceIn(0f, 1f)
                                 )
                             }
