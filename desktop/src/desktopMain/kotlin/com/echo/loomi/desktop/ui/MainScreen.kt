@@ -127,6 +127,50 @@ fun MainScreen(
     // Full Screen Image state
     var selectedFullScreenImage by remember { mutableStateOf<String?>(null) }
 
+    // First Open Notification Permission Prompt
+    var showNotificationPermissionDialog by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        try {
+            val notifFile = File(System.getProperty("user.home"), ".gemini/antigravity/loomi_cache/notif_permission.json")
+            if (!notifFile.exists()) {
+                showNotificationPermissionDialog = true
+            }
+        } catch (e: Exception) {}
+    }
+
+    if (showNotificationPermissionDialog) {
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text("Enable Notifications", fontWeight = FontWeight.Bold) },
+            text = { Text("Allow Loomi to send instant desktop notifications for incoming messages and calls.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    try {
+                        val notifFile = File(System.getProperty("user.home"), ".gemini/antigravity/loomi_cache/notif_permission.json")
+                        notifFile.parentFile?.mkdirs()
+                        notifFile.writeText("{\"granted\": true}")
+                    } catch (e: Exception) {}
+                    showNotificationPermissionDialog = false
+                }) {
+                    Text("Allow", fontWeight = FontWeight.Bold, color = Color.Black)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    try {
+                        val notifFile = File(System.getProperty("user.home"), ".gemini/antigravity/loomi_cache/notif_permission.json")
+                        notifFile.parentFile?.mkdirs()
+                        notifFile.writeText("{\"granted\": false}")
+                    } catch (e: Exception) {}
+                    showNotificationPermissionDialog = false
+                }) {
+                    Text("Not Now", color = Color.Gray)
+                }
+            },
+            containerColor = if (isDark) Color(0xFF1E1E1E) else Color.White
+        )
+    }
+
     // Initial Load from Cache
     LaunchedEffect(Unit) {
         val cachedUsers = LocalCacheManager.loadUsers()

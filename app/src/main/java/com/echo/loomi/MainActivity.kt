@@ -1140,18 +1140,41 @@ fun MainContent(onLogout: () -> Unit, onAddAccount: () -> Unit, onCameraClick: (
                     )
                 )
 
-                GlassFolderNavBar(
-                    items = navItems,
-                    expanded = isNavOpen,
-                    onExpandedChange = { isNavOpen = it },
-                    userName = currentUserName,
-                    folderWidth = 140.dp,
-                    spread = 1.1f,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .navigationBarsPadding()
-                        .padding(bottom = 8.dp)
-                )
+                val context = LocalContext.current
+                val navPrefs = remember { context.getSharedPreferences("echo_prefs", android.content.Context.MODE_PRIVATE) }
+                val modernNavbarEnabled = navPrefs.getBoolean("modern_navbar", true)
+
+                if (modernNavbarEnabled) {
+                    GlassFolderNavBar(
+                        items = navItems,
+                        expanded = isNavOpen,
+                        onExpandedChange = { isNavOpen = it },
+                        userName = currentUserName,
+                        folderWidth = 140.dp,
+                        spread = 1.1f,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .padding(bottom = 8.dp)
+                    )
+                } else {
+                    FloatingBottomNavBar(
+                        onCameraClick = onCameraClick,
+                        onSearchClick = {
+                            isSearchVisible = !isSearchVisible
+                            if (isSearchVisible) isStoriesVisible = false
+                        },
+                        onShortsClick = onShortsClick,
+                        onStoryClick = {
+                            isStoriesVisible = !isStoriesVisible
+                            if (isStoriesVisible) isSearchVisible = false
+                        },
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .padding(bottom = 16.dp)
+                    )
+                }
             }
 
             if (selectedStoryForSheet != null && isStoryReadyToShow) {

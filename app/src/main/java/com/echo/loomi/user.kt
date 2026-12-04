@@ -473,9 +473,9 @@ fun HelloWorld() {
                                     fontFamily = FontFamily.Monospace
                                 )
                             }
-                            
+
                             Spacer(modifier = Modifier.height(16.dp))
-                            
+
                             LinearWavyProgressIndicator(
                                 progress = { animatedProgress },
                                 modifier = Modifier.fillMaxWidth().height(10.dp),
@@ -484,7 +484,7 @@ fun HelloWorld() {
                             )
 
                             Spacer(modifier = Modifier.height(10.dp))
-                            
+
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween

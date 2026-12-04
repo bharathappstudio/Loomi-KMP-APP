@@ -137,7 +137,7 @@ fun SettingUI(onLogout: () -> Unit) {
     val isPreviewing = isChipPressed || isSliderPressed || isSliderDragged
 
     val prefs = remember { context.getSharedPreferences("echo_prefs", Context.MODE_PRIVATE) }
-    var userBlurValue by remember { mutableFloatStateOf(prefs.getFloat("user_blur", 20f)) }
+    var userBlurValue by remember { mutableFloatStateOf(prefs.getFloat("user_blur", 40f)) }
 
     val animatedUserBlur by animateFloatAsState(
         targetValue = if (isPreviewing) userBlurValue else 0f,
@@ -325,7 +325,39 @@ fun SettingUI(onLogout: () -> Unit) {
 
         Spacer(Modifier.height(24.dp))
 
-        SettingRow("Loomi Realtime Database", true) { /* context.startActivity(Intent(context, DataBackupScreen::class.java)) */ }
+        var modernNavbarEnabled by remember { mutableStateOf(prefs.getBoolean("modern_navbar", true)) }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .clickable {
+                    modernNavbarEnabled = !modernNavbarEnabled
+                    prefs.edit().putBoolean("modern_navbar", modernNavbarEnabled).apply()
+                }
+                .padding(horizontal = 12.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Modern Navbar", fontSize = 16.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface)
+                Spacer(Modifier.height(2.dp))
+                Text(if (modernNavbarEnabled) "Glass Folder Nav Bar (Active)" else "Classic Nav Bar (Active)", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Switch(
+                checked = modernNavbarEnabled,
+                onCheckedChange = {
+                    modernNavbarEnabled = it
+                    prefs.edit().putBoolean("modern_navbar", it).apply()
+                },
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = Color.White,
+                    checkedTrackColor = Color(0xFFC5E1A5),
+                    uncheckedThumbColor = Color(0xFFE8F5E9),
+                    uncheckedTrackColor = Color.LightGray.copy(alpha = 0.5f)
+                )
+            )
+        }
+
+        Spacer(Modifier.height(8.dp))
         SettingRow("Permissions") { context.startActivity(Intent(context, PermissionsActivity::class.java)) }
         SettingRow("APP-Release") { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://gitlab.com/jarvisvbharath11/Loomi/-/blob/release-apk/app/release/app-release.apk?ref_type=heads"))) }
         SettingRow("Give feedback") { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://cal.com/ui-studio13"))) }
@@ -333,59 +365,24 @@ fun SettingUI(onLogout: () -> Unit) {
         SettingRow("About") { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/bharathappstudio"))) }
         SettingRow("Updating LOOMI") { context.startActivity(Intent(context, EchoActivity::class.java)) }
 
-        Spacer(Modifier.height(180.dp)) // Space for Bottom Controls
+        Spacer(Modifier.height(100.dp)) // Space for Logout Button
     }
 
-        Column(
+        Button(
+            onClick = onLogout,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 16.dp)
+                .padding(horizontal = 24.dp, vertical = 24.dp)
+                .height(50.dp)
                 .navigationBarsPadding(),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            // Header with Value Display & Quick Toggle
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text(
-                        text = "Blur Effect",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                // Tap action moved to text/chip indicator instead of the Slider modifier
-                FilterChip(
-                    selected = userBlurValue > 0f,
-                    onClick = { 
-                        userBlurValue = when {
-                            userBlurValue > 50f -> 0f
-                            userBlurValue > 0f -> 100f
-                            else -> 20f // Default to 20% on first click
-                        }
-                    },
-                    label = {
-                        Text(
-                            text = "${userBlurValue.roundToInt()}%",
-                            style = MaterialTheme.typography.labelMedium
-                        )
-                    },
-                    interactionSource = chipInteractionSource
-                )
-            }
-
-            // Modern Material 3 Slider
-            Slider(
-                value = userBlurValue,
-                onValueChange = { userBlurValue = it },
-                valueRange = 0f..100f,
-                modifier = Modifier.fillMaxWidth(),
-                interactionSource = sliderInteractionSource
+            shape = RoundedCornerShape(25.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = Color.Black,
+                contentColor = Color.White
             )
+        ) {
+            Text("Logout", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
         }
     }
 }
