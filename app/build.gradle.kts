@@ -32,11 +32,13 @@ android {
 
     signingConfigs {
         create("release") {
-            // Replace with your actual path and credentials
-            storeFile = file("/home/bharath/Downloads/loomi.jks")
-            storePassword = "jarvisbharath07"
-            keyAlias = "key13"
-            keyPassword = "jarvisbharath07"
+            val keystorePath = System.getenv("LOOMI_KEYSTORE_PATH")
+            if (!keystorePath.isNullOrBlank()) {
+                storeFile = file(keystorePath)
+            }
+            storePassword = System.getenv("LOOMI_STORE_PASSWORD")
+            keyAlias = System.getenv("LOOMI_KEY_ALIAS")
+            keyPassword = System.getenv("LOOMI_KEY_PASSWORD")
         }
     }
 
