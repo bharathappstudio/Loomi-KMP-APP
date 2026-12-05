@@ -104,6 +104,7 @@ import androidx.compose.ui.unit.sp
  *   startDelay   : seconds before the first piece starts
  *   animate      : false = show the text instantly as plain text (no animation, very cheap).
  *                  Use it for old chat messages, so ONLY new messages animate.
+ *   wordSpacing  : gap between words in em (0.28 normal fonts, about 0.57 for Monospace)
  *   maxTotalStagger : upper limit (seconds) for the whole letter-by-letter delay, so a long
  *                  message never animates for many seconds (default = no limit)
  *
@@ -203,7 +204,8 @@ fun SoftHeading(
     fontWeight: FontWeight = FontWeight.SemiBold,
     fontFamily: FontFamily? = null,
     animate: Boolean = true,
-    maxTotalStagger: Float = Float.POSITIVE_INFINITY
+    maxTotalStagger: Float = Float.POSITIVE_INFINITY,
+    wordSpacing: Float = 0.28f
 ) {
     val mainText = text.trim()
     val mutedText = muted.trim()
@@ -253,7 +255,7 @@ fun SoftHeading(
         }
     }
 
-    val spaceWidth = with(LocalDensity.current) { fontSize.toDp() * 0.28f }
+    val spaceWidth = with(LocalDensity.current) { fontSize.toDp() * wordSpacing }
     val lineAlignment = when (align) {
         SoftAlign.Left -> Alignment.Start
         SoftAlign.Center -> Alignment.CenterHorizontally
