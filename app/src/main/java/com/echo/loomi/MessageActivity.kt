@@ -31,6 +31,7 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
@@ -220,7 +221,7 @@ class MessageActivity : ComponentActivity() {
                                             .clip(RoundedCornerShape(24.dp))
                                             .border(
                                                 2.dp,
-                                                Color.White.copy(alpha = 100f),
+                                                Color.White.copy(alpha = 1f),
                                                 RoundedCornerShape(24.dp)
                                             )
                                     ) {
@@ -271,7 +272,8 @@ fun MessageScreen(
     
     val chatId = if (currentUid < receiverUid) "${currentUid}_$receiverUid" else "${receiverUid}_$currentUid"
     val messagesList = remember { mutableStateListOf<ChatMessage>() }
-    var receiverStatus by remember { mutableStateOf("Offline") }
+    var receiverStatus by remember { mutableStateOf("") }          // "" = not loaded yet
+    var receiverLastSeen by remember { mutableStateOf(0L) }
     var isReceiverTyping by remember { mutableStateOf(false) }
     var input by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
@@ -288,6 +290,18 @@ fun MessageScreen(
         }
         statusRef.addValueEventListener(listener)
         onDispose { statusRef.removeEventListener(listener) }
+    }
+
+    DisposableEffect(receiverUid) {
+        val lastSeenRef = database.child("users").child(receiverUid).child("lastSeen")
+        val listener = object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                receiverLastSeen = snapshot.getValue(Long::class.java) ?: 0L
+            }
+            override fun onCancelled(error: DatabaseError) {}
+        }
+        lastSeenRef.addValueEventListener(listener)
+        onDispose { lastSeenRef.removeEventListener(listener) }
     }
 
     DisposableEffect(receiverUid) {
@@ -424,7 +438,7 @@ fun MessageScreen(
 
     Box(modifier = Modifier.fillMaxSize()) {
         // Background
-        val bgColor = if (isDark) MaterialTheme.colorScheme.background else Color(0xFFFFFBF6)
+        val bgColor = if (isDark) Color(0xFF000000) else Color(0xFFF5F5F7)
         Box(modifier = Modifier.fillMaxSize().background(bgColor))
 
         Column(modifier = Modifier
@@ -435,6 +449,8 @@ fun MessageScreen(
                 receiverName = receiverName,
                 receiverImage = receiverImage,
                 isTyping = isReceiverTyping,
+                status = receiverStatus,
+                lastSeen = receiverLastSeen,
                 onBack = onBack,
                 onCallClick = {
                     startCall(context, receiverUid, receiverName, receiverImage)
@@ -503,11 +519,13 @@ fun MessageTopBar(
     receiverName: String,
     receiverImage: String,
     isTyping: Boolean = false,
+    status: String = "",
+    lastSeen: Long = 0L,
     onBack: () -> Unit,
     onCallClick: () -> Unit
 ) {
     val isDark = isSystemInDarkTheme()
-    val topBarColor = if (isDark) MaterialTheme.colorScheme.surface else Color(0xFFFFFBF6)
+    val topBarColor = if (isDark) Color(0xFF1C1C1E) else Color(0xFFF5F5F7)
     Surface(
         modifier = Modifier.fillMaxWidth(),
         color = topBarColor,
@@ -573,30 +591,49 @@ fun MessageTopBar(
                             text = receiverName,
                             fontSize = 17.sp,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
+                            color = if (isDark) Color.White else Color.Black.copy(alpha = 0.5f),
                             letterSpacing = 0.5.sp
                         )
-                        MonoLoader(
-                            animation = MonoLoaderType.Shift,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-                            size = 18.dp,
-                            speed = 1f
-                        )
                     }
-                    if (isTyping) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                text = "typing",
+                    // status line under the username: typing / online / last seen (smooth switch)
+                    val statusKey = when {
+                        isTyping -> 0
+                        status == "Online" -> 1
+                        status.isEmpty() -> 3        // not loaded yet, keep the space, show nothing
+                        else -> 2
+                    }
+                    AnimatedContent(
+                        targetState = statusKey,
+                        transitionSpec = {
+                            (fadeIn(tween(220, delayMillis = 60)) + slideInVertically(tween(260)) { it / 2 }) togetherWith
+                                (fadeOut(tween(120)) + slideOutVertically(tween(200)) { -it / 2 })
+                        },
+                        label = "chatStatus"
+                    ) { state ->
+                        when (state) {
+                            0 -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    text = "typing",
+                                    fontSize = 12.sp,
+                                    color = Color(0xFF5856D6),
+                                    fontWeight = FontWeight.Medium
+                                )
+                                MonoLoader(
+                                    animation = MonoLoaderType.Pulse,
+                                    color = Color(0xFF5856D6),
+                                    size = 16.dp,
+                                    speed = 0.8f
+                                )
+                            }
+                            1 -> OnlineStatus()
+                            2 -> Text(
+                                text = if (lastSeen > 0) "Last seen ${formatLastSeen(lastSeen)}" else "Offline",
                                 fontSize = 12.sp,
-                                color = Color(0xFF5856D6),
-                                fontWeight = FontWeight.Medium
+                                color = if (isDark) Color.White else Color.Black.copy(alpha = 0.5f),
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.height(16.dp)
                             )
-                            MonoLoader(
-                                animation = MonoLoaderType.Pulse,
-                                color = Color(0xFF5856D6),
-                                size = 16.dp,
-                                speed = 0.8f
-                            )
+                            else -> Spacer(Modifier.height(16.dp))
                         }
                     }
                 }
@@ -631,6 +668,59 @@ fun MessageTopBar(
     }
 }
 
+/** "Online" under the username: soft pulsing green dot + letters that rise in one by one. */
+@Composable
+private fun OnlineStatus() {
+    val green = Color(0xFF34C759)   // Apple system green
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        OnlinePulseDot(green)
+        SoftHeading(
+            text = "Online",
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            color = green,
+            rise = 6.dp,
+            duration = 0.6f,
+            stagger = 0.04f,
+            startDelay = 0.05f
+        )
+    }
+}
+
+@Composable
+private fun OnlinePulseDot(color: Color) {
+    val transition = rememberInfiniteTransition(label = "onlinePulse")
+    val ring by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1600, easing = FastOutSlowInEasing), RepeatMode.Restart),
+        label = "ring"
+    )
+    Box(modifier = Modifier.size(16.dp), contentAlignment = Alignment.Center) {
+        // expanding ring that fades out
+        Box(
+            modifier = Modifier
+                .size(7.dp)
+                .graphicsLayer {
+                    val sc = 1f + 1.2f * ring
+                    scaleX = sc
+                    scaleY = sc
+                    alpha = (1f - ring) * 0.55f
+                }
+                .background(color, CircleShape)
+        )
+        // solid dot
+        Box(
+            modifier = Modifier
+                .size(7.dp)
+                .background(color, CircleShape)
+        )
+    }
+}
+
 @SuppressLint("RestrictedApi")
 @Composable
 fun FloatingBottomNavBar(
@@ -644,7 +734,7 @@ fun FloatingBottomNavBar(
 ) {
     val focusRequester = remember { FocusRequester() }
     val isDark = isSystemInDarkTheme()
-    val bgColor = if (isDark) Color(0xFF1E1E1E) else Color(0xFFFFFBF6)
+    val bgColor = if (isDark) Color(0xFF1C1C1E) else Color(0xFFFFFFFF)
 
     Box(
         modifier = modifier
@@ -654,7 +744,7 @@ fun FloatingBottomNavBar(
             .background(bgColor)
             .border(
                 width = 1.dp,
-                color = if (isDark) Color.White.copy(0.1f) else Color.Black.copy(0.05f),
+                color = if (isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.08f),
                 shape = RoundedCornerShape(28.dp)
             )
     ) {
@@ -693,7 +783,7 @@ fun FloatingBottomNavBar(
                 placeholder = {
                     Text(
                         " Message...",
-                        color = if (isDark) Color.White.copy(0.4f) else Color.Black.copy(0.4f),
+                        color = if (isDark) Color.White.copy(alpha = 0.45f) else Color.Black.copy(alpha = 0.5f),
                         style = MaterialTheme.typography.bodyLarge
                     )
                 },
@@ -703,8 +793,8 @@ fun FloatingBottomNavBar(
                     focusedIndicatorColor = Color.Transparent,
                     unfocusedIndicatorColor = Color.Transparent,
                     cursorColor = if (isDark) Color.White else Color.Black,
-                    focusedTextColor = if (isDark) Color.White else Color.Black,
-                    unfocusedTextColor = if (isDark) Color.White else Color.Black
+                    focusedTextColor = if (isDark) Color.White else Color.Black.copy(alpha = 0.5f),
+                    unfocusedTextColor = if (isDark) Color.White else Color.Black.copy(alpha = 0.5f)
                 ),
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
@@ -746,12 +836,26 @@ fun FloatingBottomNavBar(
     }
 }
 
+// Apple style bubbles: flat, fully solid colours from your palette (green = you, amber = them).
+// Dark mode uses the same colours with 50% black on top.
+private const val BUBBLE_DARK_BLACK = 0.5f
+private val BubbleSentLight = Color(0xFFC8E6C9)
+private val BubbleReceivedLight = Color(0xFFFFECB3)
+private val BubbleSentDark = Color.Black.copy(alpha = BUBBLE_DARK_BLACK).compositeOver(BubbleSentLight)
+private val BubbleReceivedDark = Color.Black.copy(alpha = BUBBLE_DARK_BLACK).compositeOver(BubbleReceivedLight)
+
 @Composable
 fun ChatBubble(msg: ChatMessage, isMe: Boolean, onImageClick: (String) -> Unit, animate: Boolean = false) {
     val isDark = isSystemInDarkTheme()
     val isImage = msg.message.startsWith("img:")
     // bubble grows with the text up to this width (78% of the screen, never more than 300dp)
     val maxBubbleWidth = minOf(300f, LocalConfiguration.current.screenWidthDp * 0.78f).dp
+    val bubbleColor = when {
+        isMe && isDark -> BubbleSentDark
+        isMe -> BubbleSentLight
+        isDark -> BubbleReceivedDark
+        else -> BubbleReceivedLight
+    }
     val bubbleShape = RoundedCornerShape(
         topStart = 22.dp,
         topEnd = 22.dp,
@@ -777,9 +881,8 @@ fun ChatBubble(msg: ChatMessage, isMe: Boolean, onImageClick: (String) -> Unit, 
                 Modifier
                     .widthIn(max = maxBubbleWidth)
                     .clip(bubbleShape)
-                    .background(if (isMe) (if (isDark) Color.White.copy(0.2f) else Color(0x66C8E6C9)) else (if (isDark) Color.White.copy(0.1f) else Color(0x80FFECB3).copy(alpha = 0.45f)))
-                    .border(1.dp, Color.White.copy(alpha = if (isDark) 0.1f else 0.80f), bubbleShape)
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .background(bubbleColor)
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
             }
         ) {
             if (isImage) {
@@ -831,7 +934,7 @@ fun ChatBubble(msg: ChatMessage, isMe: Boolean, onImageClick: (String) -> Unit, 
                 SoftHeading(
                     text = decryptedMessage,
                     fontSize = 12.sp,
-                    color = if (isDark) Color.White.copy(0.6f) else Color.Black,
+                    color = if (isDark) Color.White else Color.Black.copy(alpha = 0.5f), // 100% white dark / 50% black light
                     fontFamily = FontFamily.Monospace,
                     wordSpacing = 0.57f,   // monospace spaces are wide, keeps animated + plain text the same width
                     stagger = 0.03f,
@@ -848,3 +951,5 @@ fun formatMessageTime(timestamp: Long): String {
     val sdf = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
     return sdf.format(date)
 }
+
+
