@@ -32,7 +32,11 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -98,6 +102,13 @@ import androidx.compose.ui.unit.sp
  *   duration     : seconds one piece takes
  *   stagger      : seconds between pieces (try 0.06 with Word)
  *   startDelay   : seconds before the first piece starts
+ *   animate      : false = show the text instantly as plain text (no animation, very cheap).
+ *                  Use it for old chat messages, so ONLY new messages animate.
+ *   maxTotalStagger : upper limit (seconds) for the whole letter-by-letter delay, so a long
+ *                  message never animates for many seconds (default = no limit)
+ *
+ *  Width: with align = Left the heading is only as wide as its text (chat bubbles fit the
+ *  message). Center / Right use the full available width so they can align.
  * ---------------------------------------------------------------------------------------
  */
 
@@ -190,11 +201,29 @@ fun SoftHeading(
     align: SoftAlign = SoftAlign.Left,
     fontSize: TextUnit = 56.sp,
     fontWeight: FontWeight = FontWeight.SemiBold,
-    fontFamily: FontFamily? = null
+    fontFamily: FontFamily? = null,
+    animate: Boolean = true,
+    maxTotalStagger: Float = Float.POSITIVE_INFINITY
 ) {
     val mainText = text.trim()
     val mutedText = muted.trim()
     if (mainText.isEmpty() && mutedText.isEmpty()) return
+
+    // No animation wanted (old messages, scrolling back) -> one plain Text, no per-letter pieces
+    if (!animate) {
+        SoftStaticText(
+            mainText = mainText,
+            mutedText = mutedText,
+            color = color,
+            mutedColor = mutedColor,
+            align = align,
+            fontSize = fontSize,
+            fontWeight = fontWeight,
+            fontFamily = fontFamily,
+            modifier = modifier
+        )
+        return
+    }
 
     val layoutData = remember(mainText, mutedText, split) {
         buildSoftLayout(mainText, mutedText, split == SoftSplit.Letter)
@@ -209,7 +238,10 @@ fun SoftHeading(
     // ONE clock drives every letter, each piece just looks at its own slice of time
     val clock = remember { Animatable(0f) }
     val safeDuration = duration.coerceAtLeast(0.05f)
-    val total = startDelay + (layoutData.count - 1).coerceAtLeast(0) * stagger + safeDuration
+    // long texts speed up so the whole animation never drags on
+    val gaps = (layoutData.count - 1).coerceAtLeast(0)
+    val effStagger = if (gaps > 0) minOf(stagger, maxTotalStagger / gaps) else stagger
+    val total = startDelay + gaps * effStagger + safeDuration
 
     LaunchedEffect(inView, layoutData, total) {
         clock.snapTo(0f)
@@ -257,7 +289,8 @@ fun SoftHeading(
     ) {
         layoutData.lines.forEach { line ->
             FlowRow(
-                modifier = Modifier.fillMaxWidth(),
+                // Left = only as wide as the text (bubble fits the message); Center/Right need full width
+                modifier = if (align == SoftAlign.Left) Modifier else Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(spaceWidth, lineAlignment)
             ) {
                 line.forEach { word ->
@@ -275,7 +308,7 @@ fun SoftHeading(
                                     rise = rise,
                                     blur = blur,
                                     startDelay = startDelay,
-                                    stagger = stagger,
+                                    stagger = effStagger,
                                     duration = safeDuration
                                 )
                             }
@@ -290,7 +323,7 @@ fun SoftHeading(
                             rise = rise,
                             blur = blur,
                             startDelay = startDelay,
-                            stagger = stagger,
+                            stagger = effStagger,
                             duration = safeDuration
                         )
                     }
@@ -298,6 +331,48 @@ fun SoftHeading(
             }
         }
     }
+}
+
+/** Same look as the animated heading, but drawn instantly as ONE Text. */
+@Composable
+private fun SoftStaticText(
+    mainText: String,
+    mutedText: String,
+    color: Color,
+    mutedColor: Color,
+    align: SoftAlign,
+    fontSize: TextUnit,
+    fontWeight: FontWeight,
+    fontFamily: FontFamily?,
+    modifier: Modifier = Modifier
+) {
+    val annotated = remember(mainText, mutedText, mutedColor) {
+        fun clean(s: String) = s.split(SoftNewline).joinToString("\n") { softWords(it).joinToString(" ") }
+        buildAnnotatedString {
+            append(clean(mainText))
+            if (mutedText.isNotEmpty()) {
+                if (mainText.isNotEmpty()) append(" ")
+                withStyle(SpanStyle(color = mutedColor)) { append(clean(mutedText)) }
+            }
+        }
+    }
+    Text(
+        text = annotated,
+        modifier = modifier,
+        color = color,
+        style = TextStyle(
+            fontSize = fontSize,
+            fontWeight = fontWeight,
+            fontFamily = fontFamily,
+            lineHeight = fontSize * 1.05f,
+            letterSpacing = (-0.03f).em,
+            textAlign = when (align) {
+                SoftAlign.Left -> TextAlign.Start
+                SoftAlign.Center -> TextAlign.Center
+                SoftAlign.Right -> TextAlign.End
+            }
+        )
+    )
 }
 
 @Composable
