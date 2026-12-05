@@ -17,6 +17,11 @@ import androidx.compose.animation.*
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.CircleShape
@@ -276,6 +281,9 @@ fun MessageScreen(
     var receiverLastSeen by remember { mutableStateOf(0L) }
     var isReceiverTyping by remember { mutableStateOf(false) }
     var input by remember { mutableStateOf("") }
+    var replyTo by remember { mutableStateOf<ChatMessage?>(null) }
+    val replyPreviews = remember { mutableStateMapOf<String, Pair<String, String>>() }
+    val likedByMe = remember { mutableStateMapOf<String, Boolean>() }
     val listState = rememberLazyListState()
 
     val context = LocalContext.current
@@ -315,6 +323,30 @@ fun MessageScreen(
         }
         typingRef.addValueEventListener(listener)
         onDispose { typingRef.removeEventListener(listener) }
+    }
+
+    // Realtime reply previews and the current user's message reactions are stored
+    // separately so the existing ChatMessage model and encrypted message format stay compatible.
+    DisposableEffect(chatId, currentUid) {
+        val extrasRef = database.child("chats").child(chatId).child("messageExtras")
+        val extrasListener = object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                replyPreviews.clear()
+                likedByMe.clear()
+                for (child in snapshot.children) {
+                    val replyText = child.child("replyText").getValue(String::class.java)
+                    val replySender = child.child("replySender").getValue(String::class.java)
+                    if (!replyText.isNullOrBlank()) {
+                        replyPreviews[child.key ?: ""] = (replySender ?: "Reply") to replyText
+                    }
+                    val liked = child.child("reactions").child(currentUid).getValue(String::class.java)
+                    likedByMe[child.key ?: ""] = !liked.isNullOrBlank()
+                }
+            }
+            override fun onCancelled(error: DatabaseError) {}
+        }
+        extrasRef.addValueEventListener(extrasListener)
+        onDispose { extrasRef.removeEventListener(extrasListener) }
     }
 
     LaunchedEffect(input) {
@@ -476,13 +508,56 @@ fun MessageScreen(
                             // true only the first time a NEW message appears. Scrolling away and back,
                             // or opening the chat later, shows the text instantly.
                             val animate = remember(msg.id) { pendingAnimIds.remove(msg.id) }
-                            ChatBubble(msg, isMe, onImageClick, animate)
+                            val replyPreview = replyPreviews[msg.id]
+                            ChatBubble(
+                                msg = msg,
+                                isMe = isMe,
+                                onImageClick = onImageClick,
+                                animate = animate,
+                                replyPreview = replyPreview,
+                                isLiked = likedByMe[msg.id] == true,
+                                avatarUrl = receiverImage,
+                                onReply = { replyTo = it },
+                                onDoubleTap = {
+                                    val reactionRef = database.child("chats").child(chatId)
+                                        .child("messageExtras").child(msg.id).child("reactions").child(currentUid)
+                                    if (likedByMe[msg.id] == true) reactionRef.removeValue()
+                                    else reactionRef.setValue("❤️")
+                                }
+                            )
                         }
                     }
                 }
             }
 
-            FloatingBottomNavBar(
+            Column {
+                replyTo?.let { quoted ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (isDark) Color(0xFF242428) else Color(0xFFE8E8ED))
+                            .padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(Modifier.width(3.dp).height(34.dp).clip(CircleShape)
+                            .background(Color(0xFFEC5A91)))
+                        Spacer(Modifier.width(9.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(if (quoted.senderId == currentUid) "Replying to yourself" else "Replying to $receiverName",
+                                fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                                color = if (isDark) Color.White else Color.Black)
+                            Text(
+                                text = if (quoted.message.startsWith("img:")) "Photo" else EncryptionUtils.decrypt(quoted.message),
+                                maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp,
+                                color = if (isDark) Color.White.copy(alpha = .65f) else Color.Black.copy(alpha = .6f)
+                            )
+                        }
+                        IconButton(onClick = { replyTo = null }) {
+                            Text("×", fontSize = 22.sp, color = if (isDark) Color.White else Color.Black)
+                        }
+                    }
+                }
+                FloatingBottomNavBar(
                 text = input,
                 onTextChange = { input = it },
                 onSend = {
@@ -499,6 +574,16 @@ fun MessageScreen(
                         )
                         database.child("chats").child(chatId).child(msgId).setValue(message)
                         
+                        replyTo?.let { quoted ->
+                            database.child("chats").child(chatId).child("messageExtras").child(msgId).updateChildren(
+                                mapOf(
+                                    "replyToId" to quoted.id,
+                                    "replyText" to (if (quoted.message.startsWith("img:")) "Photo" else EncryptionUtils.decrypt(quoted.message)),
+                                    "replySender" to if (quoted.senderId == currentUid) "You" else receiverName
+                                )
+                            )
+                        }
+                        replyTo = null
                         input = ""
                     }
                 },
@@ -509,7 +594,8 @@ fun MessageScreen(
                     galleryLauncher.launch("image/*")
                 },
                 modifier = Modifier.navigationBarsPadding().padding(bottom = 8.dp)
-            )
+                )
+            }
         }
     }
 }
@@ -845,10 +931,19 @@ private val BubbleSentDark = Color.Black.copy(alpha = BUBBLE_DARK_BLACK).composi
 private val BubbleReceivedDark = Color.Black.copy(alpha = BUBBLE_DARK_BLACK).compositeOver(BubbleReceivedLight)
 
 @Composable
-fun ChatBubble(msg: ChatMessage, isMe: Boolean, onImageClick: (String) -> Unit, animate: Boolean = false) {
+fun ChatBubble(
+    msg: ChatMessage,
+    isMe: Boolean,
+    onImageClick: (String) -> Unit,
+    animate: Boolean = false,
+    replyPreview: Pair<String, String>? = null,
+    isLiked: Boolean = false,
+    avatarUrl: String = "",
+    onReply: (ChatMessage) -> Unit = {},
+    onDoubleTap: () -> Unit = {}
+) {
     val isDark = isSystemInDarkTheme()
     val isImage = msg.message.startsWith("img:")
-    // bubble grows with the text up to this width (78% of the screen, never more than 300dp)
     val maxBubbleWidth = minOf(300f, LocalConfiguration.current.screenWidthDp * 0.78f).dp
     val bubbleColor = when {
         isMe && isDark -> BubbleSentDark
@@ -857,90 +952,115 @@ fun ChatBubble(msg: ChatMessage, isMe: Boolean, onImageClick: (String) -> Unit, 
         else -> BubbleReceivedLight
     }
     val bubbleShape = RoundedCornerShape(
-        topStart = 22.dp,
-        topEnd = 22.dp,
+        topStart = 22.dp, topEnd = 22.dp,
         bottomStart = if (isMe) 22.dp else 8.dp,
         bottomEnd = if (isMe) 5.dp else 22.dp
     )
+    var dragX by remember(msg.id) { mutableStateOf(0f) }
+    var replyTriggered by remember(msg.id) { mutableStateOf(false) }
+
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 5.dp),
-        horizontalArrangement = if (isMe) Arrangement.End else Arrangement.Start
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 5.dp, vertical = 3.dp),
+        horizontalArrangement = if (isMe) Arrangement.End else Arrangement.Start,
+        verticalAlignment = Alignment.Bottom
     ) {
+        if (!isMe && avatarUrl.isNotBlank()) {
+            AsyncImage(
+                model = avatarUrl,
+                contentDescription = "Sender profile",
+                modifier = Modifier.size(34.dp).clip(CircleShape),
+                contentScale = ContentScale.Crop,
+                error = painterResource(R.drawable.logo)
+            )
+            Spacer(Modifier.width(8.dp))
+        }
         Column(
-            modifier = if (isImage) {
-                Modifier
-                    .widthIn(max = 180.dp)
-                    .clip(RoundedCornerShape(20.dp))
-                    .border(
-                        1.dp,
-                        Color.White.copy(alpha = 1f),
-                        RoundedCornerShape(20.dp)
+            horizontalAlignment = if (isMe) Alignment.End else Alignment.Start,
+            modifier = Modifier.widthIn(max = maxBubbleWidth)
+                .graphicsLayer { translationX = dragX.coerceIn(0f, 72f) }
+                .pointerInput(msg.id) {
+                    detectDragGestures(
+                        onDragEnd = {
+                            if (dragX > 55f && !replyTriggered) onReply(msg)
+                            dragX = 0f
+                            replyTriggered = false
+                        },
+                        onDragCancel = { dragX = 0f; replyTriggered = false },
+                        onDrag = { change, amount ->
+                            if (amount.x > 0) {
+                                dragX = (dragX + amount.x).coerceIn(0f, 90f)
+                                if (dragX > 55f) replyTriggered = true
+                                change.consume()
+                            }
+                        }
                     )
+                }
+        ) {
+            replyPreview?.let { (sender, quotedText) ->
+                Row(
+                    modifier = Modifier.padding(bottom = 5.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (isDark) Color.White.copy(alpha = .10f) else Color.Black.copy(alpha = .07f))
+                        .padding(horizontal = 9.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(Modifier.width(3.dp).height(30.dp).clip(CircleShape).background(Color(0xFFEC5A91)))
+                    Spacer(Modifier.width(7.dp))
+                    Column {
+                        Text(sender, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                            color = if (isDark) Color.White else Color.Black.copy(alpha = .7f))
+                        Text(quotedText, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            color = if (isDark) Color.White.copy(alpha = .75f) else Color.Black.copy(alpha = .65f))
+                    }
+                }
+            }
+
+            val bubbleModifier = if (isImage) {
+                Modifier.widthIn(max = 180.dp).clip(RoundedCornerShape(20.dp))
+                    .border(1.dp, Color.White.copy(alpha = 1f), RoundedCornerShape(20.dp))
                     .clickable { onImageClick(msg.message.substring(4)) }
             } else {
-                Modifier
-                    .widthIn(max = maxBubbleWidth)
-                    .clip(bubbleShape)
-                    .background(bubbleColor)
-                    .padding(horizontal = 14.dp, vertical = 10.dp)
+                Modifier.widthIn(max = maxBubbleWidth).clip(bubbleShape)
+                    .background(bubbleColor).padding(horizontal = 14.dp, vertical = 10.dp)
             }
-        ) {
-            if (isImage) {
-                // decode once per message (not on every recomposition)
-                val bitmap = remember(msg.id) {
-                    try {
-                        val imageBytes = Base64.decode(msg.message.substring(4), Base64.DEFAULT)
-                        BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size)
-                    } catch (e: Exception) {
-                        null
-                    }
-                }
 
-                if (bitmap != null) {
-                    Box {
-                        Image(
-                            bitmap = bitmap.asImageBitmap(),
-                            contentDescription = "Image message",
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 240.dp),
-                            contentScale = ContentScale.FillWidth
-                        )
-                        
-                        Row(
-                            modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = formatMessageTime(msg.timestamp),
-                                fontSize = 10.sp,
-                                color = Color.White.copy(alpha = 0.8f)
-                            )
-                            Icon(
-                                painter = painterResource(id = R.drawable.hd),
-                                contentDescription = "HD",
-                                tint = Color.White,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
+            Box(
+                modifier = bubbleModifier.pointerInput(msg.id) {
+                    detectTapGestures(onDoubleTap = { onDoubleTap() })
                 }
-            } else {
-                // End-to-End Decryption (once per message)
-                val decryptedMessage = remember(msg.message) { EncryptionUtils.decrypt(msg.message) }
+            ) {
+                if (isImage) {
+                    val bitmap = remember(msg.id) {
+                        try {
+                            val bytes = Base64.decode(msg.message.substring(4), Base64.DEFAULT)
+                            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                        } catch (e: Exception) { null }
+                    }
+                    if (bitmap != null) {
+                        Image(bitmap = bitmap.asImageBitmap(), contentDescription = "Image message",
+                            modifier = Modifier.fillMaxWidth().heightIn(max = 240.dp), contentScale = ContentScale.FillWidth)
+                    }
+                } else {
+                    val decryptedMessage = remember(msg.message) { EncryptionUtils.decrypt(msg.message) }
+                    SoftHeading(
+                        text = decryptedMessage,
+                        fontSize = 12.sp,
+                        color = if (isDark) Color.White else Color.Black.copy(alpha = 0.5f),
+                        fontFamily = FontFamily.Monospace,
+                        wordSpacing = 0.57f,
+                        stagger = 0.03f,
+                        maxTotalStagger = 0.9f,
+                        animate = animate
+                    )
+                }
+            }
 
-                // animate = true only for a message just sent / received. Old messages = plain text.
-                SoftHeading(
-                    text = decryptedMessage,
-                    fontSize = 12.sp,
-                    color = if (isDark) Color.White else Color.Black.copy(alpha = 0.5f), // 100% white dark / 50% black light
-                    fontFamily = FontFamily.Monospace,
-                    wordSpacing = 0.57f,   // monospace spaces are wide, keeps animated + plain text the same width
-                    stagger = 0.03f,
-                    maxTotalStagger = 0.9f,
-                    animate = animate
-                )
+            if (isLiked) {
+                Text("❤️", fontSize = 15.sp,
+                    modifier = Modifier.padding(start = if (isMe) 0.dp else 8.dp, top = 3.dp)
+                        .clip(CircleShape)
+                        .background(if (isDark) Color(0xFF29242A) else Color.White)
+                        .padding(horizontal = 7.dp, vertical = 3.dp))
             }
         }
     }
