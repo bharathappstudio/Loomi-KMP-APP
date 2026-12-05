@@ -4,8 +4,6 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.RenderEffect
-import android.graphics.Shader
 import android.os.Build
 import android.os.Bundle
 import android.util.Base64
@@ -911,8 +909,7 @@ private fun OnlinePulseDot(color: Color) {
 }
 
 /**
- * Live blur-only floating input bar: uses real live blur on Android 12+ (`RenderEffect.createBlurEffect`)
- * and Compose `blur` fallback below Android 12, with zero background color fill.
+ * Blur-only floating input bar with no color tint fill.
  */
 @SuppressLint("RestrictedApi")
 @Composable
@@ -939,28 +936,12 @@ fun FloatingBottomNavBar(
                 shape = pillShape
             )
     ) {
-        // Pure live-blur glass layer (no color tint fill)
+        // Pure blur glass layer with no color tint fill
         Box(
             modifier = Modifier
                 .matchParentSize()
-                .graphicsLayer {
-                    clip = true
-                    shape = pillShape
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        renderEffect = RenderEffect.createBlurEffect(
-                            28f,
-                            28f,
-                            Shader.TileMode.CLAMP
-                        )
-                    }
-                }
-                .then(
-                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-                        Modifier.blur(20.dp)
-                    } else {
-                        Modifier
-                    }
-                )
+                .clip(pillShape)
+                .blur(20.dp)
         )
 
         Row(
@@ -1104,7 +1085,6 @@ fun ChatBubble(
         }
 
         Box(contentAlignment = Alignment.CenterStart) {
-            // Drag-to-reply cue revealed smoothly while swiping right
             if (dragX > 6f) {
                 val progress = (dragX / 60f).coerceIn(0f, 1f)
                 Icon(
