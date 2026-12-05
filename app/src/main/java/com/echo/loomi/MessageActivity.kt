@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.*
@@ -373,16 +374,32 @@ fun MessageScreen(
         }
     }
 
+    // ---- text animation bookkeeping ----
+    // Only messages that arrive AFTER this screen opened (sent by you or received) animate, once.
+    // Everything that was already in the chat when the screen opened is shown instantly.
+    val knownIds = remember { HashSet<String>() }
+    val pendingAnimIds = remember { HashSet<String>() }
+
     // Listen for chat messages
     DisposableEffect(chatId) {
         val messagesRef = database.child("chats").child(chatId)
+        var isFirstSnapshot = true
         val listener = object : ValueEventListener {
             override fun onDataChange(snapshot: DataSnapshot) {
-                messagesList.clear()
+                val fresh = ArrayList<ChatMessage>()
                 for (msgSnapshot in snapshot.children) {
                     val msg = msgSnapshot.getValue(ChatMessage::class.java)
-                    if (msg != null) messagesList.add(msg)
+                    if (msg != null) fresh.add(msg)
                 }
+                for (msg in fresh) {
+                    val isNew = knownIds.add(msg.id)
+                    if (isNew && !isFirstSnapshot && !msg.message.startsWith("img:")) {
+                        pendingAnimIds.add(msg.id)
+                    }
+                }
+                isFirstSnapshot = false
+                messagesList.clear()
+                messagesList.addAll(fresh)
             }
             override fun onCancelled(error: DatabaseError) {}
         }
@@ -390,9 +407,17 @@ fun MessageScreen(
         onDispose { messagesRef.removeEventListener(listener) }
     }
 
+    // First open: jump straight to the newest message (no long scroll animation).
+    // After that: new messages scroll in smoothly.
+    var firstScrollDone by remember { mutableStateOf(false) }
     LaunchedEffect(messagesList.size) {
         if (messagesList.isNotEmpty()) {
-            listState.animateScrollToItem(messagesList.size - 1)
+            if (!firstScrollDone) {
+                listState.scrollToItem(messagesList.size - 1)
+                firstScrollDone = true
+            } else {
+                listState.animateScrollToItem(messagesList.size - 1)
+            }
         }
     }
 
@@ -431,7 +456,10 @@ fun MessageScreen(
                     ) {
                         items(messagesList, key = { it.id }) { msg ->
                             val isMe = msg.senderId == currentUid
-                            ChatBubble(msg, isMe, onImageClick)
+                            // true only the first time a NEW message appears. Scrolling away and back,
+                            // or opening the chat later, shows the text instantly.
+                            val animate = remember(msg.id) { pendingAnimIds.remove(msg.id) }
+                            ChatBubble(msg, isMe, onImageClick, animate)
                         }
                     }
                 }
@@ -718,9 +746,11 @@ fun FloatingBottomNavBar(
 }
 
 @Composable
-fun ChatBubble(msg: ChatMessage, isMe: Boolean, onImageClick: (String) -> Unit) {
+fun ChatBubble(msg: ChatMessage, isMe: Boolean, onImageClick: (String) -> Unit, animate: Boolean = false) {
     val isDark = isSystemInDarkTheme()
     val isImage = msg.message.startsWith("img:")
+    // bubble grows with the text up to this width (78% of the screen, never more than 300dp)
+    val maxBubbleWidth = minOf(300f, LocalConfiguration.current.screenWidthDp * 0.78f).dp
     val bubbleShape = RoundedCornerShape(
         topStart = 22.dp,
         topEnd = 22.dp,
@@ -744,7 +774,7 @@ fun ChatBubble(msg: ChatMessage, isMe: Boolean, onImageClick: (String) -> Unit) 
                     .clickable { onImageClick(msg.message.substring(4)) }
             } else {
                 Modifier
-                    .widthIn(max = 300.dp)
+                    .widthIn(max = maxBubbleWidth)
                     .clip(bubbleShape)
                     .background(if (isMe) (if (isDark) Color.White.copy(0.2f) else Color(0x66C8E6C9)) else (if (isDark) Color.White.copy(0.1f) else Color(0x80FFECB3).copy(alpha = 0.45f)))
                     .border(1.dp, Color.White.copy(alpha = if (isDark) 0.1f else 0.80f), bubbleShape)
@@ -752,10 +782,16 @@ fun ChatBubble(msg: ChatMessage, isMe: Boolean, onImageClick: (String) -> Unit) 
             }
         ) {
             if (isImage) {
-                val base64Data = msg.message.substring(4)
-                val imageBytes = Base64.decode(base64Data, Base64.DEFAULT)
-                val bitmap = BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size)
-                
+                // decode once per message (not on every recomposition)
+                val bitmap = remember(msg.id) {
+                    try {
+                        val imageBytes = Base64.decode(msg.message.substring(4), Base64.DEFAULT)
+                        BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size)
+                    } catch (e: Exception) {
+                        null
+                    }
+                }
+
                 if (bitmap != null) {
                     Box {
                         Image(
@@ -787,14 +823,17 @@ fun ChatBubble(msg: ChatMessage, isMe: Boolean, onImageClick: (String) -> Unit) 
                     }
                 }
             } else {
-                // End-to-End Decryption with SoftHeading Animation
-                val decryptedMessage = EncryptionUtils.decrypt(msg.message)
-                
+                // End-to-End Decryption (once per message)
+                val decryptedMessage = remember(msg.message) { EncryptionUtils.decrypt(msg.message) }
+
+                // animate = true only for a message just sent / received. Old messages = plain text.
                 SoftHeading(
                     text = decryptedMessage,
                     fontSize = 16.sp,
                     color = if (isDark) Color.White else Color.Black,
-                    stagger = 0.03f
+                    stagger = 0.03f,
+                    maxTotalStagger = 0.9f,
+                    animate = animate
                 )
             }
         }
@@ -806,5 +845,3 @@ fun formatMessageTime(timestamp: Long): String {
     val sdf = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
     return sdf.format(date)
 }
-
-
