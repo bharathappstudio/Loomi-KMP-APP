@@ -372,7 +372,6 @@ fun SnapStyleScreen(onLogout: () -> Unit, onAddAccount: () -> Unit) {
     val pagerState = rememberPagerState(initialPage = 1) { 2 }
     val scope = rememberCoroutineScope()
     var isShortsVisible by remember { mutableStateOf(false) }
-    var folderLaunch by remember { mutableStateOf<FolderLaunch?>(null) }
 
     Box(modifier = Modifier.fillMaxSize()) {
         HorizontalPager(
@@ -400,8 +399,7 @@ fun SnapStyleScreen(onLogout: () -> Unit, onAddAccount: () -> Unit) {
                     },
                     onShortsClick = {
                         isShortsVisible = true
-                    },
-                    onFolderLaunch = { folderLaunch = it }
+                    }
                 )
             }
         }
@@ -410,16 +408,6 @@ fun SnapStyleScreen(onLogout: () -> Unit, onAddAccount: () -> Unit) {
             Box(modifier = Modifier.fillMaxSize().zIndex(100f)) {
                 ShortsScreen(onBack = { isShortsVisible = false })
             }
-        }
-
-        // Apple-style "open" animation of the card you released in the folder menu
-        folderLaunch?.let { info ->
-            FolderOpenOverlay(
-                info = info,
-                onAction = { info.item.onClick() },
-                onFinished = { folderLaunch = null },
-                modifier = Modifier.zIndex(200f)
-            )
         }
     }
 }
@@ -430,8 +418,7 @@ fun MainContent(
     onLogout: () -> Unit,
     onAddAccount: () -> Unit,
     onCameraClick: () -> Unit,
-    onShortsClick: () -> Unit,
-    onFolderLaunch: ((FolderLaunch) -> Unit)? = null
+    onShortsClick: () -> Unit
 ) {
     val isDark = isSystemInDarkTheme()
     val usersList = remember { mutableStateListOf<SnapUser>() }
@@ -1183,7 +1170,6 @@ fun MainContent(
                         userName = currentUserName,
                         folderWidth = 140.dp,
                         spread = 1.1f,
-                        onItemLaunch = onFolderLaunch,
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .navigationBarsPadding()
@@ -1560,12 +1546,15 @@ fun FloatingBottomNavBar(
 }
 
 // =====================================================================================
-//  GLASS FOLDER NAV BAR  (modern: hold -> drag -> release -> Apple-style open)
+//  GLASS FOLDER NAV BAR  (Apple style: hold -> drag -> release)
 //  - Closed  : only the frosted glass dock is visible, cards are fully hidden.
-//  - Hold    : cards spring out of the folder in a fan. NOTHING is selected yet.
+//  - Hold    : cards spring out of the dock in a fan. NOTHING is selected yet.
 //  - Drag    : slide your finger onto a card -> it turns light green and grows 5%.
-//  - Release : on a selected card -> that card opens full screen (Apple style), then its
-//              action runs. Release anywhere else -> nothing happens, folder just closes.
+//  - Release : on a selected card -> its action runs INSTANTLY (no open animation, so the
+//              next screen shows fast). Release anywhere else -> nothing happens, dock closes.
+//
+//  The dock is ONE glass layer (no extra gradient / sheen / handle / glow layers),
+//  the text sits in front of it, and nothing has a shadow.
 // =====================================================================================
 
 enum class FolderMode { FAN, POP }
@@ -1577,38 +1566,27 @@ data class FolderNavItem(
     val onClick: () -> Unit
 )
 
-/** Everything FolderOpenOverlay needs to animate the released card into a full screen. */
-class FolderLaunch(
-    val item: FolderNavItem,
-    val rect: Rect,        // where the card is on screen (window pixels)
-    val cornerPx: Float    // corner radius of the card (pixels)
-)
-
 private class FolderPalette(
-    val glassTop: Color,        // dock glass, top
-    val glassBottom: Color,     // dock glass, bottom
-    val sheen: Color,           // diagonal light reflection
-    val borderStart: Color,     // glass edge, lit side
-    val borderEnd: Color,       // glass edge, shadow side
+    val glass: Color,           // the ONE dock glass layer
+    val glassBorder: Color,     // hairline edge of the dock
     val cardTop: Color,         // card glass, top
     val cardBottom: Color,      // card glass, bottom
-    val handle: Color,
+    val borderStart: Color,     // card edge, lit side
+    val borderEnd: Color,       // card edge, shadow side
     val text: Color,
     val muted: Color,
     val button: Color,
     val icon: Color
 )
 
-// White frosted glass. On a dark screen it is a bright milky glass, on a light screen a soft white glass.
+// Frosted white glass. On a dark screen it is a bright milky glass, on a light screen a soft white glass.
 private val DarkFolderPalette = FolderPalette(
-    glassTop = Color.White.copy(alpha = 0.90f),
-    glassBottom = Color.White.copy(alpha = 0.68f),
-    sheen = Color.White.copy(alpha = 0.70f),
-    borderStart = Color.White,
-    borderEnd = Color.White.copy(alpha = 0.30f),
+    glass = Color.White.copy(alpha = 0.78f),
+    glassBorder = Color.White.copy(alpha = 0.55f),
     cardTop = Color.White.copy(alpha = 0.88f),
     cardBottom = Color.White.copy(alpha = 0.66f),
-    handle = Color(0xFF15151A).copy(alpha = 0.18f),
+    borderStart = Color.White,
+    borderEnd = Color.White.copy(alpha = 0.30f),
     text = Color(0xFF15151A),
     muted = Color(0xFF15151A).copy(alpha = 0.55f),
     button = Color(0xFF15151A),
@@ -1616,14 +1594,12 @@ private val DarkFolderPalette = FolderPalette(
 )
 
 private val LightFolderPalette = FolderPalette(
-    glassTop = Color.White.copy(alpha = 0.90f),
-    glassBottom = Color(0xFFF4F6FB).copy(alpha = 0.66f),
-    sheen = Color.White.copy(alpha = 0.85f),
-    borderStart = Color.White,
-    borderEnd = Color.Black.copy(alpha = 0.10f),
+    glass = Color.White.copy(alpha = 0.78f),
+    glassBorder = Color.Black.copy(alpha = 0.08f),
     cardTop = Color.White.copy(alpha = 0.92f),
     cardBottom = Color(0xFFF4F6FB).copy(alpha = 0.70f),
-    handle = Color(0xFF15151A).copy(alpha = 0.16f),
+    borderStart = Color.White,
+    borderEnd = Color.Black.copy(alpha = 0.10f),
     text = Color(0xFF15151A),
     muted = Color(0xFF15151A).copy(alpha = 0.55f),
     button = Color(0xFF15151A),
@@ -1634,6 +1610,7 @@ private val FolderBaseRot = floatArrayOf(-3.5f, 2.5f, -1.2f, 4f, -4.5f, 1.5f, -2
 private const val RAD_TO_DEG = 57.29578f
 private const val DEG_TO_RAD = 0.017453292f
 private const val FOLDER_MIN_HOLD_MS = 150L   // quick taps do nothing, you must hold
+private const val FOLDER_CARD_TINT_ALPHA = 0.40f   // card colour strength (was 0.30f -> +10%)
 private val FolderSelectedGreen = Color(0xFFC8E6C9)
 
 private class CardPose(val x: Float, val y: Float, val rot: Float, val scale: Float)
@@ -1756,8 +1733,7 @@ fun GlassFolderNavBar(
     userName: String = "",
     mode: FolderMode = FolderMode.FAN,
     folderWidth: Dp = 200.dp,
-    spread: Float = 1.1f,
-    onItemLaunch: ((FolderLaunch) -> Unit)? = null
+    spread: Float = 1.1f
 ) {
     val n = items.size
     if (n == 0) return
@@ -1770,14 +1746,9 @@ fun GlassFolderNavBar(
     // always use the newest lambdas / items inside the long-running gesture coroutine
     val currentItems by rememberUpdatedState(items)
     val currentOnExpandedChange by rememberUpdatedState(onExpandedChange)
-    val currentOnLaunch by rememberUpdatedState(onItemLaunch)
 
     // card under the finger (-1 = none). Holding alone selects NOTHING.
     var selectedIndex by remember { mutableIntStateOf(-1) }
-    // card that was just launched: hidden instantly because the open-overlay takes over
-    var hiddenIndex by remember { mutableIntStateOf(-1) }
-    // where this nav sits on screen (window px), needed for the open animation
-    val containerPos = remember { FloatArray(2) }
 
     // ---- geometry (all in dp as Float) ----
     val fw = folderWidth.value
@@ -1854,14 +1825,9 @@ fun GlassFolderNavBar(
         modifier = modifier
             .width(cw.dp)
             .height(ch.dp)
-            .onGloballyPositioned { coords ->
-                val pos = coords.positionInRoot()
-                containerPos[0] = pos.x
-                containerPos[1] = pos.y
-            }
     ) {
 
-        // ---------- cards (menu items) : icon only ----------
+        // ---------- cards (menu items) : icon only, no shadow ----------
         // Cards fade softly while they slide down behind the front glass.
         Box(
             modifier = Modifier
@@ -1919,14 +1885,15 @@ fun GlassFolderNavBar(
                                 val sc = pose.scale * 0.88f * (1f + 0.05f * s)   // selected card grows only 5%
                                 scaleX = sc
                                 scaleY = sc
-                                shadowElevation = (4f + 6f * s).dp.toPx()
-                                shape = cardShape
-                                clip = false
-                                alpha = if (hiddenIndex == index) 0f else (p * 3.5f).coerceIn(0f, 1f)
+                                alpha = (p * 3.5f).coerceIn(0f, 1f)
                             }
                             .clip(cardShape)
                             .background(Brush.verticalGradient(listOf(pal.cardTop, pal.cardBottom)))
-                            .background(Brush.linearGradient(item.colors.map { it.copy(alpha = 0.30f) }))
+                            .background(
+                                Brush.linearGradient(
+                                    item.colors.map { it.copy(alpha = FOLDER_CARD_TINT_ALPHA) }
+                                )
+                            )
                             .drawBehind {
                                 // light green selection fade-in
                                 drawRect(
@@ -1965,7 +1932,6 @@ fun GlassFolderNavBar(
                         val down = awaitFirstDown(requireUnconsumed = false)
                         down.consume()
                         try {
-                            hiddenIndex = -1
                             selectedIndex = -1                       // hold = only SHOW the cards
                             currentOnExpandedChange(true)
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -1975,25 +1941,12 @@ fun GlassFolderNavBar(
                                 val change = event.changes.firstOrNull { it.id == down.id } ?: break
 
                                 if (!change.pressed) {
-                                    // finger released on a selected card -> open it
+                                    // finger released on a selected card -> run it right away
                                     val heldMs = change.uptimeMillis - down.uptimeMillis
                                     val chosen = selectedIndex
                                     if (heldMs >= FOLDER_MIN_HOLD_MS && chosen in currentItems.indices) {
-                                        val pose = openPoses[chosen]
-                                        val sc = pose.scale * 0.88f * 1.05f
-                                        val wPx = iw * sc * dens
-                                        val hPx = ih * sc * dens
-                                        val left = containerPos[0] + openCx[chosen] * dens - wPx / 2f
-                                        val top = containerPos[1] + openCy[chosen] * dens - hPx / 2f
-                                        val info = FolderLaunch(
-                                            item = currentItems[chosen],
-                                            rect = Rect(left, top, left + wPx, top + hPx),
-                                            cornerPx = fw * 0.08f * sc * dens
-                                        )
-                                        hiddenIndex = chosen
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        val launcher = currentOnLaunch
-                                        if (launcher != null) launcher(info) else info.item.onClick()
+                                        currentItems[chosen].onClick()
                                     }
                                     break
                                 }
@@ -2024,6 +1977,7 @@ fun GlassFolderNavBar(
                     }
                 }
         ) {
+            // ONE glass layer + hairline edge. Text and button are drawn in front of it.
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -2033,50 +1987,11 @@ fun GlassFolderNavBar(
                         translationY = (f * fh * 0.035f).dp.toPx()
                         scaleY = 1f - 0.075f * f
                         scaleX = 1f - 0.03f * f.coerceIn(0f, 1f)   // dock "presses in" while held
-                        shadowElevation = 14.dp.toPx()
-                        shape = flapShape
-                        clip = false
                     }
                     .clip(flapShape)
-                    .background(Brush.verticalGradient(listOf(pal.glassTop, pal.glassBottom)))
-                    .background(
-                        // diagonal light reflection, like light sliding over glass
-                        Brush.linearGradient(
-                            0f to pal.sheen,
-                            0.55f to Color.Transparent
-                        )
-                    )
-                    .border(
-                        1.dp,
-                        Brush.linearGradient(listOf(pal.borderStart, pal.borderEnd)),
-                        flapShape
-                    )
+                    .background(pal.glass)
+                    .border(0.5.dp, pal.glassBorder, flapShape)
             ) {
-                // small grab handle (grows while you hold)
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = 6.dp)
-                        .size(width = 26.dp, height = 3.dp)
-                        .graphicsLayer { scaleX = 1f + 0.4f * flap.value.coerceIn(0f, 1f) }
-                        .clip(CircleShape)
-                        .background(pal.handle)
-                )
-
-                // thin bright line on the top edge = glass thickness
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = 1.dp)
-                        .fillMaxWidth(0.62f)
-                        .height(1.dp)
-                        .background(
-                            Brush.horizontalGradient(
-                                listOf(Color.Transparent, Color.White, Color.Transparent)
-                            )
-                        )
-                )
-
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
@@ -2139,92 +2054,6 @@ fun GlassFolderNavBar(
                     }
                 }
             }
-        }
-    }
-}
-
-/**
- * Apple-style "open app" animation. The released card grows from its exact spot on the screen
- * to the full screen (corners straighten, icon zooms and fades). Half way through, the real action
- * runs underneath, then the overlay fades away and the new screen is there.
- * Put it at the TOP of your screen Box (see SnapStyleScreen).
- */
-@Composable
-fun FolderOpenOverlay(
-    info: FolderLaunch,
-    onAction: () -> Unit,
-    onFinished: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val progress = remember(info) { Animatable(0f) }
-    val fade = remember(info) { Animatable(1f) }
-    var origin by remember { mutableStateOf(Offset.Zero) }
-    val currentOnAction by rememberUpdatedState(onAction)
-    val currentOnFinished by rememberUpdatedState(onFinished)
-
-    LaunchedEffect(info) {
-        val expand = launch { progress.animateTo(1f, spring(dampingRatio = 0.9f, stiffness = 300f)) }
-        val fadeOut = launch {
-            delay(260)
-            fade.animateTo(0f, tween(300, easing = FastOutSlowInEasing))
-        }
-        delay(170)
-        currentOnAction()
-        expand.join()
-        fadeOut.join()
-        currentOnFinished()
-    }
-
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .onGloballyPositioned { origin = it.positionInRoot() }
-            .graphicsLayer { alpha = fade.value }
-            // block touches while the animation runs
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null
-            ) { }
-    ) {
-        Box(
-            modifier = Modifier
-                .layout { measurable, constraints ->
-                    val p = progress.value
-                    val screenW = constraints.maxWidth.toFloat()
-                    val screenH = constraints.maxHeight.toFloat()
-                    val w = lerp(info.rect.width, screenW, p).coerceAtLeast(1f)
-                    val h = lerp(info.rect.height, screenH, p).coerceAtLeast(1f)
-                    val x = lerp(info.rect.left - origin.x, 0f, p)
-                    val y = lerp(info.rect.top - origin.y, 0f, p)
-                    val placeable = measurable.measure(
-                        Constraints.fixed(w.roundToInt(), h.roundToInt())
-                    )
-                    layout(constraints.maxWidth, constraints.maxHeight) {
-                        placeable.place(x.roundToInt(), y.roundToInt())
-                    }
-                }
-                .graphicsLayer {
-                    val p = progress.value.coerceIn(0f, 1f)
-                    shape = RoundedCornerShape(lerp(info.cornerPx, 0f, p))
-                    clip = true
-                }
-                .background(FolderSelectedGreen),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                painter = painterResource(id = info.item.iconRes),
-                contentDescription = null,
-                tint = Color(0xFF222228),
-                modifier = Modifier
-                    .size(20.dp)
-                    .graphicsLayer {
-                        val p = progress.value.coerceIn(0f, 1f)
-                        val s = 1f + 2.4f * p
-                        scaleX = s
-                        scaleY = s
-                        alpha = (1f - p * 2.4f).coerceIn(0f, 1f)
-                    }
-            )
         }
     }
 }
