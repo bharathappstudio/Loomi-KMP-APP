@@ -1585,41 +1585,48 @@ class FolderLaunch(
 )
 
 private class FolderPalette(
-    val front: Color,
-    val sheenTop: Color,
-    val sheenMid: Color,
-    val sheenBot: Color,
-    val frontStroke: Color,
-    val hi: Color,
+    val glassTop: Color,        // dock glass, top
+    val glassBottom: Color,     // dock glass, bottom
+    val sheen: Color,           // diagonal light reflection
+    val borderStart: Color,     // glass edge, lit side
+    val borderEnd: Color,       // glass edge, shadow side
+    val cardTop: Color,         // card glass, top
+    val cardBottom: Color,      // card glass, bottom
+    val handle: Color,
     val text: Color,
     val muted: Color,
     val button: Color,
     val icon: Color
 )
 
+// White frosted glass. On a dark screen it is a bright milky glass, on a light screen a soft white glass.
 private val DarkFolderPalette = FolderPalette(
-    front = Color(0xFF1E1E24).copy(alpha = 0.75f),
-    sheenTop = Color.White.copy(alpha = 0.28f),
-    sheenMid = Color.White.copy(alpha = 0.08f),
-    sheenBot = Color.Transparent,
-    frontStroke = Color.White.copy(alpha = 0.30f),
-    hi = Color.White.copy(alpha = 0.70f),
-    text = Color(0xFFF8F9FA),
-    muted = Color(0xFFF8F9FA).copy(alpha = 0.60f),
-    button = Color.White.copy(alpha = 0.95f),
-    icon = Color(0xFF121215)
+    glassTop = Color.White.copy(alpha = 0.90f),
+    glassBottom = Color.White.copy(alpha = 0.68f),
+    sheen = Color.White.copy(alpha = 0.70f),
+    borderStart = Color.White,
+    borderEnd = Color.White.copy(alpha = 0.30f),
+    cardTop = Color.White.copy(alpha = 0.88f),
+    cardBottom = Color.White.copy(alpha = 0.66f),
+    handle = Color(0xFF15151A).copy(alpha = 0.18f),
+    text = Color(0xFF15151A),
+    muted = Color(0xFF15151A).copy(alpha = 0.55f),
+    button = Color(0xFF15151A),
+    icon = Color.White
 )
 
 private val LightFolderPalette = FolderPalette(
-    front = Color(0xFFFFFFFF).copy(alpha = 0.78f),
-    sheenTop = Color.White.copy(alpha = 0.85f),
-    sheenMid = Color.White.copy(alpha = 0.30f),
-    sheenBot = Color.White.copy(alpha = 0.10f),
-    frontStroke = Color.Black.copy(alpha = 0.12f),
-    hi = Color.White,
-    text = Color(0xFF121215),
-    muted = Color(0xFF121215).copy(alpha = 0.55f),
-    button = Color(0xFF121215),
+    glassTop = Color.White.copy(alpha = 0.90f),
+    glassBottom = Color(0xFFF4F6FB).copy(alpha = 0.66f),
+    sheen = Color.White.copy(alpha = 0.85f),
+    borderStart = Color.White,
+    borderEnd = Color.Black.copy(alpha = 0.10f),
+    cardTop = Color.White.copy(alpha = 0.92f),
+    cardBottom = Color(0xFFF4F6FB).copy(alpha = 0.70f),
+    handle = Color(0xFF15151A).copy(alpha = 0.16f),
+    text = Color(0xFF15151A),
+    muted = Color(0xFF15151A).copy(alpha = 0.55f),
+    button = Color(0xFF15151A),
     icon = Color.White
 )
 
@@ -1782,7 +1789,7 @@ fun GlassFolderNavBar(
     val ih = iw * 1.05f
     val cw = fw * 1.55f                // container width
     val ch = fh + ih * 1.05f           // container height (room for cards above the folder)
-    val radius = fw * 0.16f
+    val radius = minOf(fw * 0.2f, frontH / 2f)   // soft capsule corners
     val cardLeft = (cw - iw) / 2f
     val cardTop = ch - fh + tabH + fh * 0.07f
     val flapTopY = ch - frontH         // y of the glass dock inside the container
@@ -1918,12 +1925,8 @@ fun GlassFolderNavBar(
                                 alpha = if (hiddenIndex == index) 0f else (p * 3.5f).coerceIn(0f, 1f)
                             }
                             .clip(cardShape)
-                            .background(Brush.linearGradient(item.colors))
-                            .background(
-                                Brush.verticalGradient(
-                                    listOf(Color.White.copy(alpha = 0.35f), Color.Transparent)
-                                )
-                            )
+                            .background(Brush.verticalGradient(listOf(pal.cardTop, pal.cardBottom)))
+                            .background(Brush.linearGradient(item.colors.map { it.copy(alpha = 0.30f) }))
                             .drawBehind {
                                 // light green selection fade-in
                                 drawRect(
@@ -1931,7 +1934,11 @@ fun GlassFolderNavBar(
                                     alpha = sel.value.coerceIn(0f, 1f)
                                 )
                             }
-                            .border(0.8.dp, Color.White.copy(alpha = 0.8f), cardShape),
+                            .border(
+                                1.dp,
+                                Brush.linearGradient(listOf(pal.borderStart, pal.borderEnd)),
+                                cardShape
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -2026,26 +2033,22 @@ fun GlassFolderNavBar(
                         translationY = (f * fh * 0.035f).dp.toPx()
                         scaleY = 1f - 0.075f * f
                         scaleX = 1f - 0.03f * f.coerceIn(0f, 1f)   // dock "presses in" while held
-                        shadowElevation = 10.dp.toPx()
+                        shadowElevation = 14.dp.toPx()
                         shape = flapShape
                         clip = false
                     }
                     .clip(flapShape)
-                    .background(pal.front)
+                    .background(Brush.verticalGradient(listOf(pal.glassTop, pal.glassBottom)))
                     .background(
-                        Brush.verticalGradient(
-                            listOf(pal.sheenTop, pal.sheenMid, pal.sheenBot)
+                        // diagonal light reflection, like light sliding over glass
+                        Brush.linearGradient(
+                            0f to pal.sheen,
+                            0.55f to Color.Transparent
                         )
                     )
                     .border(
                         1.dp,
-                        Brush.verticalGradient(
-                            listOf(
-                                pal.hi,
-                                pal.frontStroke,
-                                pal.frontStroke.copy(alpha = pal.frontStroke.alpha * 0.35f)
-                            )
-                        ),
+                        Brush.linearGradient(listOf(pal.borderStart, pal.borderEnd)),
                         flapShape
                     )
             ) {
@@ -2057,7 +2060,21 @@ fun GlassFolderNavBar(
                         .size(width = 26.dp, height = 3.dp)
                         .graphicsLayer { scaleX = 1f + 0.4f * flap.value.coerceIn(0f, 1f) }
                         .clip(CircleShape)
-                        .background(pal.text.copy(alpha = 0.22f))
+                        .background(pal.handle)
+                )
+
+                // thin bright line on the top edge = glass thickness
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 1.dp)
+                        .fillMaxWidth(0.62f)
+                        .height(1.dp)
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(Color.Transparent, Color.White, Color.Transparent)
+                            )
+                        )
                 )
 
                 Row(
