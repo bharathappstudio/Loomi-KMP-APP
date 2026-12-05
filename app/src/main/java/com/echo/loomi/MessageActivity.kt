@@ -37,6 +37,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.*
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.unit.lerp as lerpDp
@@ -829,8 +830,10 @@ fun ChatBubble(msg: ChatMessage, isMe: Boolean, onImageClick: (String) -> Unit, 
                 // animate = true only for a message just sent / received. Old messages = plain text.
                 SoftHeading(
                     text = decryptedMessage,
-                    fontSize = 16.sp,
-                    color = if (isDark) Color.White else Color.Black,
+                    fontSize = 12.sp,
+                    color = if (isDark) Color.White.copy(0.6f) else Color.Black,
+                    fontFamily = FontFamily.Monospace,
+                    wordSpacing = 0.57f,   // monospace spaces are wide, keeps animated + plain text the same width
                     stagger = 0.03f,
                     maxTotalStagger = 0.9f,
                     animate = animate
