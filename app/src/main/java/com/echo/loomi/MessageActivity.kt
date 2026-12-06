@@ -67,6 +67,12 @@ import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -1495,94 +1501,18 @@ internal fun MessageTopBar(
                     )
                 }
 
-                // tap the profile area = chat theme sheet
-                Row(
+                // The empty center area opens the theme picker.
+                // No profile photo, username, online label, or status text is shown.
+                Box(
                     modifier = Modifier
                         .weight(1f)
+                        .height(48.dp)
                         .clip(RoundedCornerShape(14.dp))
-                        .clickable { onProfileClick() }
-                        .padding(horizontal = 6.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(modifier = Modifier.size(44.dp)) {
-                        MsgAvatarImage(
-                            avatar = avatarData,
-                            modifier = Modifier
-                                .align(Alignment.Center)
-                                .size(42.dp)
-                                .clip(CircleShape)
-                                .border(1.dp, pal.hairline, CircleShape)
+                        .clickable(
+                            onClickLabel = "Open chat themes",
+                            onClick = onProfileClick
                         )
-                        if (isOnline) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .size(13.dp)
-                                    .clip(CircleShape)
-                                    .background(pal.bar)
-                                    .padding(2.dp)
-                                    .clip(CircleShape)
-                                    .background(MsgGreen)
-                            )
-                        }
-                    }
-
-                    Spacer(Modifier.width(10.dp))
-
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = receiverName,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            color = pal.onBar
-                        )
-                        val statusKey = when {
-                            isTyping -> 0
-                            isOnline -> 1
-                            status.isEmpty() -> 3
-                            else -> 2
-                        }
-                        AnimatedContent(
-                            targetState = statusKey,
-                            transitionSpec = {
-                                (fadeIn(tween(220, delayMillis = 60)) + slideInVertically(tween(260)) { it / 2 }) togetherWith
-                                    (fadeOut(tween(120)) + slideOutVertically(tween(200)) { -it / 2 })
-                            },
-                            label = "chatStatus"
-                        ) { state ->
-                            when (state) {
-                                0 -> Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Text(
-                                        text = "typing",
-                                        fontSize = 12.sp,
-                                        color = pal.accent,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                    MonoLoader(
-                                        animation = MonoLoaderType.Pulse,
-                                        color = pal.accent,
-                                        size = 16.dp,
-                                        speed = 0.8f
-                                    )
-                                }
-                                1 -> OnlineStatus()
-                                2 -> Text(
-                                    text = if (lastSeen > 0) "Last seen ${formatLastSeen(lastSeen)}" else "Offline",
-                                    fontSize = 12.sp,
-                                    color = pal.muted,
-                                    fontWeight = FontWeight.Medium,
-                                    modifier = Modifier.height(16.dp)
-                                )
-                                else -> Spacer(Modifier.height(16.dp))
-                            }
-                        }
-                    }
-                }
+                )
 
                 if (onSearchClick != null) {
                     IconButton(onClick = onSearchClick) {
@@ -2043,7 +1973,19 @@ private fun ChatInputBar(
                             .weight(1f)
                             .padding(vertical = 13.dp)
                             .focusRequester(focusRequester)
-                            .onFocusChanged { if (it.isFocused) showEmoji = false },
+                            .onFocusChanged { if (it.isFocused) showEmoji = false }
+                            .onPreviewKeyEvent { event ->
+                                if (
+                                    event.type == KeyEventType.KeyDown &&
+                                    event.key == Key.Enter &&
+                                    !event.isShiftPressed
+                                ) {
+                                    onSend()
+                                    true
+                                } else {
+                                    false
+                                }
+                            },
                         textStyle = TextStyle(color = palette.onBar, fontSize = 16.sp),
                         cursorBrush = SolidColor(palette.accent),
                         maxLines = 5,
@@ -2710,25 +2652,6 @@ private fun MsgThemeSheet(
                 .border(0.5.dp, palette.hairline, cardShape)
                 .padding(vertical = 18.dp)
         ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 22.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Palette,
-                    contentDescription = null,
-                    tint = palette.onBar,
-                    modifier = Modifier.size(22.dp)
-                )
-                Spacer(Modifier.width(12.dp))
-                Text(
-                    text = "Chat theme",
-                    color = palette.onBar,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-            Spacer(Modifier.height(16.dp))
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 18.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp)
