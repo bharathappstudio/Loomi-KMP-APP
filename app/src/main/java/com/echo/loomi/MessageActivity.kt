@@ -54,24 +54,37 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
@@ -319,7 +332,6 @@ private const val MSG_GROUP_GAP_MS = 5 * 60 * 1000L
 private const val MSG_EDIT_WINDOW_MS = 15 * 60 * 1000L
 private const val MSG_PAGE_SIZE = 40
 private const val MSG_DARK_BLACK = 0.5f   // dark mode: bubble colours with 50% black on top
-private const val MSG_LIGHT_FADE = 0.2f   // light mode: bubble colours are 20% lighter
 private val MsgQuickReactions = listOf("❤️", "😂", "😮", "😢", "🙏", "👍")
 private val MsgGreen = Color(0xFF34C759)
 private val MsgRed = Color(0xFFFF3B30)
@@ -343,30 +355,30 @@ internal data class MsgExtra(
 )
 
 /**
- * A chat theme written like a Material 3 colour scheme (light roles):
- * accent = primary, sent = primaryContainer, received = secondary / tertiary container,
- * background = surface, bar = surfaceContainer (top bar + input bar).
- * The theme is saved in the chat, so when ONE person changes it, the OTHER person gets it too.
+ * Chat themes (Material 3 style colours, Instagram style bubbles).
+ * The chosen theme is saved in the chat, so when ONE person changes it, the OTHER person gets it too.
  */
 @Immutable
 internal class MsgTheme(
     val id: String,
     val name: String,
-    val accent: Color,
-    val sent: Color,
-    val received: Color,
-    val background: Color,
-    val bar: Color,
+    val accent: Color,          // buttons, highlights
+    val sent: Color,            // your bubbles (solid colour, white text)
+    val tint: Color,            // soft colour for the input bar
+    val background: Color,      // wallpaper top
+    val background2: Color,     // wallpaper bottom
+    val onSent: Color = Color.White,
+    val hearts: Boolean = false,
     val dynamic: Boolean = false
 )
 
 private val MsgStaticThemes = listOf(
-    MsgTheme("loomi", "Loomi", Color(0xFF66BB6A), Color(0xFFC8E6C9), Color(0xFFFFECB3), Color(0xFFF6F8F3), Color(0xFFE9EFE6)),
-    MsgTheme("love", "Love", Color(0xFFE0457B), Color(0xFFFFD9E2), Color(0xFFFFE8D6), Color(0xFFFFF7F8), Color(0xFFF8E7EB)),
-    MsgTheme("sky", "Sky", Color(0xFF4A7DC9), Color(0xFFD6E3FF), Color(0xFFE7E9F2), Color(0xFFF8F9FF), Color(0xFFE9EDF6)),
-    MsgTheme("mint", "Mint", Color(0xFF2E9E8F), Color(0xFFC4EBE4), Color(0xFFFFF3C9), Color(0xFFF4FAF8), Color(0xFFE3F1EE)),
-    MsgTheme("lavender", "Lavender", Color(0xFF7E6BC4), Color(0xFFE6DEFF), Color(0xFFE9F0DA), Color(0xFFFBF8FF), Color(0xFFEFE9F8)),
-    MsgTheme("sunset", "Sunset", Color(0xFFF07A4B), Color(0xFFFFDBCB), Color(0xFFEDEFC9), Color(0xFFFFF8F5), Color(0xFFF8EAE3))
+    MsgTheme("loomi", "Loomi", accent = Color(0xFF66BB6A), sent = Color(0xFF4FA854), tint = Color(0xFFDCEBD6), background = Color(0xFFF3F8F0), background2 = Color(0xFFE6F1E1)),
+    MsgTheme("love", "Love", accent = Color(0xFFEC62A8), sent = Color(0xFFEC62A8), tint = Color(0xFFFFDDEB), background = Color(0xFFFFDCEA), background2 = Color(0xFFFFC6DD), hearts = true),
+    MsgTheme("sky", "Sky", accent = Color(0xFF4A7DC9), sent = Color(0xFF4A7DC9), tint = Color(0xFFDCE6F7), background = Color(0xFFF1F5FD), background2 = Color(0xFFE4ECFA)),
+    MsgTheme("mint", "Mint", accent = Color(0xFF2E9E8F), sent = Color(0xFF2E9E8F), tint = Color(0xFFD6EEE9), background = Color(0xFFF0F9F6), background2 = Color(0xFFE0F3EE)),
+    MsgTheme("lavender", "Lavender", accent = Color(0xFF7E6BC4), sent = Color(0xFF7E6BC4), tint = Color(0xFFE5DDF6), background = Color(0xFFF6F2FD), background2 = Color(0xFFECE5FA)),
+    MsgTheme("sunset", "Sunset", accent = Color(0xFFF07A4B), sent = Color(0xFFEE6F3E), tint = Color(0xFFFFE0D2), background = Color(0xFFFFF3EC), background2 = Color(0xFFFFE4D6))
 )
 
 /** Static themes + "Material You" (colours from the phone wallpaper, Android 12+). */
@@ -381,10 +393,11 @@ private fun rememberMsgThemes(): List<MsgTheme> {
                 id = "you",
                 name = "Material You",
                 accent = scheme.primary,
-                sent = scheme.primaryContainer,
-                received = scheme.secondaryContainer,
+                sent = scheme.primary,
+                tint = scheme.secondaryContainer,
                 background = scheme.surface,
-                bar = scheme.primary.copy(alpha = 0.10f).compositeOver(scheme.surface),
+                background2 = scheme.surface,
+                onSent = scheme.onPrimary,
                 dynamic = true
             )
         } else {
@@ -397,65 +410,123 @@ private fun rememberMsgThemes(): List<MsgTheme> {
 @Immutable
 internal class MsgPalette(
     val accent: Color,
-    val sent: Color,
-    val received: Color,
-    val background: Color,
-    val bar: Color,        // top bar + input bar
+    val sent: Color,          // your bubble
+    val onSent: Color,        // text on your bubble
+    val received: Color,      // their bubble (soft, see-through)
+    val onBubble: Color,      // text on their bubble
+    val background: Color,    // wallpaper top
+    val background2: Color,   // wallpaper bottom
+    val bar: Color,           // input bar, small chips
+    val surface: Color,       // menus and sheets
     val onBar: Color,
-    val onBubble: Color,
     val muted: Color,
     val hairline: Color,
-    val card: Color,       // light card on the bar (reply preview, search field)
+    val card: Color,          // light card on the bar (reply preview, search field)
+    val hearts: Boolean,
     val isDark: Boolean
 )
-
-private fun msgLighten(c: Color): Color = Color.White.copy(alpha = MSG_LIGHT_FADE).compositeOver(c)
 
 private fun msgPalette(theme: MsgTheme, isDark: Boolean): MsgPalette {
     if (!isDark) {
         return MsgPalette(
             accent = theme.accent,
-            sent = msgLighten(theme.sent),
-            received = msgLighten(theme.received),
+            sent = theme.sent,
+            onSent = theme.onSent,
+            received = Color.White.copy(alpha = 0.55f),
+            onBubble = Color.Black.copy(alpha = 0.75f),
             background = theme.background,
-            bar = theme.bar,
+            background2 = theme.background2,
+            bar = theme.tint.copy(alpha = 0.85f),
+            surface = Color.White.copy(alpha = 0.96f),
             onBar = Color(0xFF1C1B1F),
-            onBubble = Color.Black.copy(alpha = 0.7f),
             muted = Color.Black.copy(alpha = 0.45f),
             hairline = Color.Black.copy(alpha = 0.08f),
             card = Color.White.copy(alpha = 0.6f),
+            hearts = theme.hearts,
             isDark = false
         )
     }
+    val darkBase = Color(0xFF0B0B0D)
     val sent: Color
-    val received: Color
     val background: Color
+    val background2: Color
     val bar: Color
     if (theme.dynamic) {
         sent = theme.sent
-        received = theme.received
         background = theme.background
-        bar = theme.bar
+        background2 = theme.background2
+        bar = theme.tint
     } else {
-        val black = Color.Black.copy(alpha = MSG_DARK_BLACK)
-        sent = black.compositeOver(theme.sent)
-        received = black.compositeOver(theme.received)
-        background = theme.accent.copy(alpha = 0.06f).compositeOver(Color(0xFF0B0B0D))
-        bar = theme.accent.copy(alpha = 0.14f).compositeOver(Color(0xFF131316))
+        sent = Color.Black.copy(alpha = MSG_DARK_BLACK).compositeOver(theme.sent)
+        background = theme.accent.copy(alpha = 0.07f).compositeOver(darkBase)
+        background2 = theme.accent.copy(alpha = 0.14f).compositeOver(darkBase)
+        bar = theme.accent.copy(alpha = 0.18f).compositeOver(Color(0xFF161618))
     }
     return MsgPalette(
         accent = theme.accent,
         sent = sent,
-        received = received,
-        background = background,
-        bar = bar,
-        onBar = Color.White,
+        onSent = if (theme.dynamic) theme.onSent else Color.White,
+        received = Color.White.copy(alpha = 0.12f),
         onBubble = Color.White,
+        background = background,
+        background2 = background2,
+        bar = bar,
+        surface = Color(0xFF242427),
+        onBar = Color.White,
         muted = Color.White.copy(alpha = 0.55f),
         hairline = Color.White.copy(alpha = 0.12f),
         card = Color.White.copy(alpha = 0.08f),
+        hearts = theme.hearts,
         isDark = true
     )
+}
+
+private fun msgHeartPath(cx: Float, cy: Float, w: Float): Path {
+    val h = w * 0.92f
+    val x0 = cx - w / 2f
+    val y0 = cy - h / 2f
+    fun px(v: Float) = x0 + v * w
+    fun py(v: Float) = y0 + v * h
+    return Path().apply {
+        moveTo(px(0.5f), py(1f))
+        cubicTo(px(0.18f), py(0.78f), px(0f), py(0.58f), px(0f), py(0.33f))
+        cubicTo(px(0f), py(0.12f), px(0.14f), py(0f), px(0.27f), py(0f))
+        cubicTo(px(0.40f), py(0f), px(0.5f), py(0.10f), px(0.5f), py(0.28f))
+        cubicTo(px(0.5f), py(0.10f), px(0.60f), py(0f), px(0.73f), py(0f))
+        cubicTo(px(0.86f), py(0f), px(1f), py(0.12f), px(1f), py(0.33f))
+        cubicTo(px(1f), py(0.58f), px(0.82f), py(0.78f), px(0.5f), py(1f))
+        close()
+    }
+}
+
+/** Chat wallpaper: soft gradient, plus big see-through hearts for the Love theme. */
+private fun Modifier.msgWallpaper(p: MsgPalette): Modifier = this.drawWithCache {
+    val brush = Brush.verticalGradient(listOf(p.background, p.background2))
+    val hearts = ArrayList<Path>()
+    if (p.hearts) {
+        val w = size.width
+        val h = size.height
+        hearts.add(msgHeartPath(w * 0.20f, h * 0.20f, w * 0.62f))
+        hearts.add(msgHeartPath(w * 0.88f, h * 0.14f, w * 0.38f))
+        hearts.add(msgHeartPath(w * 0.08f, h * 0.52f, w * 0.50f))
+        hearts.add(msgHeartPath(w * 0.92f, h * 0.56f, w * 0.55f))
+        hearts.add(msgHeartPath(w * 0.30f, h * 0.88f, w * 0.60f))
+        hearts.add(msgHeartPath(w * 0.78f, h * 0.92f, w * 0.34f))
+    }
+    val fill = Color.White.copy(alpha = if (p.isDark) 0.05f else 0.26f)
+    val edge = Color.White.copy(alpha = if (p.isDark) 0.10f else 0.50f)
+    val strokeWidth = 2.dp.toPx()
+    onDrawBehind {
+        drawRect(brush)
+        for (path in hearts) {
+            drawPath(path, fill)
+            drawPath(path, edge, style = Stroke(width = strokeWidth))
+        }
+    }
+}
+
+private class MsgBoundsHolder {
+    var rect: Rect = Rect.Zero
 }
 
 internal sealed class MsgRow {
@@ -747,13 +818,13 @@ fun MessageScreen(
     var replyTo by remember { mutableStateOf<ChatMessage?>(null) }
     var editing by remember { mutableStateOf<ChatMessage?>(null) }
     var actionTarget by remember { mutableStateOf<ChatMessage?>(null) }
+    var actionBounds by remember { mutableStateOf(Rect.Zero) }
     var deleteTarget by remember { mutableStateOf<ChatMessage?>(null) }
     var showThemeSheet by remember { mutableStateOf(false) }
     var searchMode by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var searchPos by remember { mutableStateOf(0) }
     var unread by remember { mutableStateOf(0) }
-    var pinCursor by remember { mutableStateOf(0) }
     // chat theme: saved in the chat, so both people see the same one
     var themeId by remember { mutableStateOf(prefs.getString("themeid_$chatId", "loomi") ?: "loomi") }
     var isResumed by remember { mutableStateOf(true) }
@@ -773,15 +844,6 @@ fun MessageScreen(
 
     val rows by remember {
         derivedStateOf { msgBuildRows(messagesList.toList(), hiddenIds.toSet(), currentUid, plainCache) }
-    }
-    val pinned by remember {
-        derivedStateOf {
-            val byId = messagesList.associateBy { it.id }
-            extras.entries
-                .filter { it.value.pinnedAt > 0L && byId.containsKey(it.key) && it.key !in hiddenIds }
-                .sortedBy { it.value.pinnedAt }
-                .map { it.key }
-        }
     }
     val matches by remember {
         derivedStateOf {
@@ -847,16 +909,22 @@ fun MessageScreen(
         }
     }
 
-    // ---- reply / reaction / pin / edit data ----
+    // ---- chat theme: when the other person changes it, it changes here too ----
+    DisposableEffect(chatId) {
+        val off = database.child("chats").child(chatId).child("messageExtras").child("__theme").listen { snap ->
+            val remote = snap.getValue(String::class.java)
+            if (!remote.isNullOrBlank() && remote != themeId) {
+                themeId = remote
+                prefs.edit().putString("themeid_$chatId", remote).apply()
+            }
+        }
+        onDispose { off() }
+    }
+
+    // ---- reply / reaction / edit data ----
     DisposableEffect(chatId) {
         val off = database.child("chats").child(chatId).child("messageExtras").listen { snap ->
             val map = HashMap<String, MsgExtra>()
-            // the other person changed the chat theme -> follow it
-            val remoteTheme = snap.child("__theme").getValue(String::class.java)
-            if (!remoteTheme.isNullOrBlank() && remoteTheme != themeId) {
-                themeId = remoteTheme
-                prefs.edit().putString("themeid_$chatId", remoteTheme).apply()
-            }
             for (child in snap.children) {
                 val key = child.key ?: continue
                 if (key == "__theme") continue
@@ -944,7 +1012,7 @@ fun MessageScreen(
 
     // ---- typing indicator (only writes when the state changes) ----
     LaunchedEffect(currentUid) {
-        database.child("users").child(currentUid).child("name").get().addOnSuccessListener { userExists = it.exists() }
+        database.child("users").child(currentUid).get().addOnSuccessListener { userExists = it.exists() }
     }
     LaunchedEffect(input) {
         val typingRef = database.child("users").child(currentUid).child("typingWith")
@@ -1056,17 +1124,6 @@ fun MessageScreen(
         input = ""
     }
 
-    fun togglePin(msg: ChatMessage) {
-        val ref = database.child("chats").child(chatId).child("messageExtras").child(msg.id).child("pinnedAt")
-        if ((extras[msg.id]?.pinnedAt ?: 0L) > 0L) {
-            ref.removeValue()
-        } else if (pinned.size >= 3) {
-            Toast.makeText(context, "You can pin up to 3 messages", Toast.LENGTH_SHORT).show()
-        } else {
-            ref.setValue(System.currentTimeMillis())
-        }
-    }
-
     fun hideForMe(id: String) {
         hiddenIds.add(id)
         prefs.edit().putStringSet("hidden_$chatId", hiddenIds.toSet()).apply()
@@ -1123,12 +1180,13 @@ fun MessageScreen(
         searchMode = false
         query = ""
     }
+    BackHandler(enabled = actionTarget != null) { actionTarget = null }
 
     // ---- UI ----
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(palette.background)
+            .msgWallpaper(palette)
     ) {
         Column(
             modifier = Modifier
@@ -1166,27 +1224,6 @@ fun MessageScreen(
                     avatar = avatar,
                     palette = palette
                 )
-            }
-
-            AnimatedVisibility(
-                visible = pinned.isNotEmpty() && !searchMode,
-                enter = fadeIn(tween(150)) + expandVertically(tween(180)),
-                exit = fadeOut(tween(120)) + shrinkVertically(tween(150))
-            ) {
-                val pinId = pinned.getOrNull(pinCursor % pinned.size.coerceAtLeast(1))
-                val pinMsg = if (pinId != null) messagesList.firstOrNull { it.id == pinId } else null
-                if (pinMsg != null) {
-                    MsgPinnedBanner(
-                        text = msgPreview(pinMsg, plainCache),
-                        index = pinCursor % pinned.size.coerceAtLeast(1),
-                        total = pinned.size,
-                        palette = palette,
-                        onClick = {
-                            jumpTo(pinMsg.id)
-                            pinCursor++
-                        }
-                    )
-                }
             }
 
             Box(
@@ -1254,7 +1291,10 @@ fun MessageScreen(
                                             editing = null
                                             replyTo = it
                                         },
-                                        onLongPress = { actionTarget = it },
+                                        onLongPress = { m, r ->
+                                            actionTarget = m
+                                            actionBounds = r
+                                        },
                                         onDoubleTap = { toggleReaction(msg.id, "❤️") },
                                         onReactionClick = { emoji -> toggleReaction(msg.id, emoji) },
                                         onQuoteClick = { id -> jumpTo(id) }
@@ -1287,7 +1327,7 @@ fun MessageScreen(
                             modifier = Modifier
                                 .size(42.dp)
                                 .clip(CircleShape)
-                                .background(palette.bar)
+                                .background(palette.surface)
                                 .border(0.5.dp, palette.hairline, CircleShape)
                                 .clickable {
                                     scope.launch {
@@ -1364,16 +1404,17 @@ fun MessageScreen(
             )
         }
 
-        // ---- message menu ----
+        // ---- message menu: overlay like Instagram (reactions on top, small menu below) ----
         actionTarget?.let { target ->
             val isMine = target.senderId == currentUid
             val isImg = target.message.startsWith("img:")
             val plain = if (isImg) "" else msgPlain(target, plainCache)
-            MsgActionSheet(
+            MsgActionOverlay(
                 palette = palette,
-                myReaction = extras[target.id]?.reactions?.get(currentUid),
-                isPinned = (extras[target.id]?.pinnedAt ?: 0L) > 0L,
+                bounds = actionBounds,
                 isMine = isMine,
+                timeText = formatMessageTime(target.timestamp),
+                myReaction = extras[target.id]?.reactions?.get(currentUid),
                 canCopy = !isImg,
                 canEdit = isMine && !isImg && System.currentTimeMillis() - target.timestamp <= MSG_EDIT_WINDOW_MS,
                 onDismiss = { actionTarget = null },
@@ -1386,27 +1427,20 @@ fun MessageScreen(
                     replyTo = target
                     actionTarget = null
                 },
-                onCopy = {
-                    clipboardManager.setText(AnnotatedString(plain))
-                    Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
-                    actionTarget = null
-                },
-                onPin = {
-                    togglePin(target)
-                    actionTarget = null
-                },
                 onEdit = {
                     replyTo = null
                     editing = target
                     input = plain
                     actionTarget = null
                 },
-                onHide = {
-                    hideForMe(target.id)
+                onCopy = {
+                    clipboardManager.setText(AnnotatedString(plain))
+                    Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
                     actionTarget = null
                 },
                 onDelete = {
-                    deleteTarget = target
+                    // your own message: choose (everyone / only you). Their message: only you.
+                    if (isMine) deleteTarget = target else hideForMe(target.id)
                     actionTarget = null
                 }
             )
@@ -1416,13 +1450,19 @@ fun MessageScreen(
             AlertDialog(
                 onDismissRequest = { deleteTarget = null },
                 title = { Text("Delete message?") },
-                text = { Text("This removes the message for everyone in this chat.") },
-                confirmButton = {
-                    TextButton(onClick = {
-                        deleteForEveryone(target)
-                        deleteTarget = null
-                    }) { Text("Delete", color = MsgRed) }
+                text = {
+                    Column {
+                        TextButton(onClick = {
+                            deleteForEveryone(target)
+                            deleteTarget = null
+                        }) { Text("Delete for everyone", color = MsgRed) }
+                        TextButton(onClick = {
+                            hideForMe(target.id)
+                            deleteTarget = null
+                        }) { Text("Delete for you") }
+                    }
                 },
+                confirmButton = {},
                 dismissButton = {
                     TextButton(onClick = { deleteTarget = null }) { Text("Cancel") }
                 }
@@ -1473,7 +1513,7 @@ internal fun MessageTopBar(
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        color = pal.bar
+        color = Color.Transparent
     ) {
         Column {
             Row(
@@ -1519,7 +1559,7 @@ internal fun MessageTopBar(
                                     .align(Alignment.BottomEnd)
                                     .size(13.dp)
                                     .clip(CircleShape)
-                                    .background(pal.bar)
+                                    .background(pal.background)
                                     .padding(2.dp)
                                     .clip(CircleShape)
                                     .background(MsgGreen)
@@ -1611,12 +1651,6 @@ internal fun MessageTopBar(
                     )
                 }
             }
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(0.5.dp)
-                    .background(pal.hairline)
-            )
         }
     }
 }
@@ -1685,7 +1719,7 @@ private fun MsgSearchBar(
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
 
-    Surface(modifier = Modifier.fillMaxWidth(), color = palette.bar) {
+    Surface(modifier = Modifier.fillMaxWidth(), color = Color.Transparent) {
         Column {
             Row(
                 modifier = Modifier
@@ -1747,68 +1781,6 @@ private fun MsgSearchBar(
                     )
                 }
             }
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(0.5.dp)
-                    .background(palette.hairline)
-            )
-        }
-    }
-}
-
-@Composable
-private fun MsgPinnedBanner(
-    text: String,
-    index: Int,
-    total: Int,
-    palette: MsgPalette,
-    onClick: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(palette.bar)
-            .clickable { onClick() }
-            .padding(horizontal = 14.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
-            modifier = Modifier
-                .width(3.dp)
-                .height(30.dp)
-                .clip(CircleShape)
-                .background(palette.accent)
-        )
-        Spacer(Modifier.width(10.dp))
-        Icon(
-            imageVector = Icons.Rounded.PushPin,
-            contentDescription = null,
-            tint = palette.accent,
-            modifier = Modifier.size(16.dp)
-        )
-        Spacer(Modifier.width(8.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = "Pinned message",
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = palette.accent
-            )
-            Text(
-                text = text,
-                fontSize = 12.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                color = palette.onBar.copy(alpha = 0.75f)
-            )
-        }
-        if (total > 1) {
-            Text(
-                text = "${index + 1}/$total",
-                fontSize = 11.sp,
-                color = palette.muted
-            )
         }
     }
 }
@@ -1927,9 +1899,8 @@ private val MsgEmojiList = listOf(
 )
 
 /**
- * Signal style input bar: one rounded field (reply preview card on top, smiley, text, camera)
- * and a round button next to it: "+" (pick a photo) that turns into "send" when you type.
- * The keyboard Enter key sends the message.
+ * Input bar (your camera-circle style): camera, text field, gallery, emoji, send.
+ * The reply / edit card sits inside the bar. The keyboard Enter key sends the message.
  */
 @Composable
 private fun ChatInputBar(
@@ -1947,163 +1918,163 @@ private fun ChatInputBar(
     onClearContext: () -> Unit = {},
     onEmojiPicked: (String) -> Unit = {}
 ) {
-    val shape = RoundedCornerShape(28.dp)
+    val shape = RoundedCornerShape(30.dp)
     val focusManager = LocalFocusManager.current
     var showEmoji by remember { mutableStateOf(false) }
     val hasText = text.isNotBlank()
 
     Column(modifier = modifier.animateContentSize(tween(180))) {
-        Row(
+        Column(
             modifier = Modifier
+                .padding(horizontal = 10.dp)
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp),
-            verticalAlignment = Alignment.Bottom
+                .clip(shape)
+                .background(palette.bar)
         ) {
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(shape)
-                    .background(palette.bar)
-                    .border(0.5.dp, palette.hairline, shape)
-            ) {
-                // reply / edit preview card
-                if (contextTitle != null) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 8.dp, end = 8.dp, top = 8.dp)
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(palette.card)
-                            .height(IntrinsicSize.Min),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .width(4.dp)
-                                .fillMaxHeight()
-                                .background(palette.accent)
-                        )
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(horizontal = 12.dp, vertical = 9.dp)
-                        ) {
-                            Text(
-                                text = contextTitle,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = palette.onBar,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = contextBody,
-                                fontSize = 14.sp,
-                                color = palette.onBar.copy(alpha = 0.8f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        IconButton(onClick = onClearContext, modifier = Modifier.size(40.dp)) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "Cancel",
-                                tint = palette.onBar,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                    }
-                }
-
+            // reply / edit preview card
+            if (contextTitle != null) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 6.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.Bottom
+                        .padding(start = 10.dp, end = 10.dp, top = 10.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(palette.card)
+                        .height(IntrinsicSize.Min),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(
-                        onClick = {
-                            showEmoji = !showEmoji
-                            if (showEmoji) focusManager.clearFocus()
-                        },
-                        modifier = Modifier.size(44.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.EmojiEmotions,
-                            contentDescription = "Emoji",
-                            tint = if (showEmoji) palette.accent else palette.onBar.copy(alpha = 0.85f),
-                            modifier = Modifier.size(26.dp)
-                        )
-                    }
-
-                    BasicTextField(
-                        value = text,
-                        onValueChange = onTextChange,
+                    Box(
+                        modifier = Modifier
+                            .width(4.dp)
+                            .fillMaxHeight()
+                            .background(palette.accent)
+                    )
+                    Column(
                         modifier = Modifier
                             .weight(1f)
-                            .padding(vertical = 13.dp)
-                            .focusRequester(focusRequester)
-                            .onFocusChanged { if (it.isFocused) showEmoji = false },
-                        textStyle = TextStyle(color = palette.onBar, fontSize = 16.sp),
-                        cursorBrush = SolidColor(palette.accent),
-                        maxLines = 5,
-                        // keyboard Enter = send
-                        keyboardOptions = KeyboardOptions(
-                            capitalization = KeyboardCapitalization.Sentences,
-                            imeAction = ImeAction.Send
-                        ),
-                        keyboardActions = KeyboardActions(onSend = { onSend() }),
-                        decorationBox = { inner ->
-                            Box(contentAlignment = Alignment.CenterStart) {
-                                if (text.isEmpty()) {
-                                    Text(
-                                        text = "Message",
-                                        color = palette.muted,
-                                        fontSize = 16.sp
-                                    )
-                                }
-                                inner()
-                            }
-                        }
-                    )
-
-                    IconButton(onClick = onCameraClick, modifier = Modifier.size(44.dp)) {
+                            .padding(horizontal = 12.dp, vertical = 9.dp)
+                    ) {
+                        Text(
+                            text = contextTitle,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.onBar,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = contextBody,
+                            fontSize = 14.sp,
+                            color = palette.onBar.copy(alpha = 0.8f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(onClick = onClearContext, modifier = Modifier.size(40.dp)) {
                         Icon(
-                            painter = painterResource(R.drawable.camera),
-                            contentDescription = "Camera",
-                            tint = palette.onBar.copy(alpha = 0.85f),
-                            modifier = Modifier.size(25.dp)
+                            imageVector = if (contextIsEdit) Icons.Rounded.Edit else Icons.Rounded.Close,
+                            contentDescription = "Cancel",
+                            tint = palette.onBar,
+                            modifier = Modifier.size(22.dp)
                         )
                     }
                 }
             }
 
-            Spacer(Modifier.width(8.dp))
-
-            // "+" -> photo picker, turns into "send" while typing
-            Box(
+            Row(
                 modifier = Modifier
-                    .padding(bottom = 2.dp)
-                    .size(52.dp)
-                    .clip(CircleShape)
-                    .background(palette.accent)
-                    .clickable { if (hasText) onSend() else onGalleryClick() },
-                contentAlignment = Alignment.Center
+                    .fillMaxWidth()
+                    .padding(6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Crossfade(targetState = hasText, label = "sendOrAdd") { sending ->
-                    if (sending) {
+                // camera circle
+                Box(
+                    modifier = Modifier
+                        .size(46.dp)
+                        .clip(CircleShape)
+                        .background(palette.accent)
+                        .clickable { onCameraClick() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.camera),
+                        contentDescription = "Camera",
+                        modifier = Modifier.size(24.dp),
+                        tint = Color.White
+                    )
+                }
+
+                Spacer(Modifier.width(10.dp))
+
+                BasicTextField(
+                    value = text,
+                    onValueChange = onTextChange,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(vertical = 10.dp)
+                        .focusRequester(focusRequester)
+                        .onFocusChanged { if (it.isFocused) showEmoji = false },
+                    textStyle = TextStyle(color = palette.onBar, fontSize = 16.sp),
+                    cursorBrush = SolidColor(palette.accent),
+                    maxLines = 5,
+                    // keyboard Enter = send
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.Sentences,
+                        imeAction = ImeAction.Send
+                    ),
+                    keyboardActions = KeyboardActions(onSend = { onSend() }),
+                    decorationBox = { inner ->
+                        Box(contentAlignment = Alignment.CenterStart) {
+                            if (text.isEmpty()) {
+                                Text(
+                                    text = "Message…",
+                                    color = palette.muted,
+                                    fontSize = 16.sp
+                                )
+                            }
+                            inner()
+                        }
+                    }
+                )
+
+                IconButton(onClick = onGalleryClick, modifier = Modifier.size(42.dp)) {
+                    Icon(
+                        painter = painterResource(R.drawable.image),
+                        contentDescription = "Gallery",
+                        tint = palette.onBar.copy(alpha = 0.85f),
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+
+                IconButton(
+                    onClick = {
+                        showEmoji = !showEmoji
+                        if (showEmoji) focusManager.clearFocus()
+                    },
+                    modifier = Modifier.size(42.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.EmojiEmotions,
+                        contentDescription = "Emoji",
+                        tint = if (showEmoji) palette.accent else palette.onBar.copy(alpha = 0.85f),
+                        modifier = Modifier.size(25.dp)
+                    )
+                }
+
+                if (hasText) {
+                    Spacer(Modifier.width(2.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .background(palette.accent)
+                            .clickable { onSend() },
+                        contentAlignment = Alignment.Center
+                    ) {
                         Icon(
                             painter = painterResource(R.drawable.send),
                             contentDescription = "Send",
                             tint = Color.White,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Rounded.Add,
-                            contentDescription = "Add photo",
-                            tint = Color.White,
-                            modifier = Modifier.size(30.dp)
+                            modifier = Modifier.size(21.dp)
                         )
                     }
                 }
@@ -2182,7 +2153,7 @@ internal fun ChatBubble(
     highlight: Boolean = false,
     myUid: String = "",
     onReply: (ChatMessage) -> Unit = {},
-    onLongPress: (ChatMessage) -> Unit = {},
+    onLongPress: (ChatMessage, Rect) -> Unit = { _, _ -> },
     onDoubleTap: () -> Unit = {},
     onReactionClick: (String) -> Unit = {},
     onQuoteClick: (String) -> Unit = {}
@@ -2196,7 +2167,7 @@ internal fun ChatBubble(
     val emojiOnly = !isImage && msgIsEmojiOnly(plain)
 
     val bubbleColor = if (isMe) pal.sent else pal.received
-    val textColor = pal.onBubble
+    val textColor = if (isMe) pal.onSent else pal.onBubble
     val mutedColor = pal.muted
     val big = 20.dp
     val small = 5.dp
@@ -2212,6 +2183,7 @@ internal fun ChatBubble(
     val onLongPressState by rememberUpdatedState(onLongPress)
     val onDoubleTapState by rememberUpdatedState(onDoubleTap)
     val onImageClickState by rememberUpdatedState(onImageClick)
+    val boundsHolder = remember { MsgBoundsHolder() }   // where this message is on screen (for the menu)
 
     // swipe right to reply
     var dragTarget by remember(msg.id) { mutableStateOf(0f) }
@@ -2233,7 +2205,7 @@ internal fun ChatBubble(
         onDoubleTap = { onDoubleTapState() },
         onLongPress = {
             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-            onLongPressState(msgState)
+            onLongPressState(msgState, boundsHolder.rect)
         }
     )
     // photos: single tap opens the picture right away (no double-tap wait), long press = menu
@@ -2242,7 +2214,7 @@ internal fun ChatBubble(
         onDoubleTap = null,
         onLongPress = {
             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-            onLongPressState(msgState)
+            onLongPressState(msgState, boundsHolder.rect)
         },
         onTap = { onImageClickState(msgState.message.substring(4)) }
     )
@@ -2333,13 +2305,17 @@ internal fun ChatBubble(
 
                 val hasReactions = extra != null && extra.reactions.isNotEmpty()
                 Box(modifier = Modifier.padding(bottom = if (hasReactions) 12.dp else 0.dp)) {
-                    Column(horizontalAlignment = if (isMe) Alignment.End else Alignment.Start) {
+                    Column(
+                        horizontalAlignment = if (isMe) Alignment.End else Alignment.Start,
+                        modifier = Modifier.onGloballyPositioned { boundsHolder.rect = it.boundsInRoot() }
+                    ) {
                         if (isImage) {
                             if (hasQuote) {
                                 MsgQuote(
                                     sender = extra!!.replySender,
                                     text = extra.replyText,
                                     pal = pal,
+                                    isMe = isMe,
                                     modifier = Modifier.padding(bottom = 4.dp),
                                     onClick = { onQuoteClick(extra.replyToId) }
                                 )
@@ -2371,6 +2347,7 @@ internal fun ChatBubble(
                                         sender = extra!!.replySender,
                                         text = extra.replyText,
                                         pal = pal,
+                                        isMe = isMe,
                                         modifier = Modifier.padding(bottom = 6.dp),
                                         onClick = { onQuoteClick(extra.replyToId) }
                                     )
@@ -2446,37 +2423,44 @@ private fun MsgQuote(
     sender: String,
     text: String,
     pal: MsgPalette,
+    isMe: Boolean,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    // card inside the bubble: lighter background, accent bar on the left, bold name
+    // card inside the bubble: lighter background, bar on the left, bold name
+    val onColor = if (isMe) pal.onSent else pal.onBubble
+    val cardColor = when {
+        isMe -> Color.White.copy(alpha = 0.22f)
+        pal.isDark -> Color.White.copy(alpha = 0.10f)
+        else -> Color.Black.copy(alpha = 0.06f)
+    }
     Row(
         modifier = modifier
             .widthIn(min = 150.dp)
             .height(IntrinsicSize.Min)
             .clip(RoundedCornerShape(12.dp))
-            .background(if (pal.isDark) Color.White.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.6f))
+            .background(cardColor)
             .clickable { onClick() }
     ) {
         Box(
             modifier = Modifier
                 .width(4.dp)
                 .fillMaxHeight()
-                .background(pal.accent)
+                .background(if (isMe) pal.onSent else pal.accent)
         )
         Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
             Text(
                 text = sender,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
-                color = pal.onBubble
+                color = onColor
             )
             Text(
                 text = text,
                 fontSize = 12.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                color = pal.onBubble.copy(alpha = 0.85f)
+                color = onColor.copy(alpha = 0.85f)
             )
         }
     }
@@ -2540,7 +2524,7 @@ private fun MsgReactionPill(
     Row(
         modifier = modifier
             .clip(CircleShape)
-            .background(pal.bar)
+            .background(pal.surface)
             .border(1.dp, if (mine) pal.accent else pal.hairline, CircleShape)
             .clickable { onClick(reactions[myUid] ?: "❤️") }
             .padding(horizontal = 6.dp, vertical = 2.dp),
@@ -2570,96 +2554,136 @@ private class MsgAction(
     val onClick: () -> Unit
 )
 
-/** Long press menu: floating cards, no dim behind. */
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * Long press menu (Instagram style overlay): the message stays clear, the screen gets a soft wash,
+ * emoji reactions sit above the message and a small menu (Reply, Edit, Copy, Delete) below it.
+ */
 @Composable
-private fun MsgActionSheet(
+private fun MsgActionOverlay(
     palette: MsgPalette,
-    myReaction: String?,
-    isPinned: Boolean,
+    bounds: Rect,
     isMine: Boolean,
+    timeText: String,
+    myReaction: String?,
     canCopy: Boolean,
     canEdit: Boolean,
     onDismiss: () -> Unit,
     onReact: (String) -> Unit,
     onReply: () -> Unit,
-    onCopy: () -> Unit,
-    onPin: () -> Unit,
     onEdit: () -> Unit,
-    onHide: () -> Unit,
+    onCopy: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val density = LocalDensity.current
+    val topInset = WindowInsets.statusBars.getTop(density)
+    val bottomInset = WindowInsets.navigationBars.getBottom(density)
+    val progress = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { progress.animateTo(1f, spring(dampingRatio = 0.8f, stiffness = 500f)) }
+    val wash = if (palette.isDark) Color.Black.copy(alpha = 0.5f) else Color.White.copy(alpha = 0.5f)
+    val holeRadius = with(density) { 20.dp.toPx() }
     val cardShape = RoundedCornerShape(26.dp)
     val actions = buildList {
         add(MsgAction(Icons.AutoMirrored.Rounded.Reply, "Reply", palette.onBar, onReply))
-        if (canCopy) add(MsgAction(Icons.Rounded.ContentCopy, "Copy", palette.onBar, onCopy))
-        add(MsgAction(Icons.Rounded.PushPin, if (isPinned) "Unpin" else "Pin", palette.onBar, onPin))
         if (canEdit) add(MsgAction(Icons.Rounded.Edit, "Edit", palette.onBar, onEdit))
-        add(MsgAction(Icons.Rounded.VisibilityOff, "Hide for me", palette.onBar, onHide))
-        if (isMine) add(MsgAction(Icons.Rounded.DeleteOutline, "Delete for everyone", MsgRed, onDelete))
+        if (canCopy) add(MsgAction(Icons.Rounded.ContentCopy, "Copy", palette.onBar, onCopy))
+        add(MsgAction(Icons.Rounded.DeleteOutline, "Delete", MsgRed, onDelete))
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Color.Transparent,
-        scrimColor = Color.Transparent,
-        tonalElevation = 0.dp,
-        dragHandle = {}
-    ) {
-        Column(
+    Box(modifier = Modifier.fillMaxSize()) {
+        // soft wash over the chat, the pressed message stays clear. Tap = close.
+        Canvas(
             modifier = Modifier
-                .padding(horizontal = 12.dp)
-                .navigationBarsPadding()
-                .padding(bottom = 12.dp)
+                .fillMaxSize()
+                .pointerInput(Unit) { detectTapGestures { onDismiss() } }
         ) {
-            // emoji reactions
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(CircleShape)
-                    .background(palette.bar)
-                    .border(0.5.dp, palette.hairline, CircleShape)
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                MsgQuickReactions.forEach { emoji ->
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(if (myReaction == emoji) palette.accent.copy(alpha = 0.25f) else Color.Transparent)
-                            .clickable { onReact(emoji) },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(text = emoji, fontSize = 24.sp)
+            val hole = Path().apply {
+                addRoundRect(RoundRect(bounds, CornerRadius(holeRadius, holeRadius)))
+            }
+            clipPath(hole, clipOp = ClipOp.Difference) {
+                drawRect(wash.copy(alpha = wash.alpha * progress.value))
+            }
+        }
+
+        Layout(
+            modifier = Modifier.fillMaxSize(),
+            content = {
+                // emoji reactions
+                Row(
+                    modifier = Modifier
+                        .graphicsLayer {
+                            alpha = progress.value
+                            scaleX = 0.9f + 0.1f * progress.value
+                            scaleY = 0.9f + 0.1f * progress.value
+                        }
+                        .clip(CircleShape)
+                        .background(palette.surface)
+                        .border(0.5.dp, palette.hairline, CircleShape)
+                        .pointerInput(Unit) { detectTapGestures { } }
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    MsgQuickReactions.forEach { emoji ->
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(if (myReaction == emoji) palette.accent.copy(alpha = 0.25f) else Color.Transparent)
+                                .clickable { onReact(emoji) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(text = emoji, fontSize = 24.sp)
+                        }
+                    }
+                }
+
+                // menu card
+                Column(
+                    modifier = Modifier
+                        .graphicsLayer {
+                            alpha = progress.value
+                            scaleX = 0.9f + 0.1f * progress.value
+                            scaleY = 0.9f + 0.1f * progress.value
+                        }
+                        .widthIn(min = 230.dp)
+                        .clip(cardShape)
+                        .background(palette.surface)
+                        .border(0.5.dp, palette.hairline, cardShape)
+                        .pointerInput(Unit) { detectTapGestures { } }
+                        .padding(vertical = 8.dp)
+                ) {
+                    Text(
+                        text = timeText,
+                        fontSize = 13.sp,
+                        color = palette.muted,
+                        modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)
+                    )
+                    actions.forEach { action ->
+                        MsgActionRow(action.icon, action.label, action.tint, action.onClick)
                     }
                 }
             }
-
-            Spacer(Modifier.height(8.dp))
-
-            // actions
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(cardShape)
-                    .background(palette.bar)
-                    .border(0.5.dp, palette.hairline, cardShape)
-            ) {
-                actions.forEachIndexed { i, action ->
-                    if (i > 0) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 56.dp)
-                                .height(0.5.dp)
-                                .background(palette.hairline)
-                        )
-                    }
-                    MsgActionRow(action.icon, action.label, action.tint, action.onClick)
-                }
+        ) { measurables, constraints ->
+            val margin = 12.dp.roundToPx()
+            val gap = 10.dp.roundToPx()
+            val maxW = constraints.maxWidth
+            val maxH = constraints.maxHeight
+            val pill = measurables[0].measure(Constraints(maxWidth = (maxW - 2 * margin).coerceAtLeast(0)))
+            val card = measurables[1].measure(
+                Constraints(maxWidth = minOf((maxW - 2 * margin).coerceAtLeast(0), 260.dp.roundToPx()))
+            )
+            layout(maxW, maxH) {
+                val minY = topInset + margin
+                val maxBottom = maxH - bottomInset - margin
+                val pillX = if (isMine) maxW - margin - pill.width else margin
+                var pillY = bounds.top.toInt() - gap - pill.height
+                if (pillY < minY) pillY = minY
+                var cardY = bounds.bottom.toInt() + gap
+                if (cardY < pillY + pill.height + gap) cardY = pillY + pill.height + gap
+                if (cardY + card.height > maxBottom) cardY = maxBottom - card.height
+                val cardX = if (isMine) maxW - margin - card.width else margin + 36.dp.roundToPx()
+                pill.place(pillX.coerceAtLeast(margin), pillY)
+                card.place(cardX.coerceIn(margin, (maxW - margin - card.width).coerceAtLeast(margin)), cardY)
             }
         }
     }
@@ -2671,12 +2695,12 @@ private fun MsgActionRow(icon: ImageVector, label: String, tint: Color, onClick:
         modifier = Modifier
             .fillMaxWidth()
             .clickable { onClick() }
-            .padding(horizontal = 18.dp, vertical = 14.dp),
+            .padding(horizontal = 22.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(imageVector = icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
-        Spacer(Modifier.width(16.dp))
-        Text(text = label, color = tint, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        Icon(imageVector = icon, contentDescription = null, tint = tint, modifier = Modifier.size(24.dp))
+        Spacer(Modifier.width(18.dp))
+        Text(text = label, color = tint, fontSize = 16.sp, fontWeight = FontWeight.Medium)
     }
 }
 
@@ -2706,7 +2730,7 @@ private fun MsgThemeSheet(
                 .padding(bottom = 12.dp)
                 .fillMaxWidth()
                 .clip(cardShape)
-                .background(palette.bar)
+                .background(palette.surface)
                 .border(0.5.dp, palette.hairline, cardShape)
                 .padding(vertical = 18.dp)
         ) {
@@ -2761,14 +2785,14 @@ private fun MsgThemeSheet(
                                     modifier = Modifier
                                         .weight(1f)
                                         .fillMaxHeight()
-                                        .background(t.received)
+                                        .background(t.background2)
                                 )
                             }
                             if (selected) {
                                 Icon(
                                     imageVector = Icons.Rounded.Check,
                                     contentDescription = null,
-                                    tint = t.accent,
+                                    tint = Color.White,
                                     modifier = Modifier
                                         .align(Alignment.Center)
                                         .size(24.dp)
