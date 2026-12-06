@@ -67,12 +67,6 @@ import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.isShiftPressed
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -235,7 +229,7 @@ class MessageActivity : ComponentActivity() {
                         exit = fadeOut(tween(220)) + scaleOut(tween(240), targetScale = 0.85f)
                     ) {
                         selectedImage.value?.let { base64 ->
-                            var bitmap by remember(base64) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+                            var bitmap by remember(base64) { mutableStateOf<ImageBitmap?>(null) }
                             LaunchedEffect(base64) {
                                 bitmap = withContext(Dispatchers.Default) {
                                     try {
@@ -297,63 +291,28 @@ fun parseMarkdown(text: String): AnnotatedString {
     }
 }
 
-/*
- * =====================================================================================
- *  LOOMI CHAT  -  modern messaging UI (WhatsApp / Instagram / iMessage style)
- *
- *  Features
- *   - Light pastel bubbles (your green + amber), grouped messages, soft tail corners
- *   - Profile picture next to received messages (fixed: same image source as the top bar)
- *   - Date separators (Today / Yesterday / date), time under each group
- *   - Sent / Seen status, typing bubble, online + last seen in the top bar
- *   - Swipe right to reply, quoted replies (tap the quote to jump to the message)
- *   - Emoji reactions (double tap = heart, long press = 6 emojis), reaction chips
- *   - Long press menu: Reply, Copy, Pin (max 3), Edit (15 min), Hide for me, Delete for everyone
- *   - Pinned message banner, search in chat, chat themes (tap the name in the top bar)
- *   - Big emoji messages, scroll-to-bottom button with unread counter
- *
- *  Speed
- *   - reverseLayout list: opens already at the newest message, no scrolling animation
- *   - loads the newest 40 messages first, older ones load when you scroll up
- *   - incremental Firebase updates (only the changed message is parsed)
- *   - images decoded on a background thread, down-sampled and cached
- *   - messages animate only when they are NEW (sent / received while the chat is open)
- * =====================================================================================
- */
-
 private const val MSG_GROUP_GAP_MS = 5 * 60 * 1000L
 private const val MSG_EDIT_WINDOW_MS = 15 * 60 * 1000L
 private const val MSG_PAGE_SIZE = 40
-private const val MSG_DARK_BLACK = 0.5f   // dark mode: bubble colours with 50% black on top
-private const val MSG_LIGHT_FADE = 0.2f   // light mode: bubble colours are 20% lighter
+private const val MSG_DARK_BLACK = 0.5f
+private const val MSG_LIGHT_FADE = 0.2f
 private val MsgQuickReactions = listOf("❤️", "😂", "😮", "😢", "🙏", "👍")
 private val MsgGreen = Color(0xFF34C759)
 private val MsgRed = Color(0xFFFF3B30)
 
-// ------------------------------------------------------------------------------------
-//  Data
-// ------------------------------------------------------------------------------------
-
 @Immutable
 internal class MsgAvatar(val bitmap: ImageBitmap?, val model: Any?)
 
-/** Extra data of one message, stored in chats/<chatId>/messageExtras/<messageId>. */
 @Immutable
 internal data class MsgExtra(
     val replyToId: String = "",
     val replyText: String = "",
     val replySender: String = "",
-    val reactions: Map<String, String> = emptyMap(),   // userId -> emoji
+    val reactions: Map<String, String> = emptyMap(),
     val edited: Boolean = false,
     val pinnedAt: Long = 0L
 )
 
-/**
- * A chat theme written like a Material 3 colour scheme (light roles):
- * accent = primary, sent = primaryContainer, received = secondary / tertiary container,
- * background = surface, bar = surfaceContainer (top bar + input bar).
- * The theme is saved in the chat, so when ONE person changes it, the OTHER person gets it too.
- */
 @Immutable
 internal class MsgTheme(
     val id: String,
@@ -367,15 +326,14 @@ internal class MsgTheme(
 )
 
 private val MsgStaticThemes = listOf(
-    MsgTheme("loomi", "Loomi", Color(0xFF66BB6A), Color(0xFFC8E6C9), Color(0xFFFFECB3), Color(0xFFF6F8F3), Color(0xFFE9EFE6)),
-    MsgTheme("love", "Love", Color(0xFFE0457B), Color(0xFFFFD9E2), Color(0xFFFFE8D6), Color(0xFFFFF7F8), Color(0xFFF8E7EB)),
-    MsgTheme("sky", "Sky", Color(0xFF4A7DC9), Color(0xFFD6E3FF), Color(0xFFE7E9F2), Color(0xFFF8F9FF), Color(0xFFE9EDF6)),
-    MsgTheme("mint", "Mint", Color(0xFF2E9E8F), Color(0xFFC4EBE4), Color(0xFFFFF3C9), Color(0xFFF4FAF8), Color(0xFFE3F1EE)),
-    MsgTheme("lavender", "Lavender", Color(0xFF7E6BC4), Color(0xFFE6DEFF), Color(0xFFE9F0DA), Color(0xFFFBF8FF), Color(0xFFEFE9F8)),
-    MsgTheme("sunset", "Sunset", Color(0xFFF07A4B), Color(0xFFFFDBCB), Color(0xFFEDEFC9), Color(0xFFFFF8F5), Color(0xFFF8EAE3))
+    MsgTheme("loomi", "Loomi", Color(0xFF66BB6A), Color(0xFFC8E6C9), Color(0xFFFFECB3), Color(0xFFF6F8F3), Color(0xFFF6F8F3)),
+    MsgTheme("love", "Love", Color(0xFFE0457B), Color(0xFFFFD9E2), Color(0xFFFFE8D6), Color(0xFFFFF7F8), Color(0xFFFFF7F8)),
+    MsgTheme("sky", "Sky", Color(0xFF4A7DC9), Color(0xFFD6E3FF), Color(0xFFE7E9F2), Color(0xFFF8F9FF), Color(0xFFF8F9FF)),
+    MsgTheme("mint", "Mint", Color(0xFF2E9E8F), Color(0xFFC4EBE4), Color(0xFFFFF3C9), Color(0xFFF4FAF8), Color(0xFFF4FAF8)),
+    MsgTheme("lavender", "Lavender", Color(0xFF7E6BC4), Color(0xFFE6DEFF), Color(0xFFE9F0DA), Color(0xFFFBF8FF), Color(0xFFFBF8FF)),
+    MsgTheme("sunset", "Sunset", Color(0xFFF07A4B), Color(0xFFFFDBCB), Color(0xFFEDEFC9), Color(0xFFFFF8F5), Color(0xFFFFF8F5))
 )
 
-/** Static themes + "Material You" (colours from the phone wallpaper, Android 12+). */
 @Composable
 private fun rememberMsgThemes(): List<MsgTheme> {
     val context = LocalContext.current
@@ -390,7 +348,7 @@ private fun rememberMsgThemes(): List<MsgTheme> {
                 sent = scheme.primaryContainer,
                 received = scheme.secondaryContainer,
                 background = scheme.surface,
-                bar = scheme.primary.copy(alpha = 0.10f).compositeOver(scheme.surface),
+                bar = scheme.surface,
                 dynamic = true
             )
         } else {
@@ -399,19 +357,18 @@ private fun rememberMsgThemes(): List<MsgTheme> {
     }
 }
 
-/** Every colour the chat screen needs for the chosen theme + light / dark mode. */
 @Immutable
 internal class MsgPalette(
     val accent: Color,
     val sent: Color,
     val received: Color,
     val background: Color,
-    val bar: Color,        // top bar + input bar
+    val bar: Color,
     val onBar: Color,
     val onBubble: Color,
     val muted: Color,
     val hairline: Color,
-    val card: Color,       // light card on the bar (reply preview, search field)
+    val card: Color,
     val isDark: Boolean
 )
 
@@ -424,7 +381,7 @@ private fun msgPalette(theme: MsgTheme, isDark: Boolean): MsgPalette {
             sent = msgLighten(theme.sent),
             received = msgLighten(theme.received),
             background = theme.background,
-            bar = theme.bar,
+            bar = theme.background,
             onBar = Color(0xFF1C1B1F),
             onBubble = Color.Black.copy(alpha = 0.7f),
             muted = Color.Black.copy(alpha = 0.45f),
@@ -441,13 +398,13 @@ private fun msgPalette(theme: MsgTheme, isDark: Boolean): MsgPalette {
         sent = theme.sent
         received = theme.received
         background = theme.background
-        bar = theme.bar
+        bar = theme.background
     } else {
         val black = Color.Black.copy(alpha = MSG_DARK_BLACK)
         sent = black.compositeOver(theme.sent)
         received = black.compositeOver(theme.received)
         background = theme.accent.copy(alpha = 0.06f).compositeOver(Color(0xFF0B0B0D))
-        bar = theme.accent.copy(alpha = 0.14f).compositeOver(Color(0xFF131316))
+        bar = background
     }
     return MsgPalette(
         accent = theme.accent,
@@ -480,9 +437,9 @@ internal data class MsgChatRow(
     val msg: ChatMessage,
     val plain: String,
     val isMe: Boolean,
-    val first: Boolean,      // first bubble of a group (top)
-    val last: Boolean,       // last bubble of a group (bottom): avatar + time are shown here
-    val showStatus: Boolean  // newest message you sent: shows Sent / Seen
+    val first: Boolean,
+    val last: Boolean,
+    val showStatus: Boolean
 ) : MsgRow() {
     override val key: String get() = msg.id
 }
@@ -492,10 +449,6 @@ private fun msgRowType(row: MsgRow): Int = when (row) {
     is MsgSystemRow -> 1
     is MsgChatRow -> if (row.msg.message.startsWith("img:")) 2 else 3
 }
-
-// ------------------------------------------------------------------------------------
-//  Helpers
-// ------------------------------------------------------------------------------------
 
 private fun DatabaseReference.listen(onValue: (DataSnapshot) -> Unit): () -> Unit {
     val l = object : ValueEventListener {
@@ -549,7 +502,6 @@ private fun msgPlain(msg: ChatMessage, cache: HashMap<String, String>): String {
 private fun msgPreview(msg: ChatMessage, cache: HashMap<String, String>): String =
     if (msg.message.startsWith("img:")) "Photo" else msgPlain(msg, cache)
 
-/** Builds the list rows (newest first, because the list uses reverseLayout). */
 private fun msgBuildRows(
     messages: List<ChatMessage>,
     hidden: Set<String>,
@@ -620,11 +572,8 @@ private fun msgIsEmojiOnly(s: String): Boolean {
     return hasEmoji
 }
 
-
-// ---- avatar ----
-
 private fun msgQuickAvatar(img: String): MsgAvatar = when {
-    img.startsWith("data:image") -> MsgAvatar(null, R.drawable.logo)   // until the picture is decoded
+    img.startsWith("data:image") -> MsgAvatar(null, R.drawable.logo)
     img.startsWith("http") -> MsgAvatar(null, img)
     img.isNotEmpty() -> MsgAvatar(null, "file:///android_asset/$img")
     else -> MsgAvatar(null, R.drawable.logo)
@@ -643,7 +592,6 @@ private fun msgDecodeAvatar(img: String): MsgAvatar = try {
     MsgAvatar(null, R.drawable.logo)
 }
 
-/** One decoded profile picture shared by the top bar and every bubble (decoded once, off the main thread). */
 @Composable
 private fun rememberMsgAvatar(receiverImage: String): MsgAvatar {
     val state = produceState(initialValue = msgQuickAvatar(receiverImage), receiverImage) {
@@ -674,8 +622,6 @@ private fun MsgAvatarImage(avatar: MsgAvatar, modifier: Modifier = Modifier) {
         )
     }
 }
-
-// ---- chat images ----
 
 private object MsgImageCache : LruCache<String, Bitmap>(((Runtime.getRuntime().maxMemory() / 1024) / 8).toInt()) {
     override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount / 1024
@@ -708,10 +654,6 @@ private fun Modifier.msgGestures(
     )
 }
 
-// ------------------------------------------------------------------------------------
-//  Screen
-// ------------------------------------------------------------------------------------
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MessageScreen(
@@ -733,7 +675,6 @@ fun MessageScreen(
     val scope = rememberCoroutineScope()
     val prefs = remember { context.getSharedPreferences("loomi_chat_prefs", Context.MODE_PRIVATE) }
 
-    // ---- state ----
     val messagesList = remember { mutableStateListOf<ChatMessage>() }
     val hiddenIds = remember {
         mutableStateListOf<String>().also { it.addAll(prefs.getStringSet("hidden_$chatId", emptySet()) ?: emptySet()) }
@@ -742,9 +683,9 @@ fun MessageScreen(
     var limit by remember { mutableStateOf(MSG_PAGE_SIZE) }
     var hasMore by remember { mutableStateOf(true) }
     var loadingMore by remember { mutableStateOf(false) }
-    var extras by remember { mutableStateOf<Map<String, MsgExtra>>(emptyMap()) }
+    var extras by remember { mutableStateOf>(emptyMap()) }
 
-    var receiverStatus by remember { mutableStateOf("") }          // "" = not loaded yet
+    var receiverStatus by remember { mutableStateOf("") }
     var receiverLastSeen by remember { mutableStateOf(0L) }
     var receiverLastRead by remember { mutableStateOf(0L) }
     var isReceiverTyping by remember { mutableStateOf(false) }
@@ -760,7 +701,6 @@ fun MessageScreen(
     var searchPos by remember { mutableStateOf(0) }
     var unread by remember { mutableStateOf(0) }
     var pinCursor by remember { mutableStateOf(0) }
-    // chat theme: saved in the chat, so both people see the same one
     var themeId by remember { mutableStateOf(prefs.getString("themeid_$chatId", "loomi") ?: "loomi") }
     var isResumed by remember { mutableStateOf(true) }
     var userExists by remember { mutableStateOf(false) }
@@ -807,7 +747,6 @@ fun MessageScreen(
         derivedStateOf { messagesList.lastOrNull { it.senderId == receiverUid }?.timestamp ?: 0L }
     }
 
-    // ---- lifecycle (read receipts only while the screen is open) ----
     DisposableEffect(context) {
         val lifecycle = (context as? ComponentActivity)?.lifecycle
         val observer = object : LifecycleEventObserver {
@@ -820,7 +759,6 @@ fun MessageScreen(
         onDispose { lifecycle?.removeObserver(observer) }
     }
 
-    // ---- receiver presence ----
     DisposableEffect(receiverUid) {
         val off = database.child("users").child(receiverUid).child("status").listen {
             receiverStatus = it.getValue(String::class.java) ?: "Offline"
@@ -846,18 +784,15 @@ fun MessageScreen(
         onDispose { off() }
     }
 
-    // I have read everything the other person sent up to this time
     LaunchedEffect(isResumed, newestIncomingTs) {
         if (isResumed && newestIncomingTs > 0L) {
             database.child("users").child(currentUid).child("lastRead").child(chatId).setValue(newestIncomingTs)
         }
     }
 
-    // ---- reply / reaction / pin / edit data ----
     DisposableEffect(chatId) {
         val off = database.child("chats").child(chatId).child("messageExtras").listen { snap ->
             val map = HashMap<String, MsgExtra>()
-            // the other person changed the chat theme -> follow it
             val remoteTheme = snap.child("__theme").getValue(String::class.java)
             if (!remoteTheme.isNullOrBlank() && remoteTheme != themeId) {
                 themeId = remoteTheme
@@ -886,7 +821,6 @@ fun MessageScreen(
         onDispose { off() }
     }
 
-    // ---- messages (newest page first, only changed messages are parsed) ----
     DisposableEffect(chatId, limit) {
         val messagesQuery = database.child("chats").child(chatId).orderByKey().limitToLast(limit + 1)
         var initialDone = false
@@ -907,7 +841,6 @@ fun MessageScreen(
                         if (p >= 0) p + 1 else messagesList.size
                     }
                     messagesList.add(at, msg)
-                    // only messages that arrive after the first load animate
                     if (isNew && initialDone && !msg.message.startsWith("img:")) pendingAnimIds.add(msg.id)
                 }
             }
@@ -928,7 +861,6 @@ fun MessageScreen(
             override fun onCancelled(error: DatabaseError) {}
         }
 
-        // fires once, after all existing messages of this page were delivered
         val initialListener = object : ValueEventListener {
             override fun onDataChange(snapshot: DataSnapshot) {
                 initialDone = true
@@ -948,7 +880,6 @@ fun MessageScreen(
         }
     }
 
-    // ---- typing indicator (only writes when the state changes) ----
     LaunchedEffect(currentUid) {
         database.child("users").child(currentUid).child("name").get().addOnSuccessListener { userExists = it.exists() }
     }
@@ -971,12 +902,11 @@ fun MessageScreen(
         onDispose { database.child("users").child(currentUid).child("typingWith").removeValue() }
     }
 
-    // ---- scrolling ----
     var lastNewestTs by remember { mutableStateOf(0L) }
     LaunchedEffect(loaded, newestTs) {
         if (!loaded || newestTs == 0L) return@LaunchedEffect
         if (lastNewestTs == 0L) {
-            lastNewestTs = newestTs      // first load: the list already starts at the newest message
+            lastNewestTs = newestTs
             return@LaunchedEffect
         }
         if (newestTs <= lastNewestTs) return@LaunchedEffect
@@ -992,7 +922,6 @@ fun MessageScreen(
     LaunchedEffect(isReceiverTyping) {
         if (isReceiverTyping && listState.firstVisibleItemIndex <= 1) listState.animateScrollToItem(0)
     }
-    // reaching the top of the loaded messages -> load older ones
     LaunchedEffect(listState) {
         snapshotFlow {
             val info = listState.layoutInfo
@@ -1006,7 +935,6 @@ fun MessageScreen(
         }
     }
 
-    // ---- actions ----
     fun jumpTo(msgId: String) {
         val idx = rows.indexOfFirst { it.key == msgId }
         if (idx < 0) {
@@ -1026,7 +954,6 @@ fun MessageScreen(
         val msgId = database.child("chats").child(chatId).push().key ?: return
         val quoted = replyTo
         if (quoted != null) {
-            // write the reply data first, so the quote is there the moment the message shows up
             database.child("chats").child(chatId).child("messageExtras").child(msgId).updateChildren(
                 mapOf(
                     "replyToId" to quoted.id,
@@ -1116,7 +1043,6 @@ fun MessageScreen(
         }
     }
 
-    // search: jump to the current match
     LaunchedEffect(query, searchPos, searchMode) {
         if (searchMode && query.isNotBlank()) {
             matches.getOrNull(searchPos)?.let { jumpTo(it) }
@@ -1130,7 +1056,6 @@ fun MessageScreen(
         query = ""
     }
 
-    // ---- UI ----
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1271,7 +1196,6 @@ fun MessageScreen(
                     }
                 }
 
-                // jump to the newest message
                 val jumpButtonProgress by animateFloatAsState(
                     targetValue = if (atBottom) 0f else 1f,
                     animationSpec = tween(160),
@@ -1331,7 +1255,6 @@ fun MessageScreen(
                 }
             }
 
-            // reply / edit preview + input
             val rt = replyTo
             val ed = editing
             val contextTitle: String? = when {
@@ -1370,7 +1293,6 @@ fun MessageScreen(
             )
         }
 
-        // ---- message menu ----
         actionTarget?.let { target ->
             val isMine = target.senderId == currentUid
             val isImg = target.message.startsWith("img:")
@@ -1443,7 +1365,6 @@ fun MessageScreen(
                 onSelect = { id ->
                     themeId = id
                     prefs.edit().putString("themeid_$chatId", id).apply()
-                    // saved in the chat: the other person's screen changes too
                     database.child("chats").child(chatId).child("messageExtras").child("__theme").setValue(id)
                 },
                 onDismiss = { showThemeSheet = false }
@@ -1451,10 +1372,6 @@ fun MessageScreen(
         }
     }
 }
-
-// ------------------------------------------------------------------------------------
-//  Top bar
-// ------------------------------------------------------------------------------------
 
 @Composable
 internal fun MessageTopBar(
@@ -1501,18 +1418,93 @@ internal fun MessageTopBar(
                     )
                 }
 
-                // The empty center area opens the theme picker.
-                // No profile photo, username, online label, or status text is shown.
-                Box(
+                Row(
                     modifier = Modifier
                         .weight(1f)
-                        .height(48.dp)
                         .clip(RoundedCornerShape(14.dp))
-                        .clickable(
-                            onClickLabel = "Open chat themes",
-                            onClick = onProfileClick
+                        .clickable { onProfileClick() }
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(modifier = Modifier.size(44.dp)) {
+                        MsgAvatarImage(
+                            avatar = avatarData,
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .size(42.dp)
+                                .clip(CircleShape)
+                                .border(1.dp, pal.hairline, CircleShape)
                         )
-                )
+                        if (isOnline) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .size(13.dp)
+                                    .clip(CircleShape)
+                                    .background(pal.bar)
+                                    .padding(2.dp)
+                                    .clip(CircleShape)
+                                    .background(MsgGreen)
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.width(10.dp))
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = receiverName,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            color = pal.onBar
+                        )
+                        val statusKey = when {
+                            isTyping -> 0
+                            isOnline -> 1
+                            status.isEmpty() -> 3
+                            else -> 2
+                        }
+                        AnimatedContent(
+                            targetState = statusKey,
+                            transitionSpec = {
+                                (fadeIn(tween(220, delayMillis = 60)) + slideInVertically(tween(260)) { it / 2 }) togetherWith
+                                    (fadeOut(tween(120)) + slideOutVertically(tween(200)) { -it / 2 })
+                            },
+                            label = "chatStatus"
+                        ) { state ->
+                            when (state) {
+                                0 -> Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = "typing",
+                                        fontSize = 12.sp,
+                                        color = pal.accent,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    MonoLoader(
+                                        animation = MonoLoaderType.Pulse,
+                                        color = pal.accent,
+                                        size = 16.dp,
+                                        speed = 0.8f
+                                    )
+                                }
+                                1 -> OnlineStatus()
+                                2 -> Text(
+                                    text = if (lastSeen > 0) "Last seen ${formatLastSeen(lastSeen)}" else "Offline",
+                                    fontSize = 12.sp,
+                                    color = pal.muted,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.height(16.dp)
+                                )
+                                else -> Spacer(Modifier.height(16.dp))
+                            }
+                        }
+                    }
+                }
 
                 if (onSearchClick != null) {
                     IconButton(onClick = onSearchClick) {
@@ -1743,10 +1735,6 @@ private fun MsgPinnedBanner(
     }
 }
 
-// ------------------------------------------------------------------------------------
-//  Small row types
-// ------------------------------------------------------------------------------------
-
 @Composable
 private fun MsgDateChip(label: String, palette: MsgPalette) {
     Box(
@@ -1842,10 +1830,6 @@ private fun MsgTypingBubble(avatar: MsgAvatar, palette: MsgPalette) {
     }
 }
 
-// ------------------------------------------------------------------------------------
-//  Input bar
-// ------------------------------------------------------------------------------------
-
 private val MsgEmojiList = listOf(
     "😀", "😂", "🤣", "😊", "😍", "🥰", "😘", "😎",
     "🤩", "🥳", "😉", "😋", "😜", "🤗", "🤔", "😅",
@@ -1856,11 +1840,6 @@ private val MsgEmojiList = listOf(
     "🍕", "☕", "🎵", "📷", "✅", "❌", "👀", "👋"
 )
 
-/**
- * Signal style input bar: one rounded field (reply preview card on top, smiley, text, camera)
- * and a round button next to it: "+" (pick a photo) that turns into "send" when you type.
- * The keyboard Enter key sends the message.
- */
 @Composable
 private fun ChatInputBar(
     text: String,
@@ -1896,7 +1875,6 @@ private fun ChatInputBar(
                     .background(palette.bar)
                     .border(0.5.dp, palette.hairline, shape)
             ) {
-                // reply / edit preview card
                 if (contextTitle != null) {
                     Row(
                         modifier = Modifier
@@ -1973,23 +1951,10 @@ private fun ChatInputBar(
                             .weight(1f)
                             .padding(vertical = 13.dp)
                             .focusRequester(focusRequester)
-                            .onFocusChanged { if (it.isFocused) showEmoji = false }
-                            .onPreviewKeyEvent { event ->
-                                if (
-                                    event.type == KeyEventType.KeyDown &&
-                                    event.key == Key.Enter &&
-                                    !event.isShiftPressed
-                                ) {
-                                    onSend()
-                                    true
-                                } else {
-                                    false
-                                }
-                            },
+                            .onFocusChanged { if (it.isFocused) showEmoji = false },
                         textStyle = TextStyle(color = palette.onBar, fontSize = 16.sp),
                         cursorBrush = SolidColor(palette.accent),
                         maxLines = 5,
-                        // keyboard Enter = send
                         keyboardOptions = KeyboardOptions(
                             capitalization = KeyboardCapitalization.Sentences,
                             imeAction = ImeAction.Send
@@ -2022,7 +1987,6 @@ private fun ChatInputBar(
 
             Spacer(Modifier.width(8.dp))
 
-            // "+" -> photo picker, turns into "send" while typing
             Box(
                 modifier = Modifier
                     .padding(bottom = 2.dp)
@@ -2079,7 +2043,6 @@ private fun ChatInputBar(
     }
 }
 
-/** Kept so older code that calls this name still works. */
 @SuppressLint("RestrictedApi")
 @Composable
 fun FloatingBottomNavBar(
@@ -2102,10 +2065,6 @@ fun FloatingBottomNavBar(
         modifier = modifier
     )
 }
-
-// ------------------------------------------------------------------------------------
-//  Bubble
-// ------------------------------------------------------------------------------------
 
 @Composable
 internal fun ChatBubble(
@@ -2148,23 +2107,20 @@ internal fun ChatBubble(
         RoundedCornerShape(topStart = if (firstInGroup) big else small, topEnd = big, bottomStart = small, bottomEnd = big)
     }
 
-    // latest values for the long-living gesture blocks
     val msgState by rememberUpdatedState(msg)
     val onReplyState by rememberUpdatedState(onReply)
     val onLongPressState by rememberUpdatedState(onLongPress)
     val onDoubleTapState by rememberUpdatedState(onDoubleTap)
     val onImageClickState by rememberUpdatedState(onImageClick)
 
-    // swipe right to reply
     var dragTarget by remember(msg.id) { mutableStateOf(0f) }
     var dragging by remember(msg.id) { mutableStateOf(false) }
     val dragX by animateFloatAsState(
         targetValue = dragTarget,
-        animationSpec = if (dragging) snap<Float>() else spring<Float>(dampingRatio = 0.7f, stiffness = 500f),
+        animationSpec = if (dragging) snap() else spring(dampingRatio = 0.7f, stiffness = 500f),
         label = "swipeReply"
     )
 
-    // pop-in for new messages only
     val enter = remember(msg.id) { Animatable(if (animate) 0f else 1f) }
     if (animate) {
         LaunchedEffect(msg.id) { enter.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = 420f)) }
@@ -2178,7 +2134,6 @@ internal fun ChatBubble(
             onLongPressState(msgState)
         }
     )
-    // photos: single tap opens the picture right away (no double-tap wait), long press = menu
     val imageGestureModifier = Modifier.msgGestures(
         key = msg.id,
         onDoubleTap = null,
@@ -2211,7 +2166,6 @@ internal fun ChatBubble(
         }
 
         Box(contentAlignment = Alignment.CenterStart) {
-            // reply icon shown behind the bubble while swiping
             Icon(
                 imageVector = Icons.AutoMirrored.Rounded.Reply,
                 contentDescription = null,
@@ -2272,7 +2226,6 @@ internal fun ChatBubble(
                     }
             ) {
                 val hasQuote = extra != null && extra.replyText.isNotBlank()
-
                 val hasReactions = extra != null && extra.reactions.isNotEmpty()
                 Box(modifier = Modifier.padding(bottom = if (hasReactions) 12.dp else 0.dp)) {
                     Column(horizontalAlignment = if (isMe) Alignment.End else Alignment.Start) {
@@ -2317,7 +2270,6 @@ internal fun ChatBubble(
                                         onClick = { onQuoteClick(extra.replyToId) }
                                     )
                                 }
-                                // animate = true only for a message just sent / received. Old messages = plain text.
                                 SoftHeading(
                                     text = plain,
                                     fontSize = 12.sp,
@@ -2332,7 +2284,6 @@ internal fun ChatBubble(
                         }
                     }
 
-                    // small like bubble on the corner of the message
                     if (extra != null && hasReactions) {
                         MsgReactionPill(
                             reactions = extra.reactions,
@@ -2391,7 +2342,6 @@ private fun MsgQuote(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    // card inside the bubble: lighter background, accent bar on the left, bold name
     Row(
         modifier = modifier
             .widthIn(min = 150.dp)
@@ -2466,7 +2416,6 @@ private fun MsgImageBubble(
     }
 }
 
-/** The small "like" bubble that sits on the corner of a message (double tap = heart). */
 @Composable
 private fun MsgReactionPill(
     reactions: Map<String, String>,
@@ -2501,10 +2450,6 @@ private fun MsgReactionPill(
     }
 }
 
-// ------------------------------------------------------------------------------------
-//  Sheets
-// ------------------------------------------------------------------------------------
-
 private class MsgAction(
     val icon: ImageVector,
     val label: String,
@@ -2512,7 +2457,6 @@ private class MsgAction(
     val onClick: () -> Unit
 )
 
-/** Long press menu: floating cards, no dim behind. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun MsgActionSheet(
@@ -2555,7 +2499,6 @@ private fun MsgActionSheet(
                 .navigationBarsPadding()
                 .padding(bottom = 12.dp)
         ) {
-            // emoji reactions
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2582,7 +2525,6 @@ private fun MsgActionSheet(
 
             Spacer(Modifier.height(8.dp))
 
-            // actions
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2622,7 +2564,6 @@ private fun MsgActionRow(icon: ImageVector, label: String, tint: Color, onClick:
     }
 }
 
-/** Tap the top bar: only chat theme choices (saved in the chat, both people get the same theme). */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun MsgThemeSheet(
@@ -2652,6 +2593,25 @@ private fun MsgThemeSheet(
                 .border(0.5.dp, palette.hairline, cardShape)
                 .padding(vertical = 18.dp)
         ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 22.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Palette,
+                    contentDescription = null,
+                    tint = palette.onBar,
+                    modifier = Modifier.size(22.dp)
+                )
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    text = "Chat theme",
+                    color = palette.onBar,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+            Spacer(Modifier.height(16.dp))
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 18.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp)
