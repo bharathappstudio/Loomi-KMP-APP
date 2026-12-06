@@ -24,18 +24,24 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Reply
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Done
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.EmojiEmotions
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Palette
@@ -50,6 +56,7 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -65,11 +72,13 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
@@ -310,6 +319,7 @@ private const val MSG_GROUP_GAP_MS = 5 * 60 * 1000L
 private const val MSG_EDIT_WINDOW_MS = 15 * 60 * 1000L
 private const val MSG_PAGE_SIZE = 40
 private const val MSG_DARK_BLACK = 0.5f   // dark mode: bubble colours with 50% black on top
+private const val MSG_LIGHT_FADE = 0.2f   // light mode: bubble colours are 20% lighter
 private val MsgQuickReactions = listOf("❤️", "😂", "😮", "😢", "🙏", "👍")
 private val MsgGreen = Color(0xFF34C759)
 private val MsgRed = Color(0xFFFF3B30)
@@ -332,24 +342,121 @@ internal data class MsgExtra(
     val pinnedAt: Long = 0L
 )
 
+/**
+ * A chat theme written like a Material 3 colour scheme (light roles):
+ * accent = primary, sent = primaryContainer, received = secondary / tertiary container,
+ * background = surface, bar = surfaceContainer (top bar + input bar).
+ * The theme is saved in the chat, so when ONE person changes it, the OTHER person gets it too.
+ */
 @Immutable
 internal class MsgTheme(
+    val id: String,
     val name: String,
+    val accent: Color,
     val sent: Color,
     val received: Color,
-    val bgLight: Color,
-    val bgDark: Color,
-    val accent: Color
+    val background: Color,
+    val bar: Color,
+    val dynamic: Boolean = false
 )
 
-private val MsgThemes = listOf(
-    MsgTheme("Loomi", Color(0xFFC8E6C9), Color(0xFFFFECB3), Color(0xFFF5F5F7), Color(0xFF000000), Color(0xFF66BB6A)),
-    MsgTheme("Sky", Color(0xFFBBDEFB), Color(0xFFF3E5F5), Color(0xFFF1F7FD), Color(0xFF000000), Color(0xFF42A5F5)),
-    MsgTheme("Blush", Color(0xFFF8BBD0), Color(0xFFFFF3E0), Color(0xFFFDF3F6), Color(0xFF000000), Color(0xFFEC5A91)),
-    MsgTheme("Mint", Color(0xFFB2DFDB), Color(0xFFFFF9C4), Color(0xFFF1F8F6), Color(0xFF000000), Color(0xFF26A69A)),
-    MsgTheme("Lavender", Color(0xFFD1C4E9), Color(0xFFDCEDC8), Color(0xFFF6F3FB), Color(0xFF000000), Color(0xFF7E57C2)),
-    MsgTheme("Sunset", Color(0xFFFFCCBC), Color(0xFFF0F4C3), Color(0xFFFFF6F1), Color(0xFF000000), Color(0xFFFF7043))
+private val MsgStaticThemes = listOf(
+    MsgTheme("loomi", "Loomi", Color(0xFF66BB6A), Color(0xFFC8E6C9), Color(0xFFFFECB3), Color(0xFFF6F8F3), Color(0xFFE9EFE6)),
+    MsgTheme("love", "Love", Color(0xFFE0457B), Color(0xFFFFD9E2), Color(0xFFFFE8D6), Color(0xFFFFF7F8), Color(0xFFF8E7EB)),
+    MsgTheme("sky", "Sky", Color(0xFF4A7DC9), Color(0xFFD6E3FF), Color(0xFFE7E9F2), Color(0xFFF8F9FF), Color(0xFFE9EDF6)),
+    MsgTheme("mint", "Mint", Color(0xFF2E9E8F), Color(0xFFC4EBE4), Color(0xFFFFF3C9), Color(0xFFF4FAF8), Color(0xFFE3F1EE)),
+    MsgTheme("lavender", "Lavender", Color(0xFF7E6BC4), Color(0xFFE6DEFF), Color(0xFFE9F0DA), Color(0xFFFBF8FF), Color(0xFFEFE9F8)),
+    MsgTheme("sunset", "Sunset", Color(0xFFF07A4B), Color(0xFFFFDBCB), Color(0xFFEDEFC9), Color(0xFFFFF8F5), Color(0xFFF8EAE3))
 )
+
+/** Static themes + "Material You" (colours from the phone wallpaper, Android 12+). */
+@Composable
+private fun rememberMsgThemes(): List<MsgTheme> {
+    val context = LocalContext.current
+    val isDark = isSystemInDarkTheme()
+    return remember(isDark) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val scheme = if (isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            MsgStaticThemes + MsgTheme(
+                id = "you",
+                name = "Material You",
+                accent = scheme.primary,
+                sent = scheme.primaryContainer,
+                received = scheme.secondaryContainer,
+                background = scheme.surface,
+                bar = scheme.primary.copy(alpha = 0.10f).compositeOver(scheme.surface),
+                dynamic = true
+            )
+        } else {
+            MsgStaticThemes
+        }
+    }
+}
+
+/** Every colour the chat screen needs for the chosen theme + light / dark mode. */
+@Immutable
+internal class MsgPalette(
+    val accent: Color,
+    val sent: Color,
+    val received: Color,
+    val background: Color,
+    val bar: Color,        // top bar + input bar
+    val onBar: Color,
+    val onBubble: Color,
+    val muted: Color,
+    val hairline: Color,
+    val card: Color,       // light card on the bar (reply preview, search field)
+    val isDark: Boolean
+)
+
+private fun msgLighten(c: Color): Color = Color.White.copy(alpha = MSG_LIGHT_FADE).compositeOver(c)
+
+private fun msgPalette(theme: MsgTheme, isDark: Boolean): MsgPalette {
+    if (!isDark) {
+        return MsgPalette(
+            accent = theme.accent,
+            sent = msgLighten(theme.sent),
+            received = msgLighten(theme.received),
+            background = theme.background,
+            bar = theme.bar,
+            onBar = Color(0xFF1C1B1F),
+            onBubble = Color.Black.copy(alpha = 0.7f),
+            muted = Color.Black.copy(alpha = 0.45f),
+            hairline = Color.Black.copy(alpha = 0.08f),
+            card = Color.White.copy(alpha = 0.6f),
+            isDark = false
+        )
+    }
+    val sent: Color
+    val received: Color
+    val background: Color
+    val bar: Color
+    if (theme.dynamic) {
+        sent = theme.sent
+        received = theme.received
+        background = theme.background
+        bar = theme.bar
+    } else {
+        val black = Color.Black.copy(alpha = MSG_DARK_BLACK)
+        sent = black.compositeOver(theme.sent)
+        received = black.compositeOver(theme.received)
+        background = theme.accent.copy(alpha = 0.06f).compositeOver(Color(0xFF0B0B0D))
+        bar = theme.accent.copy(alpha = 0.14f).compositeOver(Color(0xFF131316))
+    }
+    return MsgPalette(
+        accent = theme.accent,
+        sent = sent,
+        received = received,
+        background = background,
+        bar = bar,
+        onBar = Color.White,
+        onBubble = Color.White,
+        muted = Color.White.copy(alpha = 0.55f),
+        hairline = Color.White.copy(alpha = 0.12f),
+        card = Color.White.copy(alpha = 0.08f),
+        isDark = true
+    )
+}
 
 internal sealed class MsgRow {
     abstract val key: String
@@ -507,8 +614,6 @@ private fun msgIsEmojiOnly(s: String): Boolean {
     return hasEmoji
 }
 
-private fun msgBubbleColor(base: Color, isDark: Boolean): Color =
-    if (isDark) Color.Black.copy(alpha = MSG_DARK_BLACK).compositeOver(base) else base
 
 // ---- avatar ----
 
@@ -643,15 +748,14 @@ fun MessageScreen(
     var editing by remember { mutableStateOf<ChatMessage?>(null) }
     var actionTarget by remember { mutableStateOf<ChatMessage?>(null) }
     var deleteTarget by remember { mutableStateOf<ChatMessage?>(null) }
-    var showProfileSheet by remember { mutableStateOf(false) }
+    var showThemeSheet by remember { mutableStateOf(false) }
     var searchMode by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var searchPos by remember { mutableStateOf(0) }
     var unread by remember { mutableStateOf(0) }
     var pinCursor by remember { mutableStateOf(0) }
-    var themeIndex by remember {
-        mutableStateOf(prefs.getInt("theme_$chatId", 0).coerceIn(0, MsgThemes.lastIndex))
-    }
+    // chat theme: saved in the chat, so both people see the same one
+    var themeId by remember { mutableStateOf(prefs.getString("themeid_$chatId", "loomi") ?: "loomi") }
     var isResumed by remember { mutableStateOf(true) }
     var userExists by remember { mutableStateOf(false) }
     var typingSent by remember { mutableStateOf(false) }
@@ -662,7 +766,9 @@ fun MessageScreen(
     val knownIds = remember { HashSet<String>() }
     val pendingAnimIds = remember { HashSet<String>() }
 
-    val theme = MsgThemes[themeIndex]
+    val themes = rememberMsgThemes()
+    val theme = themes.firstOrNull { it.id == themeId } ?: themes[0]
+    val palette = remember(theme, isDark) { msgPalette(theme, isDark) }
     val avatar = rememberMsgAvatar(receiverImage)
 
     val rows by remember {
@@ -745,8 +851,15 @@ fun MessageScreen(
     DisposableEffect(chatId) {
         val off = database.child("chats").child(chatId).child("messageExtras").listen { snap ->
             val map = HashMap<String, MsgExtra>()
+            // the other person changed the chat theme -> follow it
+            val remoteTheme = snap.child("__theme").getValue(String::class.java)
+            if (!remoteTheme.isNullOrBlank() && remoteTheme != themeId) {
+                themeId = remoteTheme
+                prefs.edit().putString("themeid_$chatId", remoteTheme).apply()
+            }
             for (child in snap.children) {
                 val key = child.key ?: continue
+                if (key == "__theme") continue
                 val reacts = HashMap<String, String>()
                 for (r in child.child("reactions").children) {
                     val uid = r.key ?: continue
@@ -1015,7 +1128,7 @@ fun MessageScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(if (isDark) theme.bgDark else theme.bgLight)
+            .background(palette.background)
     ) {
         Column(
             modifier = Modifier
@@ -1037,7 +1150,7 @@ fun MessageScreen(
                         searchMode = false
                         query = ""
                     },
-                    accent = theme.accent
+                    palette = palette
                 )
             } else {
                 MessageTopBar(
@@ -1048,9 +1161,10 @@ fun MessageScreen(
                     lastSeen = receiverLastSeen,
                     onBack = onBack,
                     onCallClick = { startCall(context, receiverUid, receiverName, receiverImage) },
-                    onProfileClick = { showProfileSheet = true },
+                    onProfileClick = { showThemeSheet = true },
+                    onSearchClick = { searchMode = true },
                     avatar = avatar,
-                    accent = theme.accent
+                    palette = palette
                 )
             }
 
@@ -1066,8 +1180,7 @@ fun MessageScreen(
                         text = msgPreview(pinMsg, plainCache),
                         index = pinCursor % pinned.size.coerceAtLeast(1),
                         total = pinned.size,
-                        accent = theme.accent,
-                        isDark = isDark,
+                        palette = palette,
                         onClick = {
                             jumpTo(pinMsg.id)
                             pinCursor++
@@ -1096,7 +1209,7 @@ fun MessageScreen(
                             text = "Say hi to $receiverName 👋",
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Medium,
-                            color = if (isDark) Color.White.copy(alpha = 0.6f) else Color.Black.copy(alpha = 0.5f)
+                            color = palette.muted
                         )
                     }
                 } else {
@@ -1108,7 +1221,7 @@ fun MessageScreen(
                     ) {
                         if (isReceiverTyping) {
                             item(key = "typing_bubble", contentType = 4) {
-                                MsgTypingBubble(avatar = avatar, isDark = isDark, theme = theme)
+                                MsgTypingBubble(avatar = avatar, palette = palette)
                             }
                         }
                         items(
@@ -1117,8 +1230,8 @@ fun MessageScreen(
                             contentType = { msgRowType(it) }
                         ) { row ->
                             when (row) {
-                                is MsgDateRow -> MsgDateChip(row.label, isDark)
-                                is MsgSystemRow -> MsgSystemChip(row.text, isDark)
+                                is MsgDateRow -> MsgDateChip(row.label, palette)
+                                is MsgSystemRow -> MsgSystemChip(row.text, palette)
                                 is MsgChatRow -> {
                                     val msg = row.msg
                                     val animate = remember(msg.id) { pendingAnimIds.remove(msg.id) }
@@ -1134,7 +1247,7 @@ fun MessageScreen(
                                         showStatus = row.showStatus,
                                         isSeen = row.isMe && receiverLastRead >= msg.timestamp,
                                         avatar = avatar,
-                                        theme = theme,
+                                        palette = palette,
                                         highlight = searchMode && matches.getOrNull(searchPos) == msg.id,
                                         myUid = currentUid,
                                         onReply = {
@@ -1174,8 +1287,8 @@ fun MessageScreen(
                             modifier = Modifier
                                 .size(42.dp)
                                 .clip(CircleShape)
-                                .background(if (isDark) Color(0xFF2C2C2E) else Color.White)
-                                .border(0.5.dp, if (isDark) Color.White.copy(0.14f) else Color.Black.copy(0.08f), CircleShape)
+                                .background(palette.bar)
+                                .border(0.5.dp, palette.hairline, CircleShape)
                                 .clickable {
                                     scope.launch {
                                         if (listState.firstVisibleItemIndex > 30) listState.scrollToItem(0)
@@ -1187,7 +1300,7 @@ fun MessageScreen(
                             Icon(
                                 imageVector = Icons.Rounded.KeyboardArrowDown,
                                 contentDescription = "Newest message",
-                                tint = if (isDark) Color.White else Color.Black.copy(alpha = 0.75f)
+                                tint = palette.onBar
                             )
                         }
                         if (unread > 0) {
@@ -1196,7 +1309,7 @@ fun MessageScreen(
                                     .offset(x = 6.dp, y = (-6).dp)
                                     .defaultMinSize(minWidth = 18.dp, minHeight = 18.dp)
                                     .clip(CircleShape)
-                                    .background(theme.accent)
+                                    .background(palette.accent)
                                     .padding(horizontal = 5.dp),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -1231,8 +1344,9 @@ fun MessageScreen(
                 onSend = { sendText() },
                 onCameraClick = { cameraLauncher.launch(null) },
                 onGalleryClick = { galleryLauncher.launch("image/*") },
-                accent = theme.accent,
+                palette = palette,
                 focusRequester = focusRequester,
+                onEmojiPicked = { input += it },
                 contextTitle = contextTitle,
                 contextBody = contextBody,
                 contextIsEdit = ed != null,
@@ -1256,8 +1370,7 @@ fun MessageScreen(
             val isImg = target.message.startsWith("img:")
             val plain = if (isImg) "" else msgPlain(target, plainCache)
             MsgActionSheet(
-                isDark = isDark,
-                accent = theme.accent,
+                palette = palette,
                 myReaction = extras[target.id]?.reactions?.get(currentUid),
                 isPinned = (extras[target.id]?.pinnedAt ?: 0L) > 0L,
                 isMine = isMine,
@@ -1316,23 +1429,18 @@ fun MessageScreen(
             )
         }
 
-        if (showProfileSheet) {
-            MsgProfileSheet(
-                name = receiverName,
-                avatar = avatar,
-                status = receiverStatus,
-                lastSeen = receiverLastSeen,
-                isDark = isDark,
-                themeIndex = themeIndex,
-                onThemeSelected = {
-                    themeIndex = it
-                    prefs.edit().putInt("theme_$chatId", it).apply()
+        if (showThemeSheet) {
+            MsgThemeSheet(
+                themes = themes,
+                selectedId = theme.id,
+                palette = palette,
+                onSelect = { id ->
+                    themeId = id
+                    prefs.edit().putString("themeid_$chatId", id).apply()
+                    // saved in the chat: the other person's screen changes too
+                    database.child("chats").child(chatId).child("messageExtras").child("__theme").setValue(id)
                 },
-                onSearch = {
-                    showProfileSheet = false
-                    searchMode = true
-                },
-                onDismiss = { showProfileSheet = false }
+                onDismiss = { showThemeSheet = false }
             )
         }
     }
@@ -1353,18 +1461,19 @@ internal fun MessageTopBar(
     onCallClick: () -> Unit,
     onVideoClick: () -> Unit = {},
     onProfileClick: () -> Unit = {},
+    onSearchClick: (() -> Unit)? = null,
     avatar: MsgAvatar? = null,
-    accent: Color = Color(0xFF66BB6A)
+    palette: MsgPalette? = null
 ) {
     val isDark = isSystemInDarkTheme()
-    val topBarColor = if (isDark) Color(0xFF1C1C1E) else Color(0xFFF5F5F7)
+    val pal = palette ?: remember(isDark) { msgPalette(MsgStaticThemes[0], isDark) }
     val avatarData = avatar ?: rememberMsgAvatar(receiverImage)
     val isOnline = status == "Online"
-    val iconTint = if (isDark) Color.White.copy(alpha = 0.85f) else Color.Black.copy(alpha = 0.7f)
+    val iconTint = pal.onBar.copy(alpha = 0.8f)
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        color = topBarColor
+        color = pal.bar
     ) {
         Column {
             Row(
@@ -1386,7 +1495,7 @@ internal fun MessageTopBar(
                     )
                 }
 
-                // profile area: picture + name + status (tap = chat info)
+                // tap the profile area = chat theme sheet
                 Row(
                     modifier = Modifier
                         .weight(1f)
@@ -1402,11 +1511,7 @@ internal fun MessageTopBar(
                                 .align(Alignment.Center)
                                 .size(42.dp)
                                 .clip(CircleShape)
-                                .border(
-                                    1.dp,
-                                    if (isDark) Color.White.copy(0.2f) else Color.Black.copy(alpha = 0.05f),
-                                    CircleShape
-                                )
+                                .border(1.dp, pal.hairline, CircleShape)
                         )
                         if (isOnline) {
                             Box(
@@ -1414,7 +1519,7 @@ internal fun MessageTopBar(
                                     .align(Alignment.BottomEnd)
                                     .size(13.dp)
                                     .clip(CircleShape)
-                                    .background(topBarColor)
+                                    .background(pal.bar)
                                     .padding(2.dp)
                                     .clip(CircleShape)
                                     .background(MsgGreen)
@@ -1431,7 +1536,7 @@ internal fun MessageTopBar(
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            color = if (isDark) Color.White else Color.Black.copy(alpha = 0.78f)
+                            color = pal.onBar
                         )
                         val statusKey = when {
                             isTyping -> 0
@@ -1455,12 +1560,12 @@ internal fun MessageTopBar(
                                     Text(
                                         text = "typing",
                                         fontSize = 12.sp,
-                                        color = Color(0xFF5856D6),
+                                        color = pal.accent,
                                         fontWeight = FontWeight.Medium
                                     )
                                     MonoLoader(
                                         animation = MonoLoaderType.Pulse,
-                                        color = Color(0xFF5856D6),
+                                        color = pal.accent,
                                         size = 16.dp,
                                         speed = 0.8f
                                     )
@@ -1469,7 +1574,7 @@ internal fun MessageTopBar(
                                 2 -> Text(
                                     text = if (lastSeen > 0) "Last seen ${formatLastSeen(lastSeen)}" else "Offline",
                                     fontSize = 12.sp,
-                                    color = if (isDark) Color.White.copy(alpha = 0.6f) else Color.Black.copy(alpha = 0.5f),
+                                    color = pal.muted,
                                     fontWeight = FontWeight.Medium,
                                     modifier = Modifier.height(16.dp)
                                 )
@@ -1479,6 +1584,16 @@ internal fun MessageTopBar(
                     }
                 }
 
+                if (onSearchClick != null) {
+                    IconButton(onClick = onSearchClick) {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = "Search in chat",
+                            tint = iconTint,
+                            modifier = Modifier.size(23.dp)
+                        )
+                    }
+                }
                 IconButton(onClick = onCallClick) {
                     Icon(
                         painter = painterResource(R.drawable.call),
@@ -1500,7 +1615,7 @@ internal fun MessageTopBar(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(0.5.dp)
-                    .background(if (isDark) Color.White.copy(alpha = 0.1f) else Color.Black.copy(alpha = 0.08f))
+                    .background(pal.hairline)
             )
         }
     }
@@ -1564,15 +1679,13 @@ private fun MsgSearchBar(
     onOlder: () -> Unit,
     onNewer: () -> Unit,
     onClose: () -> Unit,
-    accent: Color
+    palette: MsgPalette
 ) {
-    val isDark = isSystemInDarkTheme()
-    val barColor = if (isDark) Color(0xFF1C1C1E) else Color(0xFFF5F5F7)
-    val textColor = if (isDark) Color.White else Color.Black
+    val textColor = palette.onBar
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
 
-    Surface(modifier = Modifier.fillMaxWidth(), color = barColor) {
+    Surface(modifier = Modifier.fillMaxWidth(), color = palette.bar) {
         Column {
             Row(
                 modifier = Modifier
@@ -1590,7 +1703,7 @@ private fun MsgSearchBar(
                         .weight(1f)
                         .height(42.dp)
                         .clip(RoundedCornerShape(21.dp))
-                        .background(if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.05f))
+                        .background(palette.card)
                         .padding(horizontal = 14.dp),
                     contentAlignment = Alignment.CenterStart
                 ) {
@@ -1599,14 +1712,14 @@ private fun MsgSearchBar(
                         onValueChange = onQueryChange,
                         singleLine = true,
                         textStyle = TextStyle(color = textColor, fontSize = 15.sp),
-                        cursorBrush = SolidColor(accent),
+                        cursorBrush = SolidColor(palette.accent),
                         modifier = Modifier
                             .fillMaxWidth()
                             .focusRequester(focus),
                         decorationBox = { inner ->
                             Box(contentAlignment = Alignment.CenterStart) {
                                 if (query.isEmpty()) {
-                                    Text("Search in chat", color = textColor.copy(alpha = 0.4f), fontSize = 15.sp)
+                                    Text("Search in chat", color = palette.muted, fontSize = 15.sp)
                                 }
                                 inner()
                             }
@@ -1615,7 +1728,7 @@ private fun MsgSearchBar(
                 }
                 Text(
                     text = if (query.isBlank()) "" else if (count == 0) "0" else "${position + 1}/$count",
-                    color = textColor.copy(alpha = 0.6f),
+                    color = palette.muted,
                     fontSize = 12.sp,
                     modifier = Modifier.padding(horizontal = 6.dp)
                 )
@@ -1638,7 +1751,7 @@ private fun MsgSearchBar(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(0.5.dp)
-                    .background(if (isDark) Color.White.copy(alpha = 0.1f) else Color.Black.copy(alpha = 0.08f))
+                    .background(palette.hairline)
             )
         }
     }
@@ -1649,14 +1762,13 @@ private fun MsgPinnedBanner(
     text: String,
     index: Int,
     total: Int,
-    accent: Color,
-    isDark: Boolean,
+    palette: MsgPalette,
     onClick: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(if (isDark) Color(0xFF1C1C1E) else Color.White)
+            .background(palette.bar)
             .clickable { onClick() }
             .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -1666,13 +1778,13 @@ private fun MsgPinnedBanner(
                 .width(3.dp)
                 .height(30.dp)
                 .clip(CircleShape)
-                .background(accent)
+                .background(palette.accent)
         )
         Spacer(Modifier.width(10.dp))
         Icon(
             imageVector = Icons.Rounded.PushPin,
             contentDescription = null,
-            tint = accent,
+            tint = palette.accent,
             modifier = Modifier.size(16.dp)
         )
         Spacer(Modifier.width(8.dp))
@@ -1681,21 +1793,21 @@ private fun MsgPinnedBanner(
                 text = "Pinned message",
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = accent
+                color = palette.accent
             )
             Text(
                 text = text,
                 fontSize = 12.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                color = if (isDark) Color.White.copy(alpha = 0.75f) else Color.Black.copy(alpha = 0.65f)
+                color = palette.onBar.copy(alpha = 0.75f)
             )
         }
         if (total > 1) {
             Text(
                 text = "${index + 1}/$total",
                 fontSize = 11.sp,
-                color = if (isDark) Color.White.copy(alpha = 0.5f) else Color.Black.copy(alpha = 0.4f)
+                color = palette.muted
             )
         }
     }
@@ -1706,7 +1818,7 @@ private fun MsgPinnedBanner(
 // ------------------------------------------------------------------------------------
 
 @Composable
-private fun MsgDateChip(label: String, isDark: Boolean) {
+private fun MsgDateChip(label: String, palette: MsgPalette) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -1717,17 +1829,17 @@ private fun MsgDateChip(label: String, isDark: Boolean) {
             text = label,
             fontSize = 11.sp,
             fontWeight = FontWeight.SemiBold,
-            color = if (isDark) Color.White.copy(alpha = 0.7f) else Color.Black.copy(alpha = 0.5f),
+            color = palette.muted,
             modifier = Modifier
                 .clip(CircleShape)
-                .background(if (isDark) Color.White.copy(alpha = 0.1f) else Color.Black.copy(alpha = 0.06f))
+                .background(palette.bar)
                 .padding(horizontal = 12.dp, vertical = 4.dp)
         )
     }
 }
 
 @Composable
-private fun MsgSystemChip(text: String, isDark: Boolean) {
+private fun MsgSystemChip(text: String, palette: MsgPalette) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -1737,17 +1849,17 @@ private fun MsgSystemChip(text: String, isDark: Boolean) {
         Text(
             text = text,
             fontSize = 11.sp,
-            color = if (isDark) Color.White.copy(alpha = 0.65f) else Color.Black.copy(alpha = 0.55f),
+            color = palette.muted,
             modifier = Modifier
                 .clip(RoundedCornerShape(12.dp))
-                .background(if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.05f))
+                .background(palette.bar)
                 .padding(horizontal = 12.dp, vertical = 5.dp)
         )
     }
 }
 
 @Composable
-private fun MsgTypingBubble(avatar: MsgAvatar, isDark: Boolean, theme: MsgTheme) {
+private fun MsgTypingBubble(avatar: MsgAvatar, palette: MsgPalette) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1765,7 +1877,7 @@ private fun MsgTypingBubble(avatar: MsgAvatar, isDark: Boolean, theme: MsgTheme)
         Box(
             modifier = Modifier
                 .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 5.dp, bottomEnd = 20.dp))
-                .background(msgBubbleColor(theme.received, isDark))
+                .background(palette.received)
                 .padding(horizontal = 16.dp, vertical = 14.dp)
         ) {
             val transition = rememberInfiniteTransition(label = "typingDots")
@@ -1792,7 +1904,7 @@ private fun MsgTypingBubble(avatar: MsgAvatar, isDark: Boolean, theme: MsgTheme)
                                 translationY = -3.dp.toPx() * phase
                             }
                             .clip(CircleShape)
-                            .background(if (isDark) Color.White else Color.Black.copy(alpha = 0.55f))
+                            .background(palette.onBubble.copy(alpha = 0.6f))
                     )
                 }
             }
@@ -1804,6 +1916,21 @@ private fun MsgTypingBubble(avatar: MsgAvatar, isDark: Boolean, theme: MsgTheme)
 //  Input bar
 // ------------------------------------------------------------------------------------
 
+private val MsgEmojiList = listOf(
+    "😀", "😂", "🤣", "😊", "😍", "🥰", "😘", "😎",
+    "🤩", "🥳", "😉", "😋", "😜", "🤗", "🤔", "😅",
+    "😭", "😢", "🥺", "😡", "😱", "😴", "🙄", "😬",
+    "🙏", "👍", "👎", "👏", "🙌", "💪", "🤝", "🫶",
+    "❤️", "💔", "💖", "🧡", "💙", "💚", "🖤", "💯",
+    "🔥", "✨", "🎉", "🎂", "🌹", "⭐", "🌙", "☀️",
+    "🍕", "☕", "🎵", "📷", "✅", "❌", "👀", "👋"
+)
+
+/**
+ * Signal style input bar: one rounded field (reply preview card on top, smiley, text, camera)
+ * and a round button next to it: "+" (pick a photo) that turns into "send" when you type.
+ * The keyboard Enter key sends the message.
+ */
 @Composable
 private fun ChatInputBar(
     text: String,
@@ -1811,165 +1938,199 @@ private fun ChatInputBar(
     onSend: () -> Unit,
     onCameraClick: () -> Unit,
     onGalleryClick: () -> Unit,
-    accent: Color,
+    palette: MsgPalette,
     focusRequester: FocusRequester,
     modifier: Modifier = Modifier,
     contextTitle: String? = null,
     contextBody: String = "",
     contextIsEdit: Boolean = false,
-    onClearContext: () -> Unit = {}
+    onClearContext: () -> Unit = {},
+    onEmojiPicked: (String) -> Unit = {}
 ) {
-    val isDark = isSystemInDarkTheme()
-    val barBg = if (isDark) Color(0xFF1C1C1E) else Color.White
-    val textColor = if (isDark) Color.White else Color.Black
-    val shape = RoundedCornerShape(26.dp)
+    val shape = RoundedCornerShape(28.dp)
+    val focusManager = LocalFocusManager.current
+    var showEmoji by remember { mutableStateOf(false) }
+    val hasText = text.isNotBlank()
 
-    // keep the last text while the banner animates out
-    val shownTitle = remember { mutableStateOf("") }
-    val shownBody = remember { mutableStateOf("") }
-    if (contextTitle != null) {
-        shownTitle.value = contextTitle
-        shownBody.value = contextBody
-    }
-
-    Column(
-        modifier = modifier
-            .padding(horizontal = 10.dp)
-            .fillMaxWidth()
-            .clip(shape)
-            .background(barBg)
-            .border(0.5.dp, if (isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.08f), shape)
-    ) {
-        AnimatedVisibility(
-            visible = contextTitle != null,
-            enter = fadeIn(tween(150)) + expandVertically(tween(180)),
-            exit = fadeOut(tween(120)) + shrinkVertically(tween(150))
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 16.dp, end = 6.dp, top = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .width(3.dp)
-                        .height(32.dp)
-                        .clip(CircleShape)
-                        .background(accent)
-                )
-                Spacer(Modifier.width(10.dp))
-                Icon(
-                    imageVector = if (contextIsEdit) Icons.Rounded.Edit else Icons.AutoMirrored.Rounded.Reply,
-                    contentDescription = null,
-                    tint = accent,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(Modifier.width(8.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = shownTitle.value,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = textColor.copy(alpha = 0.9f)
-                    )
-                    Text(
-                        text = shownBody.value,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        color = textColor.copy(alpha = 0.6f)
-                    )
-                }
-                IconButton(onClick = onClearContext, modifier = Modifier.size(36.dp)) {
-                    Icon(
-                        Icons.Rounded.Close,
-                        contentDescription = "Cancel",
-                        tint = textColor.copy(alpha = 0.7f),
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
-        }
-
+    Column(modifier = modifier.animateContentSize(tween(180))) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 7.dp),
+                .padding(horizontal = 10.dp),
             verticalAlignment = Alignment.Bottom
         ) {
-            Box(
+            Column(
                 modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(accent)
-                    .clickable { onCameraClick() },
-                contentAlignment = Alignment.Center
+                    .weight(1f)
+                    .clip(shape)
+                    .background(palette.bar)
+                    .border(0.5.dp, palette.hairline, shape)
             ) {
-                Icon(
-                    painter = painterResource(R.drawable.camera),
-                    contentDescription = "Camera",
-                    modifier = Modifier.size(21.dp),
-                    tint = Color.White
-                )
+                // reply / edit preview card
+                if (contextTitle != null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 8.dp, end = 8.dp, top = 8.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(palette.card)
+                            .height(IntrinsicSize.Min),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(4.dp)
+                                .fillMaxHeight()
+                                .background(palette.accent)
+                        )
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 12.dp, vertical = 9.dp)
+                        ) {
+                            Text(
+                                text = contextTitle,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = palette.onBar,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = contextBody,
+                                fontSize = 14.sp,
+                                color = palette.onBar.copy(alpha = 0.8f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        IconButton(onClick = onClearContext, modifier = Modifier.size(40.dp)) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Cancel",
+                                tint = palette.onBar,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.Bottom
+                ) {
+                    IconButton(
+                        onClick = {
+                            showEmoji = !showEmoji
+                            if (showEmoji) focusManager.clearFocus()
+                        },
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.EmojiEmotions,
+                            contentDescription = "Emoji",
+                            tint = if (showEmoji) palette.accent else palette.onBar.copy(alpha = 0.85f),
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
+
+                    BasicTextField(
+                        value = text,
+                        onValueChange = onTextChange,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(vertical = 13.dp)
+                            .focusRequester(focusRequester)
+                            .onFocusChanged { if (it.isFocused) showEmoji = false },
+                        textStyle = TextStyle(color = palette.onBar, fontSize = 16.sp),
+                        cursorBrush = SolidColor(palette.accent),
+                        maxLines = 5,
+                        // keyboard Enter = send
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.Sentences,
+                            imeAction = ImeAction.Send
+                        ),
+                        keyboardActions = KeyboardActions(onSend = { onSend() }),
+                        decorationBox = { inner ->
+                            Box(contentAlignment = Alignment.CenterStart) {
+                                if (text.isEmpty()) {
+                                    Text(
+                                        text = "Message",
+                                        color = palette.muted,
+                                        fontSize = 16.sp
+                                    )
+                                }
+                                inner()
+                            }
+                        }
+                    )
+
+                    IconButton(onClick = onCameraClick, modifier = Modifier.size(44.dp)) {
+                        Icon(
+                            painter = painterResource(R.drawable.camera),
+                            contentDescription = "Camera",
+                            tint = palette.onBar.copy(alpha = 0.85f),
+                            modifier = Modifier.size(25.dp)
+                        )
+                    }
+                }
             }
 
             Spacer(Modifier.width(8.dp))
 
-            BasicTextField(
-                value = text,
-                onValueChange = onTextChange,
+            // "+" -> photo picker, turns into "send" while typing
+            Box(
                 modifier = Modifier
-                    .weight(1f)
-                    .padding(vertical = 9.dp)
-                    .focusRequester(focusRequester),
-                textStyle = TextStyle(color = textColor, fontSize = 15.sp),
-                cursorBrush = SolidColor(accent),
-                maxLines = 5,
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                decorationBox = { inner ->
-                    Box(contentAlignment = Alignment.CenterStart) {
-                        if (text.isEmpty()) {
-                            Text(
-                                text = "Message…",
-                                color = textColor.copy(alpha = 0.4f),
-                                fontSize = 15.sp
-                            )
-                        }
-                        inner()
+                    .padding(bottom = 2.dp)
+                    .size(52.dp)
+                    .clip(CircleShape)
+                    .background(palette.accent)
+                    .clickable { if (hasText) onSend() else onGalleryClick() },
+                contentAlignment = Alignment.Center
+            ) {
+                Crossfade(targetState = hasText, label = "sendOrAdd") { sending ->
+                    if (sending) {
+                        Icon(
+                            painter = painterResource(R.drawable.send),
+                            contentDescription = "Send",
+                            tint = Color.White,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = "Add photo",
+                            tint = Color.White,
+                            modifier = Modifier.size(30.dp)
+                        )
                     }
                 }
-            )
-
-            IconButton(onClick = onGalleryClick, modifier = Modifier.size(40.dp)) {
-                Icon(
-                    painter = painterResource(R.drawable.image),
-                    contentDescription = "Gallery",
-                    tint = textColor.copy(alpha = 0.85f),
-                    modifier = Modifier.size(23.dp)
-                )
             }
+        }
 
-            AnimatedVisibility(
-                visible = text.isNotBlank(),
-                enter = scaleIn(tween(140)) + fadeIn(tween(140)),
-                exit = scaleOut(tween(100)) + fadeOut(tween(100))
+        if (showEmoji) {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(8),
+                modifier = Modifier
+                    .padding(horizontal = 10.dp, vertical = 8.dp)
+                    .fillMaxWidth()
+                    .height(210.dp)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(palette.bar),
+                contentPadding = PaddingValues(8.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .padding(start = 4.dp)
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(if (isDark) Color.White else Color.Black)
-                        .clickable { onSend() },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.send),
-                        contentDescription = "Send",
-                        modifier = Modifier.size(21.dp),
-                        tint = if (isDark) Color.Black else Color.White
-                    )
+                items(count = MsgEmojiList.size) { i ->
+                    val emoji = MsgEmojiList[i]
+                    Box(
+                        modifier = Modifier
+                            .aspectRatio(1f)
+                            .clickable { onEmojiPicked(emoji) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(text = emoji, fontSize = 24.sp)
+                    }
                 }
             }
         }
@@ -1987,13 +2148,14 @@ fun FloatingBottomNavBar(
     onGalleryClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val isDark = isSystemInDarkTheme()
     ChatInputBar(
         text = text,
         onTextChange = onTextChange,
         onSend = onSend,
         onCameraClick = onCameraClick,
         onGalleryClick = onGalleryClick,
-        accent = Color(0xFF66BB6A),
+        palette = remember(isDark) { msgPalette(MsgStaticThemes[0], isDark) },
         focusRequester = remember { FocusRequester() },
         modifier = modifier
     )
@@ -2016,7 +2178,7 @@ internal fun ChatBubble(
     showStatus: Boolean = false,
     isSeen: Boolean = false,
     avatar: MsgAvatar? = null,
-    theme: MsgTheme = MsgThemes[0],
+    palette: MsgPalette? = null,
     highlight: Boolean = false,
     myUid: String = "",
     onReply: (ChatMessage) -> Unit = {},
@@ -2026,15 +2188,16 @@ internal fun ChatBubble(
     onQuoteClick: (String) -> Unit = {}
 ) {
     val isDark = isSystemInDarkTheme()
+    val pal = palette ?: remember(isDark) { msgPalette(MsgStaticThemes[0], isDark) }
     val haptic = LocalHapticFeedback.current
     val isImage = msg.message.startsWith("img:")
     val maxBubbleWidth = minOf(300f, LocalConfiguration.current.screenWidthDp * 0.78f).dp
     val plain = plainText ?: if (isImage) "" else EncryptionUtils.decrypt(msg.message)
     val emojiOnly = !isImage && msgIsEmojiOnly(plain)
 
-    val bubbleColor = msgBubbleColor(if (isMe) theme.sent else theme.received, isDark)
-    val textColor = if (isDark) Color.White else Color.Black.copy(alpha = 0.7f)
-    val mutedColor = if (isDark) Color.White.copy(alpha = 0.5f) else Color.Black.copy(alpha = 0.4f)
+    val bubbleColor = if (isMe) pal.sent else pal.received
+    val textColor = pal.onBubble
+    val mutedColor = pal.muted
     val big = 20.dp
     val small = 5.dp
     val bubbleShape = if (isMe) {
@@ -2110,7 +2273,7 @@ internal fun ChatBubble(
             Icon(
                 imageVector = Icons.AutoMirrored.Rounded.Reply,
                 contentDescription = null,
-                tint = theme.accent,
+                tint = pal.accent,
                 modifier = Modifier
                     .padding(start = 2.dp)
                     .size(22.dp)
@@ -2168,71 +2331,77 @@ internal fun ChatBubble(
             ) {
                 val hasQuote = extra != null && extra.replyText.isNotBlank()
 
-                if (isImage) {
-                    if (hasQuote) {
-                        MsgQuote(
-                            sender = extra!!.replySender,
-                            text = extra.replyText,
-                            isDark = isDark,
-                            accent = theme.accent,
-                            modifier = Modifier.padding(bottom = 4.dp),
-                            onClick = { onQuoteClick(extra.replyToId) }
-                        )
-                    }
-                    MsgImageBubble(
-                        msg = msg,
-                        highlight = highlight,
-                        accent = theme.accent,
-                        modifier = imageGestureModifier
-                    )
-                } else if (emojiOnly) {
-                    Text(
-                        text = plain.trim(),
-                        fontSize = 40.sp,
-                        modifier = gestureModifier.padding(horizontal = 4.dp)
-                    )
-                } else {
-                    Column(
-                        modifier = Modifier
-                            .widthIn(max = maxBubbleWidth)
-                            .clip(bubbleShape)
-                            .background(bubbleColor)
-                            .then(if (highlight) Modifier.border(2.dp, theme.accent, bubbleShape) else Modifier)
-                            .then(gestureModifier)
-                            .padding(horizontal = 14.dp, vertical = 10.dp)
-                    ) {
-                        if (hasQuote) {
-                            MsgQuote(
-                                sender = extra!!.replySender,
-                                text = extra.replyText,
-                                isDark = isDark,
-                                accent = theme.accent,
-                                modifier = Modifier.padding(bottom = 6.dp),
-                                onClick = { onQuoteClick(extra.replyToId) }
+                val hasReactions = extra != null && extra.reactions.isNotEmpty()
+                Box(modifier = Modifier.padding(bottom = if (hasReactions) 12.dp else 0.dp)) {
+                    Column(horizontalAlignment = if (isMe) Alignment.End else Alignment.Start) {
+                        if (isImage) {
+                            if (hasQuote) {
+                                MsgQuote(
+                                    sender = extra!!.replySender,
+                                    text = extra.replyText,
+                                    pal = pal,
+                                    modifier = Modifier.padding(bottom = 4.dp),
+                                    onClick = { onQuoteClick(extra.replyToId) }
+                                )
+                            }
+                            MsgImageBubble(
+                                msg = msg,
+                                highlight = highlight,
+                                accent = pal.accent,
+                                modifier = imageGestureModifier
                             )
+                        } else if (emojiOnly) {
+                            Text(
+                                text = plain.trim(),
+                                fontSize = 40.sp,
+                                modifier = gestureModifier.padding(horizontal = 4.dp)
+                            )
+                        } else {
+                            Column(
+                                modifier = Modifier
+                                    .widthIn(max = maxBubbleWidth)
+                                    .clip(bubbleShape)
+                                    .background(bubbleColor)
+                                    .then(if (highlight) Modifier.border(2.dp, pal.accent, bubbleShape) else Modifier)
+                                    .then(gestureModifier)
+                                    .padding(horizontal = 14.dp, vertical = 10.dp)
+                            ) {
+                                if (hasQuote) {
+                                    MsgQuote(
+                                        sender = extra!!.replySender,
+                                        text = extra.replyText,
+                                        pal = pal,
+                                        modifier = Modifier.padding(bottom = 6.dp),
+                                        onClick = { onQuoteClick(extra.replyToId) }
+                                    )
+                                }
+                                // animate = true only for a message just sent / received. Old messages = plain text.
+                                SoftHeading(
+                                    text = plain,
+                                    fontSize = 12.sp,
+                                    color = textColor,
+                                    fontFamily = FontFamily.Monospace,
+                                    wordSpacing = 0.57f,
+                                    stagger = 0.03f,
+                                    maxTotalStagger = 0.9f,
+                                    animate = animate
+                                )
+                            }
                         }
-                        // animate = true only for a message just sent / received. Old messages = plain text.
-                        SoftHeading(
-                            text = plain,
-                            fontSize = 12.sp,
-                            color = textColor,
-                            fontFamily = FontFamily.Monospace,
-                            wordSpacing = 0.57f,
-                            stagger = 0.03f,
-                            maxTotalStagger = 0.9f,
-                            animate = animate
+                    }
+
+                    // small like bubble on the corner of the message
+                    if (extra != null && hasReactions) {
+                        MsgReactionPill(
+                            reactions = extra.reactions,
+                            myUid = myUid,
+                            pal = pal,
+                            onClick = onReactionClick,
+                            modifier = Modifier
+                                .align(if (isMe) Alignment.BottomStart else Alignment.BottomEnd)
+                                .offset(x = if (isMe) (-4).dp else 4.dp, y = 12.dp)
                         )
                     }
-                }
-
-                if (extra != null && extra.reactions.isNotEmpty()) {
-                    MsgReactionChips(
-                        reactions = extra.reactions,
-                        myUid = myUid,
-                        isDark = isDark,
-                        accent = theme.accent,
-                        onClick = onReactionClick
-                    )
                 }
 
                 val edited = extra?.edited == true
@@ -2256,13 +2425,13 @@ internal fun ChatBubble(
                             Icon(
                                 imageVector = if (isSeen) Icons.Rounded.DoneAll else Icons.Rounded.Done,
                                 contentDescription = null,
-                                tint = if (isSeen) theme.accent else mutedColor,
+                                tint = if (isSeen) pal.accent else mutedColor,
                                 modifier = Modifier.size(13.dp)
                             )
                             Text(
                                 text = if (isSeen) "Seen" else "Sent",
                                 fontSize = 10.sp,
-                                color = if (isSeen) theme.accent else mutedColor
+                                color = if (isSeen) pal.accent else mutedColor
                             )
                         }
                     }
@@ -2276,40 +2445,38 @@ internal fun ChatBubble(
 private fun MsgQuote(
     sender: String,
     text: String,
-    isDark: Boolean,
-    accent: Color,
+    pal: MsgPalette,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    // card inside the bubble: lighter background, accent bar on the left, bold name
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.06f))
+            .widthIn(min = 150.dp)
+            .height(IntrinsicSize.Min)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (pal.isDark) Color.White.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.6f))
             .clickable { onClick() }
-            .padding(horizontal = 9.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
-                .width(3.dp)
-                .height(30.dp)
-                .clip(CircleShape)
-                .background(accent)
+                .width(4.dp)
+                .fillMaxHeight()
+                .background(pal.accent)
         )
-        Spacer(Modifier.width(7.dp))
-        Column {
+        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
             Text(
                 text = sender,
-                fontSize = 10.sp,
+                fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
-                color = if (isDark) Color.White else Color.Black.copy(alpha = 0.7f)
+                color = pal.onBubble
             )
             Text(
                 text = text,
-                fontSize = 11.sp,
+                fontSize = 12.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                color = if (isDark) Color.White.copy(alpha = 0.75f) else Color.Black.copy(alpha = 0.65f)
+                color = pal.onBubble.copy(alpha = 0.85f)
             )
         }
     }
@@ -2357,47 +2524,37 @@ private fun MsgImageBubble(
     }
 }
 
+/** The small "like" bubble that sits on the corner of a message (double tap = heart). */
 @Composable
-private fun MsgReactionChips(
+private fun MsgReactionPill(
     reactions: Map<String, String>,
     myUid: String,
-    isDark: Boolean,
-    accent: Color,
+    pal: MsgPalette,
+    modifier: Modifier = Modifier,
     onClick: (String) -> Unit
 ) {
-    val grouped = remember(reactions) {
-        reactions.values.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }
+    val top = remember(reactions) {
+        reactions.values.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.take(3)
     }
+    val mine = reactions.containsKey(myUid)
     Row(
-        modifier = Modifier.padding(top = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
+        modifier = modifier
+            .clip(CircleShape)
+            .background(pal.bar)
+            .border(1.dp, if (mine) pal.accent else pal.hairline, CircleShape)
+            .clickable { onClick(reactions[myUid] ?: "❤️") }
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        grouped.forEach { (emoji, count) ->
-            val mine = reactions[myUid] == emoji
-            Row(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(if (isDark) Color(0xFF2C2C2E) else Color.White)
-                    .border(
-                        if (mine) 1.5.dp else 0.5.dp,
-                        if (mine) accent else if (isDark) Color.White.copy(alpha = 0.15f) else Color.Black.copy(alpha = 0.1f),
-                        CircleShape
-                    )
-                    .clickable { onClick(emoji) }
-                    .padding(horizontal = 8.dp, vertical = 3.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(text = emoji, fontSize = 13.sp)
-                if (count > 1) {
-                    Spacer(Modifier.width(3.dp))
-                    Text(
-                        text = count.toString(),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (isDark) Color.White.copy(alpha = 0.8f) else Color.Black.copy(alpha = 0.65f)
-                    )
-                }
-            }
+        top.forEach { entry -> Text(text = entry.key, fontSize = 12.sp) }
+        if (reactions.size > 1) {
+            Text(
+                text = reactions.size.toString(),
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = pal.onBar.copy(alpha = 0.8f),
+                modifier = Modifier.padding(start = 3.dp)
+            )
         }
     }
 }
@@ -2406,11 +2563,18 @@ private fun MsgReactionChips(
 //  Sheets
 // ------------------------------------------------------------------------------------
 
+private class MsgAction(
+    val icon: ImageVector,
+    val label: String,
+    val tint: Color,
+    val onClick: () -> Unit
+)
+
+/** Long press menu: floating cards, no dim behind. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun MsgActionSheet(
-    isDark: Boolean,
-    accent: Color,
+    palette: MsgPalette,
     myReaction: String?,
     isPinned: Boolean,
     isMine: Boolean,
@@ -2425,27 +2589,47 @@ private fun MsgActionSheet(
     onHide: () -> Unit,
     onDelete: () -> Unit
 ) {
-    val textColor = if (isDark) Color.White else Color.Black
+    val cardShape = RoundedCornerShape(26.dp)
+    val actions = buildList {
+        add(MsgAction(Icons.AutoMirrored.Rounded.Reply, "Reply", palette.onBar, onReply))
+        if (canCopy) add(MsgAction(Icons.Rounded.ContentCopy, "Copy", palette.onBar, onCopy))
+        add(MsgAction(Icons.Rounded.PushPin, if (isPinned) "Unpin" else "Pin", palette.onBar, onPin))
+        if (canEdit) add(MsgAction(Icons.Rounded.Edit, "Edit", palette.onBar, onEdit))
+        add(MsgAction(Icons.Rounded.VisibilityOff, "Hide for me", palette.onBar, onHide))
+        if (isMine) add(MsgAction(Icons.Rounded.DeleteOutline, "Delete for everyone", MsgRed, onDelete))
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = if (isDark) Color(0xFF1C1C1E) else Color.White
+        containerColor = Color.Transparent,
+        scrimColor = Color.Transparent,
+        tonalElevation = 0.dp,
+        dragHandle = {}
     ) {
-        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+        Column(
+            modifier = Modifier
+                .padding(horizontal = 12.dp)
+                .navigationBarsPadding()
+                .padding(bottom = 12.dp)
+        ) {
+            // emoji reactions
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(CircleShape)
+                    .background(palette.bar)
+                    .border(0.5.dp, palette.hairline, CircleShape)
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 MsgQuickReactions.forEach { emoji ->
                     Box(
                         modifier = Modifier
-                            .size(46.dp)
+                            .size(44.dp)
                             .clip(CircleShape)
-                            .background(
-                                if (myReaction == emoji) accent.copy(alpha = 0.25f)
-                                else if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.05f)
-                            )
+                            .background(if (myReaction == emoji) palette.accent.copy(alpha = 0.25f) else Color.Transparent)
                             .clickable { onReact(emoji) },
                         contentAlignment = Alignment.Center
                     ) {
@@ -2453,14 +2637,30 @@ private fun MsgActionSheet(
                     }
                 }
             }
-            Spacer(Modifier.height(10.dp))
-            MsgActionRow(Icons.AutoMirrored.Rounded.Reply, "Reply", textColor, onReply)
-            if (canCopy) MsgActionRow(Icons.Rounded.ContentCopy, "Copy", textColor, onCopy)
-            MsgActionRow(Icons.Rounded.PushPin, if (isPinned) "Unpin" else "Pin", textColor, onPin)
-            if (canEdit) MsgActionRow(Icons.Rounded.Edit, "Edit", textColor, onEdit)
-            MsgActionRow(Icons.Rounded.VisibilityOff, "Hide for me", textColor, onHide)
-            if (isMine) MsgActionRow(Icons.Rounded.DeleteOutline, "Delete for everyone", MsgRed, onDelete)
-            Spacer(Modifier.height(18.dp))
+
+            Spacer(Modifier.height(8.dp))
+
+            // actions
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(cardShape)
+                    .background(palette.bar)
+                    .border(0.5.dp, palette.hairline, cardShape)
+            ) {
+                actions.forEachIndexed { i, action ->
+                    if (i > 0) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 56.dp)
+                                .height(0.5.dp)
+                                .background(palette.hairline)
+                        )
+                    }
+                    MsgActionRow(action.icon, action.label, action.tint, action.onClick)
+                }
+            }
         }
     }
 }
@@ -2470,9 +2670,8 @@ private fun MsgActionRow(icon: ImageVector, label: String, tint: Color, onClick:
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
             .clickable { onClick() }
-            .padding(horizontal = 12.dp, vertical = 13.dp),
+            .padding(horizontal = 18.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(imageVector = icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
@@ -2481,111 +2680,111 @@ private fun MsgActionRow(icon: ImageVector, label: String, tint: Color, onClick:
     }
 }
 
+/** Tap the top bar: only chat theme choices (saved in the chat, both people get the same theme). */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MsgProfileSheet(
-    name: String,
-    avatar: MsgAvatar,
-    status: String,
-    lastSeen: Long,
-    isDark: Boolean,
-    themeIndex: Int,
-    onThemeSelected: (Int) -> Unit,
-    onSearch: () -> Unit,
+private fun MsgThemeSheet(
+    themes: List<MsgTheme>,
+    selectedId: String,
+    palette: MsgPalette,
+    onSelect: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val textColor = if (isDark) Color.White else Color.Black
+    val cardShape = RoundedCornerShape(28.dp)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = if (isDark) Color(0xFF1C1C1E) else Color.White
+        containerColor = Color.Transparent,
+        scrimColor = Color.Transparent,
+        tonalElevation = 0.dp,
+        dragHandle = {}
     ) {
         Column(
             modifier = Modifier
+                .padding(horizontal = 12.dp)
+                .navigationBarsPadding()
+                .padding(bottom = 12.dp)
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 4.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .clip(cardShape)
+                .background(palette.bar)
+                .border(0.5.dp, palette.hairline, cardShape)
+                .padding(vertical = 18.dp)
         ) {
-            MsgAvatarImage(
-                avatar = avatar,
-                modifier = Modifier
-                    .size(88.dp)
-                    .clip(CircleShape)
-            )
-            Spacer(Modifier.height(12.dp))
-            Text(text = name, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = textColor)
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = when {
-                    status == "Online" -> "Online"
-                    lastSeen > 0 -> "Last seen ${formatLastSeen(lastSeen)}"
-                    else -> "Offline"
-                },
-                fontSize = 13.sp,
-                color = if (status == "Online") MsgGreen else textColor.copy(alpha = 0.55f)
-            )
-            Spacer(Modifier.height(16.dp))
-
-            MsgActionRow(Icons.Rounded.Search, "Search in chat", textColor, onSearch)
-
-            Spacer(Modifier.height(8.dp))
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.padding(horizontal = 22.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Palette,
                     contentDescription = null,
-                    tint = textColor,
-                    modifier = Modifier
-                        .padding(start = 12.dp)
-                        .size(22.dp)
+                    tint = palette.onBar,
+                    modifier = Modifier.size(22.dp)
                 )
-                Spacer(Modifier.width(16.dp))
-                Text(text = "Chat theme", color = textColor, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    text = "Chat theme",
+                    color = palette.onBar,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
             }
-            Spacer(Modifier.height(10.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween
+            Spacer(Modifier.height(16.dp))
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 18.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                MsgThemes.forEachIndexed { i, t ->
-                    val selected = i == themeIndex
-                    Box(
+                items(themes, key = { it.id }) { t ->
+                    val selected = t.id == selectedId
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .border(if (selected) 2.5.dp else 0.5.dp, if (selected) t.accent else textColor.copy(alpha = 0.15f), CircleShape)
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable { onSelect(t.id) }
                             .padding(4.dp)
-                            .clip(CircleShape)
-                            .clickable { onThemeSelected(i) }
                     ) {
-                        Row(modifier = Modifier.fillMaxSize()) {
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight()
-                                    .background(t.sent)
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight()
-                                    .background(t.received)
-                            )
+                        Box(
+                            modifier = Modifier
+                                .size(54.dp)
+                                .clip(CircleShape)
+                                .border(if (selected) 2.5.dp else 0.5.dp, if (selected) t.accent else palette.hairline, CircleShape)
+                                .padding(4.dp)
+                                .clip(CircleShape)
+                        ) {
+                            Row(modifier = Modifier.fillMaxSize()) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                        .background(t.sent)
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                        .background(t.received)
+                                )
+                            }
+                            if (selected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = t.accent,
+                                    modifier = Modifier
+                                        .align(Alignment.Center)
+                                        .size(24.dp)
+                                )
+                            }
                         }
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = t.name,
+                            fontSize = 11.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = palette.onBar.copy(alpha = if (selected) 1f else 0.7f)
+                        )
                     }
                 }
             }
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = MsgThemes[themeIndex].name,
-                fontSize = 12.sp,
-                color = textColor.copy(alpha = 0.5f)
-            )
-            Spacer(Modifier.height(24.dp))
         }
     }
 }
