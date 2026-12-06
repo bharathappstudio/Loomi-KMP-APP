@@ -1153,15 +1153,23 @@ fun MessageScreen(
                 }
 
                 // jump to the newest message
-                AnimatedVisibility(
-                    visible = !atBottom,
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(14.dp),
-                    enter = scaleIn(tween(160)) + fadeIn(tween(160)),
-                    exit = scaleOut(tween(120)) + fadeOut(tween(120))
-                ) {
-                    Box(contentAlignment = Alignment.TopEnd) {
+                val jumpButtonProgress by animateFloatAsState(
+                    targetValue = if (atBottom) 0f else 1f,
+                    animationSpec = tween(160),
+                    label = "jumpButton"
+                )
+                if (jumpButtonProgress > 0.01f) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(14.dp)
+                            .graphicsLayer {
+                                alpha = jumpButtonProgress
+                                scaleX = 0.6f + 0.4f * jumpButtonProgress
+                                scaleY = 0.6f + 0.4f * jumpButtonProgress
+                            },
+                        contentAlignment = Alignment.TopEnd
+                    ) {
                         Box(
                             modifier = Modifier
                                 .size(42.dp)
