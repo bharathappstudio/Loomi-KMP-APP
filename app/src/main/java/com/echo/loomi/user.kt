@@ -2,19 +2,21 @@ package com.echo.loomi
 
 import android.annotation.SuppressLint
 import android.app.DownloadManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
+import android.content.IntentFilter
+import android.content.pm.PackageInstaller
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.net.Uri
-import android.os.Build
-import android.os.Bundle
-import android.os.Environment
+import android.os.*
 import android.provider.Settings
 import android.util.Base64
+import android.util.Log
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -24,27 +26,32 @@ import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CloudDownload
-import androidx.compose.material.icons.rounded.RestartAlt
-import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.draw.blur
+import com.echo.loomi.ui.theme.LoomiTheme
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -55,7 +62,6 @@ import androidx.core.content.FileProvider
 import androidx.core.net.toUri
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
-import com.echo.loomi.ui.theme.LoomiTheme
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.database.DataSnapshot
 import com.google.firebase.database.DatabaseError
@@ -64,18 +70,13 @@ import com.google.firebase.database.ValueEventListener
 import kotlinx.coroutines.delay
 import java.io.File
 import java.io.FileInputStream
-import java.io.FileOutputStream
-
-private const val UPDATE_PREFS = "loomi_apple_update_prefs"
-private const val KEY_PENDING_REINSTALL = "pending_reinstall_after_uninstall"
-private const val STAGED_APK_NAME = "Loomi_Update_Staged.apk"
 
 class EchoActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
+        
         enableEdgeToEdge()
-
+        
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             window.isNavigationBarContrastEnforced = false
         }
@@ -93,14 +94,11 @@ class EchoActivity : ComponentActivity() {
 fun HelloWorld() {
     val context = LocalContext.current
     val downloadManager = remember { context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager }
-    val prefs = remember { context.getSharedPreferences(UPDATE_PREFS, Context.MODE_PRIVATE) }
-
+    
     // States
     var downloadId by remember { mutableLongStateOf(-1L) }
     var progress by remember { mutableFloatStateOf(0f) }
     var isDownloading by remember { mutableStateOf(false) }
-    var isReadyToInstall by remember { mutableStateOf(false) }
-    var showAppleUpdateDialog by remember { mutableStateOf(false) }
     var estimatedTime by remember { mutableStateOf("0s") }
     var lastDownloadedBytes by remember { mutableLongStateOf(0L) }
     var lastTimestamp by remember { mutableLongStateOf(0L) }
@@ -129,16 +127,15 @@ fun HelloWorld() {
                     val currentTime = System.currentTimeMillis()
                     if (currentTime - lastShakeTimestamp > 1000) {
                         lastShakeTimestamp = currentTime
-
+                        
                         // Protocol: Always Force Restart on Shake
                         if (downloadId != -1L) {
                             downloadManager.remove(downloadId)
                             downloadLogs.add("[${getCurrentTime()}] > Interrupt: Force restarting by gesture")
                         }
-
+                        
                         if (checkInstallPermission(context)) {
                             isDownloading = true
-                            isReadyToInstall = false
                             showSos = false
                             downloadLogs.add("[${getCurrentTime()}] > Action: Shake detected - Starting update")
                             downloadId = startDownload(context, downloadManager)
@@ -146,26 +143,19 @@ fun HelloWorld() {
                     }
                 }
             }
-
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
         }
-        sensorManager.registerListener(
-            listener,
-            sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER),
-            SensorManager.SENSOR_DELAY_UI
-        )
+        sensorManager.registerListener(listener, sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER), SensorManager.SENSOR_DELAY_UI)
         onDispose { sensorManager.unregisterListener(listener) }
     }
 
-    // Stop download logic (keep staged APK if user is uninstalling to reinstall)
-    DisposableEffect(downloadId, isReadyToInstall) {
+    // Stop download logic (Restored to be less aggressive)
+    DisposableEffect(downloadId) {
         onDispose {
             if (downloadId != -1L && isDownloading) {
                 downloadLogs.add("[${getCurrentTime()}] > Interrupt: Download Cancelled")
-                if (!isReadyToInstall) {
-                    deleteDownloadedApk(context)
-                    downloadLogs.add("[${getCurrentTime()}] > Cleanup: Package Deleted")
-                }
+                deleteDownloadedApk(context)
+                downloadLogs.add("[${getCurrentTime()}] > Cleanup: Package Deleted")
             }
         }
     }
@@ -192,7 +182,6 @@ fun HelloWorld() {
                     currentUserImage = snapshot.getValue(String::class.java) ?: ""
                     isLoadingProfile = false
                 }
-
                 override fun onCancelled(error: DatabaseError) {}
             })
     }
@@ -217,31 +206,18 @@ fun HelloWorld() {
     val side1 by transition.animateFloat(-70f, 70f, infiniteRepeatable(tween(8000, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "")
     val side2 by transition.animateFloat(70f, -70f, infiniteRepeatable(tween(10000, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "")
 
-    // AUTO-START TRIGGER + RESUME STAGED APK AFTER UNINSTALL
+    // AUTO-START TRIGGER
     LaunchedEffect(Unit) {
+        // Auto-cleanup existing APK on open
+        deleteDownloadedApk(context)
+        
+        // System Information Logging (TOP)
         val androidVersion = Build.VERSION.RELEASE
         val deviceName = Build.MODEL
         val appVersion = "1.0"
 
         downloadLogs.add("System: Loomi Express v$appVersion")
         downloadLogs.add("Device: $deviceName (Android $androidVersion)")
-
-        val stagedApk = getStagedApkFile()
-        val pendingReinstall = prefs.getBoolean(KEY_PENDING_REINSTALL, false)
-
-        if (pendingReinstall && stagedApk.exists() && isValidApk(context, stagedApk)) {
-            prefs.edit().putBoolean(KEY_PENDING_REINSTALL, false).apply()
-            progress = 1f
-            isReadyToInstall = true
-            downloadLogs.add("[${getCurrentTime()}] > Resuming: Installing staged APK")
-            if (checkInstallPermission(context)) {
-                installApkFile(context, stagedApk, downloadLogs, deleteAfterLaunch = false)
-            }
-            return@LaunchedEffect
-        }
-
-        prefs.edit().putBoolean(KEY_PENDING_REINSTALL, false).apply()
-        deleteDownloadedApk(context)
         downloadLogs.add("Environment: Initializing clean environment")
 
         if (!isDownloading && downloadId == -1L) {
@@ -251,7 +227,6 @@ fun HelloWorld() {
 
             if (hasPermission) {
                 isDownloading = true
-                isReadyToInstall = false
                 showSos = false
                 downloadLogs.add("[${getCurrentTime()}] > System: Initializing auto-update")
                 downloadId = startDownload(context, downloadManager)
@@ -268,11 +243,7 @@ fun HelloWorld() {
             var isRunning = true
             while (isRunning) {
                 val query = DownloadManager.Query().setFilterById(downloadId)
-                val cursor = try {
-                    downloadManager.query(query)
-                } catch (e: Exception) {
-                    null
-                }
+                val cursor = try { downloadManager.query(query) } catch (e: Exception) { null }
                 if (cursor != null && cursor.moveToFirst()) {
                     @SuppressLint("Range")
                     val downloaded = cursor.getLong(cursor.getColumnIndex(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
@@ -283,18 +254,18 @@ fun HelloWorld() {
 
                     if (total > 0) {
                         progress = downloaded.toFloat() / total.toFloat()
-
+                        
                         val currentTime = System.currentTimeMillis()
                         if (lastTimestamp != 0L) {
                             val timeDiff = (currentTime - lastTimestamp) / 1000f
                             val bytesDiff = downloaded - lastDownloadedBytes
                             if (bytesDiff > 0 && timeDiff > 0) {
                                 val speed = bytesDiff / timeDiff
-                                val remainingSeconds = ((total - downloaded) / speed).toLong().coerceAtLeast(0L)
+                                val remainingSeconds = ((total - downloaded) / speed).toLong()
                                 estimatedTime = "${remainingSeconds}s"
-
+                                
                                 val logMessage = "[${getCurrentTime()}] > IO: ${(progress * 100).toInt()}% • Pkg: $downloaded/$total • ETA: $estimatedTime"
-                                if (downloadLogs.size > 200) downloadLogs.removeAt(5)
+                                if (downloadLogs.size > 200) downloadLogs.removeAt(5) // Preserve headers
                                 downloadLogs.add(logMessage)
                             }
                         }
@@ -305,24 +276,11 @@ fun HelloWorld() {
                     if (status == DownloadManager.STATUS_SUCCESSFUL) {
                         isRunning = false
                         isDownloading = false
-                        progress = 1f
-                        estimatedTime = "0s"
                         downloadLogs.add("[${getCurrentTime()}] > Success: Download completed")
-
-                        val downloadedFile = getPrivateApkFile(context)
-                        if (isValidApk(context, downloadedFile)) {
-                            stageApkForReinstall(downloadedFile)
-                            isReadyToInstall = true
-                            showAppleUpdateDialog = true
-                        } else {
-                            downloadLogs.add("[${getCurrentTime()}] > Error: Downloaded file is not a valid APK")
-                            deleteDownloadedApk(context)
-                            Toast.makeText(context, "Invalid APK package downloaded", Toast.LENGTH_SHORT).show()
-                        }
+                        installApk(context, downloadLogs)
                     } else if (status == DownloadManager.STATUS_FAILED) {
                         isRunning = false
                         isDownloading = false
-                        isReadyToInstall = false
                         downloadId = -1L
                         downloadLogs.add("[${getCurrentTime()}] > Error: Download failed")
                         deleteDownloadedApk(context)
@@ -336,31 +294,6 @@ fun HelloWorld() {
     }
 
     val animatedProgress by animateFloatAsState(targetValue = progress, label = "wave")
-
-    if (showAppleUpdateDialog) {
-        AppleUpdateInstallDialog(
-            onDismiss = { showAppleUpdateDialog = false },
-            onUninstallAndReinstall = {
-                showAppleUpdateDialog = false
-                if (checkInstallPermission(context)) {
-                    val staged = getStagedApkFile()
-                    if (staged.exists() || stageApkForReinstall(getPrivateApkFile(context))) {
-                        prefs.edit().putBoolean(KEY_PENDING_REINSTALL, true).apply()
-                        downloadLogs.add("[${getCurrentTime()}] > Apple Update: Uninstalling existing app to reinstall")
-                        requestUninstallApp(context, downloadLogs)
-                    } else {
-                        Toast.makeText(context, "Unable to stage APK for reinstall", Toast.LENGTH_SHORT).show()
-                    }
-                }
-            },
-            onInstallDirectly = {
-                showAppleUpdateDialog = false
-                if (checkInstallPermission(context)) {
-                    installApk(context, downloadLogs)
-                }
-            }
-        )
-    }
 
     Box(
         modifier = Modifier
@@ -424,9 +357,7 @@ fun HelloWorld() {
                                     try {
                                         val base64Data = currentUserImage.substringAfter("base64,")
                                         Base64.decode(base64Data, Base64.DEFAULT)
-                                    } catch (e: Exception) {
-                                        currentUserImage
-                                    }
+                                    } catch (e: Exception) { currentUserImage }
                                 } else if (currentUserImage.startsWith("http")) {
                                     currentUserImage
                                 } else if (currentUserImage.isNotEmpty()) {
@@ -461,28 +392,53 @@ fun HelloWorld() {
                     onClick = { context.startActivity(Intent(context, Setting::class.java)) },
                     modifier = Modifier.size(35.dp).align(Alignment.CenterEnd).clip(CircleShape).background(Color(0xFFFFECB3).copy(alpha = 0.5f), CircleShape)
                 ) {
-                    Icon(
-                        painter = painterResource(id = R.drawable.setting_4),
-                        contentDescription = "Settings",
-                        modifier = Modifier.size(20.dp),
-                        tint = Color.Black
-                    )
+                    Icon(painter = painterResource(id = R.drawable.setting_4), contentDescription = "Settings", modifier = Modifier.size(20.dp), tint = Color.Black)
                 }
             }
 
-            // Main Content Area (Only P.Grid Animation)
+            // Main Content Area (Logs & SOS)
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
                 contentAlignment = Alignment.Center
             ) {
-                MonoLoader(
-                    animation = MonoLoaderType.PixelGrid,
-                    color = Color.Black,
-                    size = 90.dp,
-                    speed = 0.8f
-                )
+                // Console Logs
+                val listState = rememberLazyListState()
+                // Auto-scroll to bottom of the console
+                LaunchedEffect(downloadLogs.size) {
+                    if (downloadLogs.isNotEmpty()) {
+                        listState.animateScrollToItem(downloadLogs.size - 1)
+                    }
+                }
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
+                ) {
+                    items(downloadLogs) { log ->
+                        Text(
+                            text = log,
+                            color = black.copy(alpha = 0.8f),
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace,
+                            textAlign = TextAlign.Start,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 1.dp),
+                            maxLines = 1
+                        )
+                    }
+                }
+
+                // SOS Icon (Hides on shake/download start)
+                if (showSos) {
+                    Image(
+                        painter = painterResource(id = R.drawable.sos),
+                        contentDescription = "SOS",
+                        modifier = Modifier.size(200.dp)
+                    )
+                }
             }
 
             // BOTTOM AREA (Includes Update UI and Footer)
@@ -493,7 +449,7 @@ fun HelloWorld() {
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 // Professional Update Card (Bubble Style)
-                AnimatedVisibility(visible = isDownloading || isReadyToInstall) {
+                AnimatedVisibility(visible = isDownloading) {
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -507,24 +463,19 @@ fun HelloWorld() {
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = if (isReadyToInstall) Icons.Rounded.RestartAlt else Icons.Rounded.CloudDownload,
-                                    contentDescription = null,
-                                    tint = black,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                                Icon(Icons.Rounded.CloudDownload, null, tint = black, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(10.dp))
                                 Text(
-                                    text = if (isReadyToInstall) "Ready to Install / Reinstall" else "Updating Loomi Express",
+                                    text = "Updating Loomi Express",
                                     color = black,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold,
                                     fontFamily = FontFamily.Monospace
                                 )
                             }
-
+                            
                             Spacer(modifier = Modifier.height(16.dp))
-
+                            
                             LinearWavyProgressIndicator(
                                 progress = { animatedProgress },
                                 modifier = Modifier.fillMaxWidth().height(10.dp),
@@ -533,7 +484,7 @@ fun HelloWorld() {
                             )
 
                             Spacer(modifier = Modifier.height(10.dp))
-
+                            
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween
@@ -546,32 +497,12 @@ fun HelloWorld() {
                                     fontFamily = FontFamily.Monospace
                                 )
                                 Text(
-                                    text = if (isReadyToInstall) "Tap Options" else estimatedTime,
+                                    text = estimatedTime,
                                     color = black.copy(alpha = 0.7f),
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
                                     fontFamily = FontFamily.Monospace
                                 )
-                            }
-
-                            if (isReadyToInstall) {
-                                Spacer(modifier = Modifier.height(12.dp))
-                                Button(
-                                    onClick = { showAppleUpdateDialog = true },
-                                    shape = RoundedCornerShape(16.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = Color.Black,
-                                        contentColor = Color.White
-                                    ),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(
-                                        text = "Install / Uninstall & Reinstall",
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        fontFamily = FontFamily.Monospace
-                                    )
-                                }
                             }
                         }
                     }
@@ -594,115 +525,12 @@ fun HelloWorld() {
     }
 }
 
-@Composable
-private fun AppleUpdateInstallDialog(
-    onDismiss: () -> Unit,
-    onUninstallAndReinstall: () -> Unit,
-    onInstallDirectly: () -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = Color(0xFFF9F9FB),
-        shape = RoundedCornerShape(28.dp),
-        icon = {
-            Box(
-                modifier = Modifier
-                    .size(52.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xFFE8F5E9)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.SystemUpdate,
-                    contentDescription = null,
-                    tint = Color.Black,
-                    modifier = Modifier.size(26.dp)
-                )
-            }
-        },
-        title = {
-            Text(
-                text = "Software Update Ready",
-                fontWeight = FontWeight.Bold,
-                fontSize = 18.sp,
-                color = Color.Black,
-                textAlign = TextAlign.Center
-            )
-        },
-        text = {
-            Text(
-                text = "If Android blocks installation because the app already exists or has a signature conflict, uninstall the current version first and reinstall the downloaded update.",
-                fontSize = 14.sp,
-                color = Color.Black.copy(alpha = 0.72f),
-                textAlign = TextAlign.Center
-            )
-        },
-        confirmButton = {
-            Button(
-                onClick = onUninstallAndReinstall,
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = Color.Black,
-                    contentColor = Color.White
-                )
-            ) {
-                Text("Uninstall & Reinstall", fontWeight = FontWeight.SemiBold)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onInstallDirectly) {
-                Text("Install Now", color = Color.Black.copy(alpha = 0.75f))
-            }
-        }
-    )
-}
-
 private fun getCurrentTime(): String {
     val sdf = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault())
     return sdf.format(java.util.Date())
 }
 
 // --- LOGIC FUNCTIONS ---
-
-private fun getPrivateApkFile(context: Context): File {
-    return File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "update.apk")
-}
-
-private fun getStagedApkFile(): File {
-    val publicDownloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-    return File(publicDownloads, STAGED_APK_NAME)
-}
-
-private fun isValidApk(context: Context, file: File): Boolean {
-    if (!file.exists() || file.length() <= 0L) return false
-    val pkgInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        context.packageManager.getPackageArchiveInfo(
-            file.absolutePath,
-            PackageManager.PackageInfoFlags.of(0L)
-        )
-    } else {
-        @Suppress("DEPRECATION")
-        context.packageManager.getPackageArchiveInfo(file.absolutePath, 0)
-    }
-    return pkgInfo != null && !pkgInfo.packageName.isNullOrBlank()
-}
-
-private fun stageApkForReinstall(sourceFile: File): Boolean {
-    if (!sourceFile.exists() || sourceFile.length() <= 0L) return false
-    return try {
-        val destFile = getStagedApkFile()
-        destFile.parentFile?.mkdirs()
-        FileInputStream(sourceFile).use { input ->
-            FileOutputStream(destFile).use { output ->
-                input.copyTo(output)
-            }
-        }
-        destFile.exists() && destFile.length() > 0L
-    } catch (e: Exception) {
-        e.printStackTrace()
-        false
-    }
-}
 
 private fun checkInstallPermission(context: Context): Boolean {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -718,13 +546,11 @@ private fun checkInstallPermission(context: Context): Boolean {
 }
 
 private fun startDownload(context: Context, manager: DownloadManager): Long {
-    val url = "https://github.com/bharathappstudio/Loomi/releases/download/KMP/app-release.apk"
-    val file = getPrivateApkFile(context)
-
+    val url = "https://github.com/bharathappstudio/Loomi-KMP-APP/releases/download/latest/app-release.apk"
+    val file = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "update.apk")
+    
     // Clean up before starting
     if (file.exists()) file.delete()
-    val staged = getStagedApkFile()
-    if (staged.exists()) staged.delete()
 
     val request = DownloadManager.Request(Uri.parse(url))
         .setTitle("Loomi Update")
@@ -737,79 +563,35 @@ private fun startDownload(context: Context, manager: DownloadManager): Long {
     return manager.enqueue(request)
 }
 
-@Suppress("DEPRECATION")
-private fun requestUninstallApp(context: Context, downloadLogs: MutableList<String>) {
-    try {
-        val intent = Intent(Intent.ACTION_DELETE).apply {
-            data = "package:${context.packageName}".toUri()
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        context.startActivity(intent)
-    } catch (e: Exception) {
-        downloadLogs.add("[${getCurrentTime()}] > Error: Uninstall prompt failed: ${e.message}")
-        Toast.makeText(context, "Unable to open uninstall prompt: ${e.message}", Toast.LENGTH_SHORT).show()
-    }
-}
-
 private fun installApk(context: Context, downloadLogs: MutableList<String>) {
-    val stagedFile = getStagedApkFile()
-    val privateFile = getPrivateApkFile(context)
-    val targetFile = when {
-        isValidApk(context, stagedFile) -> stagedFile
-        isValidApk(context, privateFile) -> privateFile
-        else -> null
-    }
-
-    if (targetFile == null) {
-        downloadLogs.add("[${getCurrentTime()}] > Error: Valid APK package not found")
-        Toast.makeText(context, "APK missing or invalid", Toast.LENGTH_SHORT).show()
+    val file = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "update.apk")
+    if (!file.exists()) {
+        downloadLogs.add("[${getCurrentTime()}] > Error: Package file not found")
         return
     }
 
-    installApkFile(context, targetFile, downloadLogs, deleteAfterLaunch = false)
-}
-
-private fun installApkFile(
-    context: Context,
-    file: File,
-    downloadLogs: MutableList<String>,
-    deleteAfterLaunch: Boolean
-) {
+    // PROTOCOL: Reverted to Legacy Intent Method (Manual Install)
     try {
         downloadLogs.add("[${getCurrentTime()}] > System: Launching package installer")
-        val uri = if (targetFileNeedsFileProvider(file)) {
-            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-        } else {
-            Uri.fromFile(file)
-        }
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         val intent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, "application/vnd.android.package-archive")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         context.startActivity(intent)
-        if (deleteAfterLaunch && file.exists()) {
-            file.delete()
-        }
     } catch (e: Exception) {
         downloadLogs.add("[${getCurrentTime()}] > Error: Launch failed: ${e.message}")
+        deleteDownloadedApk(context)
         Toast.makeText(context, "Installation failed: ${e.message}", Toast.LENGTH_SHORT).show()
     }
 }
 
-private fun targetFileNeedsFileProvider(file: File): Boolean {
-    return Build.VERSION.SDK_INT >= Build.VERSION_CODES.N || file.absolutePath.contains("/Android/data/")
-}
-
 private fun deleteDownloadedApk(context: Context) {
     try {
-        val privateFile = getPrivateApkFile(context)
-        if (privateFile.exists()) {
-            privateFile.delete()
-        }
-        val stagedFile = getStagedApkFile()
-        if (stagedFile.exists()) {
-            stagedFile.delete()
+        val file = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "update.apk")
+        if (file.exists()) {
+            file.delete()
         }
     } catch (e: Exception) {
         e.printStackTrace()
