@@ -1052,26 +1052,24 @@ fun MainContent(
                                                                     )
                                                                 )
                                                         ) {
-                                                            val storyBitmap =
-                                                                remember(story.image) {
-                                                                    try {
-                                                                        val imageBytes =
-                                                                            Base64.decode(
-                                                                                story.image,
-                                                                                Base64.DEFAULT
-                                                                            )
-                                                                        BitmapFactory.decodeByteArray(
-                                                                            imageBytes,
-                                                                            0,
-                                                                            imageBytes.size
-                                                                        )
-                                                                    } catch (e: Throwable) {
-                                                                        null
-                                                                    }
+                                                            val storyBitmap = remember(story.image) {
+                                                                try {
+                                                                    val imageBytes = Base64.decode(story.image, Base64.DEFAULT)
+                                                                    BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size)
+                                                                } catch (e: Throwable) {
+                                                                    null
                                                                 }
+                                                            }
                                                             if (storyBitmap != null) {
                                                                 Image(
                                                                     bitmap = storyBitmap.asImageBitmap(),
+                                                                    contentDescription = null,
+                                                                    modifier = Modifier.fillMaxSize(),
+                                                                    contentScale = ContentScale.Crop
+                                                                )
+                                                            } else if (story.userProfileImage.isNotEmpty()) {
+                                                                AsyncImage(
+                                                                    model = story.userProfileImage,
                                                                     contentDescription = null,
                                                                     modifier = Modifier.fillMaxSize(),
                                                                     contentScale = ContentScale.Crop
@@ -1207,8 +1205,7 @@ fun MainContent(
                 }
 
                 StoryBottomSheet(
-                    story = selectedStoryForSheet!!,
-                    cache = songUrlCache,
+                    stories = storiesList,
                     onDismiss = { selectedStoryForSheet = null }
                 )
             }
@@ -1237,88 +1234,6 @@ fun MainContent(
                     onExited = { if (!userMenuOpen) longPressedUser = null }
                 )
             }
-        }
-    }
-}
-
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun StoryBottomSheet(
-    story: Story,
-    cache: MutableMap<Long, String>,
-    onDismiss: () -> Unit
-) {
-    var songArtworkUrl by remember { mutableStateOf<String?>(null) }
-    var artistName by remember { mutableStateOf("") }
-    var previewUrl by remember { mutableStateOf<String?>(cache[story.songId]) }
-
-    // the story photo is only used on the record when the story has NO song
-    val bitmap = remember(story.image) {
-        try {
-            val imageBytes = Base64.decode(story.image, Base64.DEFAULT)
-            BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size)
-        } catch (e: Exception) {
-            null
-        }
-    }
-
-    LaunchedEffect(story.songId) {
-        if (story.songId == 0L) return@LaunchedEffect
-        if (cache.containsKey(story.songId)) {
-            previewUrl = cache[story.songId]
-        }
-
-        withContext(Dispatchers.IO) {
-            try {
-                val url = URL("https://itunes.apple.com/lookup?id=${story.songId}")
-                val connection = url.openConnection() as HttpURLConnection
-                val response = connection.inputStream.bufferedReader().use { it.readText() }
-                val json = JSONObject(response)
-                val results = json.getJSONArray("results")
-                if (results.length() > 0) {
-                    val item = results.getJSONObject(0)
-                    val pUrl = item.optString("previewUrl")
-                    previewUrl = pUrl
-                    cache[story.songId] = pUrl
-                    songArtworkUrl = item.optString("artworkUrl100").replace("100x100bb.jpg", "600x600bb.jpg")
-                    artistName = item.optString("artistName")
-                }
-            } catch (e: Exception) {
-                Log.e("StorySheet", "Failed to fetch song details", e)
-            }
-        }
-    }
-
-    // shrink the player a little on small screens so it always fits
-    val screenHeightDp = LocalConfiguration.current.screenHeightDp
-    val playerScale = (screenHeightDp * 0.80f / 500f).coerceIn(0.6f, 1f)
-    val hasSong = story.songId != 0L
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        // skipPartiallyExpanded = the sheet opens fully, the player is never cut in half
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Color(0xFFFFF6DE),
-        scrimColor = Color.Transparent,
-        dragHandle = null
-    ) {
-        // the player sits in the CENTER of the sheet (music plays by itself, pull the cord to pause)
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 28.dp, bottom = 24.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            WallMusicPlayer(
-                title = if (story.songName.isNotEmpty()) story.songName else story.userName,
-                artist = if (hasSong) artistName.ifEmpty { story.userName } else "",
-                albumArt = songArtworkUrl ?: (if (hasSong) null else bitmap),
-                audioUrl = previewUrl?.takeIf { it.isNotEmpty() },
-                autoPlay = true,
-                loop = true,
-                scale = playerScale
-            )
         }
     }
 }
