@@ -59,6 +59,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -1248,11 +1249,11 @@ fun StoryBottomSheet(
     cache: MutableMap<Long, String>,
     onDismiss: () -> Unit
 ) {
-    val context = LocalContext.current
     var songArtworkUrl by remember { mutableStateOf<String?>(null) }
+    var artistName by remember { mutableStateOf("") }
     var previewUrl by remember { mutableStateOf<String?>(cache[story.songId]) }
-    val sheetMediaPlayer = remember { MediaPlayer() }
 
+    // the story photo is only used on the record when the story has NO song
     val bitmap = remember(story.image) {
         try {
             val imageBytes = Base64.decode(story.image, Base64.DEFAULT)
@@ -1260,11 +1261,6 @@ fun StoryBottomSheet(
         } catch (e: Exception) {
             null
         }
-    }
-
-    val timeAgo = remember(story.timestamp) {
-        if (story.timestamp == 0L) ""
-        else DateUtils.getRelativeTimeSpanString(story.timestamp, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS).toString()
     }
 
     LaunchedEffect(story.songId) {
@@ -1286,6 +1282,7 @@ fun StoryBottomSheet(
                     previewUrl = pUrl
                     cache[story.songId] = pUrl
                     songArtworkUrl = item.optString("artworkUrl100").replace("100x100bb.jpg", "600x600bb.jpg")
+                    artistName = item.optString("artistName")
                 }
             } catch (e: Exception) {
                 Log.e("StorySheet", "Failed to fetch song details", e)
@@ -1293,120 +1290,35 @@ fun StoryBottomSheet(
         }
     }
 
-    LaunchedEffect(previewUrl) {
-        val url = previewUrl ?: return@LaunchedEffect
-        try {
-            withContext(Dispatchers.IO) {
-                sheetMediaPlayer.apply {
-                    reset()
-                    setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                            .setUsage(AudioAttributes.USAGE_MEDIA)
-                            .build()
-                    )
-                    setDataSource(url)
-                    isLooping = true
-                    prepare() // prepare() on IO thread is faster to start than prepareAsync() on main
-                }
-            }
-            sheetMediaPlayer.start()
-        } catch (e: Exception) {
-            Log.e("StorySheet", "Failed to play music in sheet", e)
-        }
-    }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            sheetMediaPlayer.release()
-        }
-    }
+    // shrink the player a little on small screens so it always fits
+    val screenHeightDp = LocalConfiguration.current.screenHeightDp
+    val playerScale = (screenHeightDp * 0.80f / 500f).coerceIn(0.6f, 1f)
+    val hasSong = story.songId != 0L
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(),
+        // skipPartiallyExpanded = the sheet opens fully, the player is never cut in half
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = Color(0xFFFFF6DE),
         scrimColor = Color.Transparent,
         dragHandle = null
     ) {
-        Column(
+        // the player sits in the CENTER of the sheet (music plays by itself, pull the cord to pause)
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = 20.dp, start = 24.dp, end = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .padding(top = 28.dp, bottom = 24.dp),
+            contentAlignment = Alignment.Center
         ) {
-            Box(modifier = Modifier.size(240.dp), contentAlignment = Alignment.Center) {
-                Box(
-                    modifier = Modifier
-                        .size(200.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black)
-                        .border(3.dp, Color.White, CircleShape)
-                ) {
-                    if (bitmap != null) {
-                        Image(
-                            bitmap = bitmap.asImageBitmap(),
-                            contentDescription = null,
-                            modifier = Modifier.fillMaxSize(),
-                            contentScale = ContentScale.Crop
-                        )
-                    }
-                }
-
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .offset(x = (0.dp), y = (-10.dp))
-                        .size(65.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .border(2.dp, Color.White, RoundedCornerShape(16.dp))
-                        .background(Color(0xFFFFAB91)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (songArtworkUrl != null) {
-                        AsyncImage(
-                            model = songArtworkUrl,
-                            contentDescription = null,
-                            modifier = Modifier.fillMaxSize(),
-                            contentScale = ContentScale.Crop
-                        )
-                    } else {
-                        Icon(
-                            painter = painterResource(R.drawable.musicnote),
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(25.dp)
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(25.dp))
-            Text(
-                text = "${story.userName}, $timeAgo",
-                fontSize = 14.sp,
-                color = Color.Black.copy(0.60f),
-                fontWeight = FontWeight.Medium
+            WallMusicPlayer(
+                title = if (story.songName.isNotEmpty()) story.songName else story.userName,
+                artist = if (hasSong) artistName.ifEmpty { story.userName } else "",
+                albumArt = songArtworkUrl ?: (if (hasSong) null else bitmap),
+                audioUrl = previewUrl?.takeIf { it.isNotEmpty() },
+                autoPlay = true,
+                loop = true,
+                scale = playerScale
             )
-
-            if (story.songName.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    MonoLoader(
-                        animation = MonoLoaderType.Rhythm,
-                        color = Color.Black.copy(0.7f),
-                        size = 14.dp,
-                        speed = 0.8f
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = story.songName,
-                        fontSize = 12.sp,
-                        color = Color.Black.copy(0.7f),
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-            }
         }
     }
 }
