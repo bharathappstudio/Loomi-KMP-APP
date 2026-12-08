@@ -115,6 +115,9 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.util.lerp
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.pager.PageSize
+import androidx.compose.ui.graphics.drawscope.Stroke
 
 class MainActivity : ComponentActivity() {
 
@@ -1102,11 +1105,11 @@ fun MainContent(
                                 }
                             }
 
-                            items(items = filteredUsersList.value, key = { it.uid }) { user ->
-                                SnapChatItem(
-                                    user = user,
-                                    isAnimating = animatingUserUid == user.uid,
-                                    onClick = {
+                            // Apple "Dynamic Island" user cards (replaces the old chat list)
+                            item(key = "island_users") {
+                                IslandUsersGallery(
+                                    users = filteredUsersList.value,
+                                    onUserClick = { user ->
                                         val intent =
                                             Intent(context, MessageActivity::class.java).apply {
                                                 putExtra("receiverUid", user.uid)
@@ -1114,10 +1117,13 @@ fun MainContent(
                                                 putExtra("receiverImage", user.imageName)
                                             }
                                         context.startActivity(intent)
-                                    }, onLongClick = {
+                                    },
+                                    onUserLongPress = { user ->
                                         longPressedUser = user
                                         userMenuOpen = true
-                                    })
+                                    },
+                                    modifier = Modifier.fillParentMaxHeight(0.88f)
+                                )
                             }
                         }
                     }
@@ -1255,103 +1261,6 @@ fun MainContent(
                 )
             }
         }
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-fun SnapChatItem(user: SnapUser, onClick: () -> Unit, onLongClick: () -> Unit, isAnimating: Boolean = false) {
-    val isDark = isSystemInDarkTheme()
-
-    val scale = remember { Animatable(1f) }
-    val rotation = remember { Animatable(0f) }
-
-    LaunchedEffect(isAnimating) {
-        if (isAnimating) {
-            launch {
-                scale.animateTo(0.85f, spring(dampingRatio = Spring.DampingRatioHighBouncy, stiffness = Spring.StiffnessLow))
-                scale.animateTo(1f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium))
-            }
-            launch {
-                rotation.animateTo(3f, spring(dampingRatio = Spring.DampingRatioHighBouncy))
-                rotation.animateTo(-3f, spring(dampingRatio = Spring.DampingRatioHighBouncy))
-                rotation.animateTo(0f, spring(dampingRatio = Spring.DampingRatioMediumBouncy))
-            }
-        }
-    }
-
-    Row(modifier = Modifier
-        .fillMaxWidth()
-        .graphicsLayer {
-            scaleX = scale.value
-            scaleY = scale.value
-            rotationZ = rotation.value
-        }
-        .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-        .drawBehind {
-            val strokeWidth = 1.dp.toPx()
-            val y = size.height - strokeWidth / 2
-            drawLine(color = if (isDark) Color.White.copy(alpha = 0.15f) else Color.Gray.copy(alpha = 0.1f), start = Offset(0f, y), end = Offset(size.width, y), strokeWidth = strokeWidth)
-        }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        val statusColor = if (user.status == "Online") Color(0xFFA5D6A7)
-        else if (isDark) Color.White.copy(alpha = 0.2f)
-        else Color(0xFFFFD54F).copy(alpha = 0.5f)
-
-        Box(modifier = Modifier.size(50.dp).border(width = 2.dp, color = statusColor, shape = CircleShape).background(MaterialTheme.colorScheme.surface, CircleShape), contentAlignment = Alignment.Center) {
-            val context = LocalContext.current
-            val imageRequest = remember(user.imageName) {
-                val data: Any = if (user.imageName.startsWith("data:image")) {
-                    try {
-                        val base64Data = user.imageName.substringAfter("base64,")
-                        Base64.decode(base64Data, Base64.DEFAULT)
-                    } catch (e: Exception) {
-                        user.imageName
-                    }
-                } else if (user.imageName.startsWith("http")) {
-                    user.imageName
-                } else if (user.imageName.isNotEmpty()) {
-                    "file:///android_asset/${user.imageName}"
-                } else {
-                    R.drawable.logo
-                }
-
-                ImageRequest.Builder(context)
-                    .data(data)
-                    .crossfade(true)
-                    .size(150, 150)
-                    .build()
-            }
-            AsyncImage(
-                model = imageRequest,
-                contentDescription = null,
-                modifier = Modifier.padding(4.dp).clip(CircleShape),
-                contentScale = ContentScale.Crop,
-                error = painterResource(R.drawable.logo)
-            )
-        }
-        Spacer(modifier = Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(text = user.name, fontSize = 17.sp, fontWeight = FontWeight.Normal, color = MaterialTheme.colorScheme.onSurface)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                val displayMsg = remember(user.lastMessage) {
-                    if (user.lastMessage.startsWith("img:")) "Sent an image"
-                    else EncryptionUtils.decrypt(user.lastMessage)
-                }
-                val statusText = when {
-                    displayMsg.isNotEmpty() -> displayMsg
-                    user.status == "Online" -> "Online"
-                    else -> "Last seen ${formatLastSeen(user.lastSeen)}"
-                }
-                Text(text = "➤", color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f), fontSize = 11.sp, modifier = Modifier.padding(end = 4.dp))
-                Text(text = statusText, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f), fontSize = 13.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-            }
-        }
-        Icon(
-            painter = painterResource(id = R.drawable.heart),
-            contentDescription = null,
-            modifier = Modifier.size(28.dp).padding(end = 4.dp),
-            tint = if (user.isPinned) Color.Red else (if (isDark) Color.White.copy(alpha = 0.6f) else Color.Black.copy(alpha = 0.4f))
-        )
     }
 }
 
@@ -2081,6 +1990,551 @@ fun UserActionOverlay(
                 onReport(user)
                 onDismiss()
             }
+        }
+    }
+}
+
+// =====================================================================================
+//  APPLE "DYNAMIC ISLAND" USER CARDS  (replaces the old user list)
+//
+//   - Your users' profile images are big rounded photo cards.
+//   - Carousel mode: swipe left/right, cards tilt in 3D (Apple Photos style).
+//   - Stack mode:    cards sit in a deck.
+//   - Swipe a card UP: it shrinks into the black island at the top. The island wobbles,
+//     glows in the card's colour, shows a ripple + haptic, and counts the cards inside.
+//   - Tap the centre card: it grows (focus) and a "Message" button opens the chat.
+//   - Long-press a card: your existing Pin / Block / Report menu opens.
+//   - All cards gone: "All clear" + "Bring them back".
+// =====================================================================================
+
+private val IslandAccents = listOf(
+    Color(0xFFFF6B6B), Color(0xFFFFB347), Color(0xFFFFD93D), Color(0xFF6BCB77),
+    Color(0xFF4D96FF), Color(0xFF9B5DE5), Color(0xFFF15BB5), Color(0xFF00BBF9)
+)
+
+private fun accentFor(uid: String): Color =
+    IslandAccents[(uid.hashCode() and 0x7fffffff) % IslandAccents.size]
+
+private fun islandImageRequest(context: android.content.Context, imageName: String): ImageRequest {
+    val data: Any = when {
+        imageName.startsWith("data:image") -> try {
+            Base64.decode(imageName.substringAfter("base64,"), Base64.DEFAULT)
+        } catch (e: Exception) {
+            imageName
+        }
+        imageName.startsWith("http") -> imageName
+        imageName.isNotEmpty() -> "file:///android_asset/$imageName"
+        else -> R.drawable.logo
+    }
+    return ImageRequest.Builder(context)
+        .data(data)
+        .crossfade(true)
+        .size(600, 840)
+        .build()
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun IslandUsersGallery(
+    users: List<SnapUser>,
+    onUserClick: (SnapUser) -> Unit,
+    onUserLongPress: (SnapUser) -> Unit,
+    modifier: Modifier = Modifier,
+    maxCards: Int = 30
+) {
+    val swallowedUids = remember { mutableStateListOf<String>() }
+    val visible = users.filter { it.uid !in swallowedUids }.take(maxCards)
+
+    var stackMode by remember { mutableStateOf(false) }
+    var focusedUid by remember { mutableStateOf<String?>(null) }
+    var lastAccent by remember { mutableStateOf(IslandAccents[4]) }
+    var islandCenterY by remember { mutableStateOf(0f) }
+    var areaCenterY by remember { mutableStateOf(0f) }
+
+    val pulse = remember { Animatable(0f) }   // island wobble
+    val glow = remember { Animatable(0f) }    // island glow + ripple
+    val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
+    val textColor = MaterialTheme.colorScheme.onSurface
+
+    BackHandler(enabled = focusedUid != null) { focusedUid = null }
+
+    val onSwallowed: (SnapUser) -> Unit = { user ->
+        if (user.uid !in swallowedUids) swallowedUids.add(user.uid)
+        lastAccent = accentFor(user.uid)
+        if (focusedUid == user.uid) focusedUid = null
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        scope.launch {
+            pulse.snapTo(1f)
+            pulse.animateTo(0f, spring(dampingRatio = 0.35f, stiffness = 280f))
+        }
+        scope.launch {
+            glow.snapTo(1f)
+            glow.animateTo(0f, tween(900))
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .pointerInput(Unit) { detectTapGestures(onTap = { focusedUid = null }) }
+    ) {
+        // ---------------- THE ISLAND ----------------
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 6.dp)
+                .onGloballyPositioned {
+                    islandCenterY = it.positionInRoot().y + it.size.height / 2f
+                }
+                .graphicsLayer {
+                    scaleX = 1f + 0.28f * pulse.value
+                    scaleY = 1f + 0.18f * pulse.value
+                }
+                .size(width = 126.dp, height = 37.dp)
+                .drawBehind {
+                    val g = glow.value
+                    if (g > 0.01f) {
+                        val r = size.width * 0.9f
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(lastAccent.copy(alpha = 0.55f * g), Color.Transparent),
+                                center = center,
+                                radius = r
+                            ),
+                            radius = r,
+                            center = center
+                        )
+                        drawCircle(
+                            color = lastAccent.copy(alpha = 0.7f * g),
+                            radius = size.width * (0.5f + 0.7f * (1f - g)),
+                            center = center,
+                            style = Stroke(width = 2.dp.toPx())
+                        )
+                    }
+                }
+                .clip(CircleShape)
+                .background(Color.Black),
+            contentAlignment = Alignment.Center
+        ) {
+            if (swallowedUids.isNotEmpty()) {
+                Text(
+                    text = swallowedUids.size.toString(),
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+
+        Text(
+            text = "Swipe a card up into the island  ·  Tap to focus",
+            color = textColor.copy(alpha = 0.5f),
+            fontSize = 12.sp,
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 52.dp)
+        )
+
+        // ---------------- CARDS ----------------
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(top = 80.dp, bottom = 130.dp)
+                .onGloballyPositioned {
+                    areaCenterY = it.positionInRoot().y + it.size.height / 2f
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            val travelPx = (areaCenterY - islandCenterY).coerceAtLeast(300f)
+            when {
+                users.isEmpty() -> Text(
+                    "No friends yet",
+                    color = textColor.copy(alpha = 0.6f),
+                    fontSize = 16.sp
+                )
+                visible.isEmpty() -> IslandAllClear(
+                    onBringBack = { swallowedUids.clear() }
+                )
+                stackMode -> IslandStackLayout(
+                    users = visible,
+                    focusedUid = focusedUid,
+                    travelPx = travelPx,
+                    onFocus = { focusedUid = it },
+                    onLongPress = onUserLongPress,
+                    onSwallowed = onSwallowed
+                )
+                else -> IslandCarouselLayout(
+                    users = visible,
+                    focusedUid = focusedUid,
+                    travelPx = travelPx,
+                    onFocus = { focusedUid = it },
+                    onLongPress = onUserLongPress,
+                    onSwallowed = onSwallowed
+                )
+            }
+        }
+
+        // ---------------- BOTTOM PANEL ----------------
+        val focusedUser = visible.firstOrNull { it.uid == focusedUid }
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            if (focusedUser != null) {
+                Text(
+                    text = focusedUser.name,
+                    color = textColor,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 32.dp)
+                )
+                Text(
+                    text = if (focusedUser.status == "Online") "Online"
+                    else "Last seen ${formatLastSeen(focusedUser.lastSeen)}",
+                    color = textColor.copy(alpha = 0.55f),
+                    fontSize = 13.sp
+                )
+                Spacer(Modifier.height(12.dp))
+                Button(onClick = { onUserClick(focusedUser) }) {
+                    Text("Message", fontWeight = FontWeight.SemiBold)
+                }
+            } else if (visible.isNotEmpty()) {
+                IslandModeToggle(stackMode = stackMode, onChange = { stackMode = it })
+            }
+        }
+    }
+}
+
+// ---------------- CAROUSEL (3D tilt, scale and fade by distance from centre) ----------------
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun IslandCarouselLayout(
+    users: List<SnapUser>,
+    focusedUid: String?,
+    travelPx: Float,
+    onFocus: (String?) -> Unit,
+    onLongPress: (SnapUser) -> Unit,
+    onSwallowed: (SnapUser) -> Unit
+) {
+    val cardW = 250.dp
+    val cardH = 350.dp
+    val screenW = LocalConfiguration.current.screenWidthDp.dp
+    val sidePad = ((screenW - cardW) / 2).coerceAtLeast(0.dp)
+    val usersState by rememberUpdatedState(users)
+    val pagerState = rememberPagerState(pageCount = { usersState.size })
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current.density
+
+    HorizontalPager(
+        state = pagerState,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(cardH + 60.dp),
+        contentPadding = PaddingValues(horizontal = sidePad),
+        pageSize = PageSize.Fixed(cardW),
+        pageSpacing = 6.dp,
+        userScrollEnabled = focusedUid == null,
+        key = { index -> usersState.getOrNull(index)?.uid ?: index }
+    ) { page ->
+        val user = usersState.getOrNull(page) ?: return@HorizontalPager
+        val distance = abs((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction)
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(-distance),
+            contentAlignment = Alignment.Center
+        ) {
+            IslandCard(
+                user = user,
+                focused = focusedUid == user.uid,
+                width = cardW,
+                height = cardH,
+                travelPx = travelPx,
+                canDrag = true,
+                modifier = Modifier.graphicsLayer {
+                    val o = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
+                    val a = abs(o).coerceAtMost(2f)
+                    // If the tilt looks mirrored on your phone, change 30f to -30f.
+                    rotationY = o * 30f
+                    val s = 1f - 0.13f * a
+                    scaleX = s
+                    scaleY = s
+                    alpha = (1f - 0.4f * a).coerceAtLeast(0.2f)
+                    translationX = o * 22.dp.toPx()
+                    cameraDistance = 14f * density
+                },
+                onTap = {
+                    if (page == pagerState.currentPage) {
+                        onFocus(if (focusedUid == user.uid) null else user.uid)
+                    } else {
+                        scope.launch { pagerState.animateScrollToPage(page) }
+                    }
+                },
+                onLongPress = { onLongPress(user) },
+                onSwallowed = { onSwallowed(user) }
+            )
+        }
+    }
+}
+
+// ---------------- STACK (deck of cards, only the top one swipes into the island) ----------------
+@Composable
+private fun IslandStackLayout(
+    users: List<SnapUser>,
+    focusedUid: String?,
+    travelPx: Float,
+    onFocus: (String?) -> Unit,
+    onLongPress: (SnapUser) -> Unit,
+    onSwallowed: (SnapUser) -> Unit
+) {
+    val cardW = 270.dp
+    val cardH = 370.dp
+    val top = users.take(4)
+
+    Box(
+        modifier = Modifier.size(cardW + 40.dp, cardH + 60.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        top.asReversed().forEach { user ->
+            key(user.uid) {
+                val depth = top.indexOf(user)
+                val s by animateFloatAsState(1f - 0.07f * depth, spring(0.8f, 320f), label = "stackScale")
+                val y by animateDpAsState((depth * 24).dp, spring(0.8f, 320f), label = "stackY")
+                val rot by animateFloatAsState(
+                    if (depth == 0) 0f else if (depth % 2 == 1) -3f else 3f,
+                    spring(0.8f, 320f), label = "stackRot"
+                )
+                val shade by animateFloatAsState(0.22f * depth, spring(0.8f, 320f), label = "stackShade")
+
+                IslandCard(
+                    user = user,
+                    focused = focusedUid == user.uid,
+                    width = cardW,
+                    height = cardH,
+                    travelPx = travelPx,
+                    canDrag = depth == 0,
+                    shade = shade,
+                    modifier = Modifier.graphicsLayer {
+                        scaleX = s
+                        scaleY = s
+                        translationY = y.toPx()
+                        rotationZ = rot
+                    },
+                    onTap = {
+                        if (depth == 0) onFocus(if (focusedUid == user.uid) null else user.uid)
+                    },
+                    onLongPress = { if (depth == 0) onLongPress(user) },
+                    onSwallowed = { onSwallowed(user) }
+                )
+            }
+        }
+    }
+}
+
+// ---------------- ONE CARD (profile image + drag-up-into-island gesture) ----------------
+@Composable
+private fun IslandCard(
+    user: SnapUser,
+    focused: Boolean,
+    width: Dp,
+    height: Dp,
+    travelPx: Float,
+    canDrag: Boolean,
+    onTap: () -> Unit,
+    onLongPress: () -> Unit,
+    onSwallowed: () -> Unit,
+    modifier: Modifier = Modifier,
+    shade: Float = 0f
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val dragY = remember { Animatable(0f) }
+    val focusScale by animateFloatAsState(
+        targetValue = if (focused) 1.08f else 1f,
+        animationSpec = spring(dampingRatio = 0.7f, stiffness = 300f),
+        label = "focusScale"
+    )
+    val cardShape = RoundedCornerShape(34.dp)
+    val accent = remember(user.uid) { accentFor(user.uid) }
+    val request = remember(user.imageName) { islandImageRequest(context, user.imageName) }
+    val currentOnTap by rememberUpdatedState(onTap)
+    val currentOnLongPress by rememberUpdatedState(onLongPress)
+    val currentOnSwallowed by rememberUpdatedState(onSwallowed)
+
+    Box(
+        modifier = modifier
+            .size(width, height)
+            .graphicsLayer {
+                // p: 0 = resting, 1 = inside the island
+                val p = (-dragY.value / travelPx).coerceIn(0f, 1f)
+                val s = (1f - 0.82f * p) * focusScale
+                scaleX = s * (1f - 0.12f * p)        // slight squeeze = "gooey" feel
+                scaleY = s
+                translationY = dragY.value
+                alpha = 1f - ((p - 0.75f) / 0.25f).coerceIn(0f, 1f)
+                shadowElevation = 24.dp.toPx()
+                ambientShadowColor = accent
+                spotShadowColor = accent
+                this.shape = cardShape
+                clip = false
+            }
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onTap = { currentOnTap() },
+                    onLongPress = { currentOnLongPress() }
+                )
+            }
+            .pointerInput(canDrag, travelPx) {
+                if (canDrag) {
+                    detectVerticalDragGestures(
+                        onDragEnd = {
+                            scope.launch {
+                                if (dragY.value < -travelPx * 0.3f) {
+                                    dragY.animateTo(-travelPx, tween(220, easing = FastOutLinearInEasing))
+                                    currentOnSwallowed()
+                                } else {
+                                    dragY.animateTo(0f, spring(dampingRatio = 0.65f, stiffness = 380f))
+                                }
+                            }
+                        },
+                        onDragCancel = {
+                            scope.launch { dragY.animateTo(0f, spring(dampingRatio = 0.65f, stiffness = 380f)) }
+                        },
+                        onVerticalDrag = { change, amount ->
+                            change.consume()
+                            scope.launch {
+                                val delta = if (dragY.value >= 0f && amount > 0f) amount * 0.35f else amount
+                                dragY.snapTo((dragY.value + delta).coerceAtMost(90f))
+                            }
+                        }
+                    )
+                }
+            }
+            .clip(cardShape)
+            .background(Color(0xFF1C1C21))
+            .border(
+                1.dp,
+                Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.35f), Color.White.copy(alpha = 0.05f))),
+                cardShape
+            )
+    ) {
+        AsyncImage(
+            model = request,
+            contentDescription = user.name,
+            modifier = Modifier.fillMaxSize(),
+            contentScale = ContentScale.Crop,
+            error = painterResource(R.drawable.logo)
+        )
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0.5f to Color.Transparent,
+                        1f to Color.Black.copy(alpha = 0.8f)
+                    )
+                )
+        )
+
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(horizontal = 20.dp, vertical = 18.dp)
+        ) {
+            Text(
+                text = user.name,
+                color = Color.White,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (user.lastMessage.isNotEmpty()) {
+                Text(
+                    text = user.lastMessage,
+                    color = Color.White.copy(alpha = 0.7f),
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(if (user.status == "Online") Color(0xFF34C759) else accent)
+                )
+                Text(
+                    text = (if (user.status == "Online") "Online" else "Offline") +
+                            (if (user.isPinned) "  ·  Pinned" else ""),
+                    color = Color.White.copy(alpha = 0.75f),
+                    fontSize = 12.sp
+                )
+            }
+        }
+
+        if (shade > 0.001f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = shade.coerceIn(0f, 0.8f)))
+            )
+        }
+    }
+}
+
+@Composable
+private fun IslandAllClear(onBringBack: () -> Unit) {
+    val textColor = MaterialTheme.colorScheme.onSurface
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text("All clear", color = textColor, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "Everyone is tucked into the island.",
+            color = textColor.copy(alpha = 0.55f),
+            fontSize = 14.sp
+        )
+        Spacer(Modifier.height(20.dp))
+        Button(onClick = onBringBack) { Text("Bring them back", fontWeight = FontWeight.SemiBold) }
+    }
+}
+
+@Composable
+private fun IslandModeToggle(stackMode: Boolean, onChange: (Boolean) -> Unit) {
+    val onSurface = MaterialTheme.colorScheme.onSurface
+    val surface = MaterialTheme.colorScheme.surface
+    Row(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(onSurface.copy(alpha = 0.10f))
+            .padding(4.dp)
+    ) {
+        listOf("Carousel" to false, "Stack" to true).forEach { (label, mode) ->
+            val selected = stackMode == mode
+            Text(
+                text = label,
+                color = if (selected) surface else onSurface.copy(alpha = 0.7f),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(if (selected) onSurface else Color.Transparent)
+                    .clickable { onChange(mode) }
+                    .padding(horizontal = 18.dp, vertical = 8.dp)
+            )
         }
     }
 }
