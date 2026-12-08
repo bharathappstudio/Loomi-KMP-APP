@@ -423,7 +423,7 @@ private fun rememberStoryBitmap(story: Story): ImageBitmap? {
     return state.value
 }
 
-/** The bottom sheet. Every user with a story = one card. */
+/** Story bottom sheet: transparent scrim (no screen dim), sitting at the bottom of the screen. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StoryBottomSheet(
@@ -433,13 +433,13 @@ fun StoryBottomSheet(
     val config = LocalConfiguration.current
     val byWidth = config.screenWidthDp - 88
     val byHeight = ((config.screenHeightDp - 350) / 1.42f).toInt()
-    val sleeve = minOf(240, byWidth, byHeight).coerceAtLeast(160).dp
+    val sleeve = minOf(220, byWidth, byHeight).coerceAtLeast(160).dp
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(), // Default normal height behavior
+        sheetState = rememberModalBottomSheetState(),
         containerColor = Color(0xFFFFF6DE),
-        scrimColor = Color.Black.copy(alpha = 0.32f),
+        scrimColor = Color.Transparent, // No screen dimming/blur
         dragHandle = {
             Box(
                 modifier = Modifier
@@ -454,7 +454,7 @@ fun StoryBottomSheet(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 8.dp, bottom = 32.dp),
+                .padding(top = 4.dp, bottom = 28.dp),
             contentAlignment = Alignment.Center
         ) {
             if (stories.isEmpty()) {

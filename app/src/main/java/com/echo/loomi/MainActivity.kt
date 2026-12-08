@@ -457,11 +457,11 @@ fun MainContent(
     val scope = rememberCoroutineScope()
     var isRefreshing by remember { mutableStateOf(false) }
 
-    BackHandler(enabled = isNavOpen || isSearchVisible || isStoriesVisible || selectedStoryForSheet != null || longPressedUser != null) {
+    BackHandler(enabled = selectedStoryForSheet != null || isNavOpen || isSearchVisible || isStoriesVisible || longPressedUser != null) {
         when {
-            isNavOpen -> isNavOpen = false
-            longPressedUser != null -> userMenuOpen = false
             selectedStoryForSheet != null -> selectedStoryForSheet = null
+            longPressedUser != null -> userMenuOpen = false
+            isNavOpen -> isNavOpen = false
             isSearchVisible -> isSearchVisible = false
             isStoriesVisible -> isStoriesVisible = false
         }
@@ -1195,19 +1195,39 @@ fun MainContent(
             }
 
             if (selectedStoryForSheet != null && isStoryReadyToShow) {
-                Box(modifier = Modifier.fillMaxSize().zIndex(10f), contentAlignment = Alignment.TopCenter) {
+                BackHandler(enabled = true) {
+                    selectedStoryForSheet = null
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .zIndex(100f)
+                        .clickable { selectedStoryForSheet = null }
+                ) {
                     Image(
                         painter = painterResource(id = R.drawable.share_musik),
                         contentDescription = "Like",
-                        modifier = Modifier.size(350.dp).padding(top = 90.dp),
+                        modifier = Modifier
+                            .size(320.dp)
+                            .padding(top = 70.dp)
+                            .align(Alignment.TopCenter),
                         contentScale = ContentScale.Fit
                     )
-                }
 
-                StoryBottomSheet(
-                    stories = storiesList,
-                    onDismiss = { selectedStoryForSheet = null }
-                )
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .padding(bottom = 16.dp)
+                            .clickable(enabled = false, onClick = {})
+                    ) {
+                        StoryCrate(
+                            stories = storiesList,
+                            sleeveSize = 220.dp
+                        )
+                    }
+                }
             }
 
             if (longPressedUser != null) {
