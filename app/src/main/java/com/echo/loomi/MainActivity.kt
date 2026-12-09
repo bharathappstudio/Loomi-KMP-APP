@@ -116,6 +116,7 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.util.lerp
 import android.graphics.Bitmap
+import coil.imageLoader
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -1029,122 +1030,26 @@ fun MainContent(
                         }
                     }
                 ) { padding ->
-                    Box(modifier = Modifier.padding(padding).fillMaxSize()) {
-                        LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(bottom = 120.dp)
-                        ) {
-                            // Stories Row at the Top
-                            item {
-                                AnimatedVisibility(
-                                    visible = isStoriesVisible,
-                                    enter = fadeIn(animationSpec = tween(300)) + expandVertically(),
-                                    exit = fadeOut(animationSpec = tween(300)) + shrinkVertically()
-                                ) {
-                                    Column {
-                                        if (storiesList.isNotEmpty()) {
-                                            LazyRow(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(vertical = 12.dp),
-                                                contentPadding = PaddingValues(horizontal = 16.dp),
-                                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                            ) {
-                                                items(storiesList, key = { it.id }) { story ->
-                                                    Column(
-                                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                                        modifier = Modifier.clickable {
-                                                            selectedStoryForSheet = story
-                                                        }
-                                                    ) {
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .size(68.dp)
-                                                                .clip(CircleShape)
-                                                                .border(
-                                                                    2.dp,
-                                                                    Color(0xFF81C995),
-                                                                    CircleShape
-                                                                )
-                                                                .padding(3.dp)
-                                                                .clip(CircleShape)
-                                                                .background(
-                                                                    Color.Gray.copy(
-                                                                        alpha = 0.1f
-                                                                    )
-                                                                )
-                                                        ) {
-                                                            val storyBitmap = remember(story.image) {
-                                                                try {
-                                                                    val imageBytes = Base64.decode(story.image, Base64.DEFAULT)
-                                                                    BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size)
-                                                                } catch (e: Throwable) {
-                                                                    null
-                                                                }
-                                                            }
-                                                            if (storyBitmap != null) {
-                                                                Image(
-                                                                    bitmap = storyBitmap.asImageBitmap(),
-                                                                    contentDescription = null,
-                                                                    modifier = Modifier.fillMaxSize(),
-                                                                    contentScale = ContentScale.Crop
-                                                                )
-                                                            } else if (story.userProfileImage.isNotEmpty()) {
-                                                                AsyncImage(
-                                                                    model = story.userProfileImage,
-                                                                    contentDescription = null,
-                                                                    modifier = Modifier.fillMaxSize(),
-                                                                    contentScale = ContentScale.Crop
-                                                                )
-                                                            }
-                                                        }
-                                                        Spacer(modifier = Modifier.height(4.dp))
-                                                        Text(
-                                                            text = story.userName.split(" ")
-                                                                .firstOrNull() ?: "",
-                                                            fontSize = 11.sp,
-                                                            fontWeight = FontWeight.Medium,
-                                                            color = MaterialTheme.colorScheme.onSurface.copy(
-                                                                alpha = 0.7f
-                                                            )
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                            HorizontalDivider(
-                                                modifier = Modifier.fillMaxWidth()
-                                                    .padding(horizontal = 16.dp),
-                                                thickness = 1.dp,
-                                                color = if (isDark) Color.White.copy(alpha = 0.15f) else MaterialTheme.colorScheme.onSurface.copy(
-                                                    alpha = 0.08f
-                                                )
-                                            )
-                                        }
+                    // Fullscreen photos only. The slider fills the whole screen (behind the top bar),
+                    // the top bar and the glass nav bar are drawn on top of it.
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        Scroll3DUsersSlider(
+                            users = filteredUsersList.value,
+                            onUserClick = { user ->
+                                val intent =
+                                    Intent(context, MessageActivity::class.java).apply {
+                                        putExtra("receiverUid", user.uid)
+                                        putExtra("receiverName", user.name)
+                                        putExtra("receiverImage", user.imageName)
                                     }
-                                }
-                            }
-
-                            // Scroll 3D slider with your users' profile photos (replaces the old chat list)
-                            item(key = "scroll3d_users") {
-                                Scroll3DUsersSlider(
-                                    users = filteredUsersList.value,
-                                    onUserClick = { user ->
-                                        val intent =
-                                            Intent(context, MessageActivity::class.java).apply {
-                                                putExtra("receiverUid", user.uid)
-                                                putExtra("receiverName", user.name)
-                                                putExtra("receiverImage", user.imageName)
-                                            }
-                                        context.startActivity(intent)
-                                    },
-                                    onUserLongPress = { user ->
-                                        longPressedUser = user
-                                        userMenuOpen = true
-                                    },
-                                    modifier = Modifier.fillParentMaxHeight(0.92f)
-                                )
-                            }
-                        }
+                                context.startActivity(intent)
+                            },
+                            onUserLongPress = { user ->
+                                longPressedUser = user
+                                userMenuOpen = true
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
                     }
                 }
 
@@ -2014,71 +1919,32 @@ fun UserActionOverlay(
 }
 
 // =====================================================================================
-//  SCROLL 3D USER SLIDER  (Compose port of the Framer "Scroll3DSlider")
-//
-//   - Your users' profile photos in an infinite loop (scroll forever, it wraps around).
-//   - Drag + fling with momentum, smooth follow, snap-to-slide, optional autoplay.
-//   - 5 effects: Distortion (bend while scrolling), Carousel, Coverflow, Cube, Cards.
-//   - Vertical or Horizontal direction.
-//   - Photos are decoded up to 4K (3840px) and drawn with high filter quality.
-//   - Auto dark / light theme from the phone's system theme.
-//   - Tap a side card = scroll to it.  Tap the centre card (or the name) = open chat.
-//   - Long-press a card = your existing Pin / Block / Report menu.
+//  FULLSCREEN 3D USER PHOTO SLIDER
+//   - Only photos: no text, no buttons, no boxes (top bar + nav bar stay on top).
+//   - Vertical, manual scroll, snaps to the nearest photo, distortion bend while scrolling.
+//   - Infinite loop. Photos decoded up to 4K, high filter quality.
+//   - Auto dark / light from the system theme (only visible in the thin gap between photos).
+//   - Tap = open chat, tap the edge of the next photo = scroll to it, long-press = your menu.
 // =====================================================================================
-
-private enum class SliderEffect(val label: String) {
-    Distortion("Distortion"), Carousel("Carousel"), Coverflow("Coverflow"), Cube("Cube"), Cards("Cards")
-}
 
 private const val SLIDER_CAM_Z = 5f
 private const val SLIDER_FOV_UNITS = 4.142f      // visible height in world units (camera z=5, fov 45)
-private const val SLIDER_ASPECT = 1.0f           // card width / height
-private const val SLIDER_MIN_H = 1.0f
-private const val SLIDER_MAX_H = 1.5f
-private const val SLIDER_GAP = 0.08f
-private const val SLIDER_DISTORTION = 2.5f
-private const val SLIDER_ROTATION = 45f
-private const val SLIDER_DEPTH = 2f
-private const val SLIDER_TILT_SIGN = 1f          // if the 3D tilt looks mirrored, change to -1f
+private const val SLIDER_DISTORTION = 2.2f
 private const val SLIDER_MAX_IMAGE_PX = 3840     // 4K
+private const val SLIDER_GAP_DP = 12f
+private const val SLIDER_MIN_SLIDES = 4
 
 private fun sliderWrap(value: Float, range: Float): Float = ((value % range) + range) % range
 
-private fun sliderRandom(i: Int): Float =
-    (((i.toLong() * 2654435761L) and 0xFFFFFFFFL).toDouble() / 4294967296.0).toFloat()
-
-/** Position (world units) of a slide relative to the centre. Wraps around = infinite loop. */
-private fun sliderPos(offset: Float, scroll: Float, loop: Float): Float {
-    val p = -(offset - sliderWrap(scroll, loop))
+/** Position (world units) of slide [index] from the screen centre. Wraps = infinite loop. */
+private fun sliderPos(index: Int, step: Float, scroll: Float, loop: Float): Float {
+    val p = -(index * step - sliderWrap(scroll, loop))
     return sliderWrap(p + loop / 2f, loop) - loop / 2f
 }
 
-private class SliderGeo(
-    val n: Int,
-    val heights: FloatArray,
-    val sizes: FloatArray,
-    val offsets: FloatArray,
-    val loop: Float
-)
-
-private fun buildSliderGeo(n: Int, horizontal: Boolean): SliderGeo {
-    if (n == 0) return SliderGeo(0, FloatArray(0), FloatArray(0), FloatArray(0), 1f)
-    val heights = FloatArray(n) { SLIDER_MIN_H + sliderRandom(it) * (SLIDER_MAX_H - SLIDER_MIN_H) }
-    val sizes = FloatArray(n) { if (horizontal) heights[it] * SLIDER_ASPECT else heights[it] }
-    val offsets = FloatArray(n)
-    var stack = 0f
-    for (i in 0 until n) {
-        if (i == 0) {
-            offsets[0] = 0f
-            stack = sizes[0] / 2f
-        } else {
-            stack += SLIDER_GAP + sizes[i] / 2f
-            offsets[i] = stack
-            stack += sizes[i] / 2f
-        }
-    }
-    return SliderGeo(n, heights, sizes, offsets, stack + SLIDER_GAP + sizes[0] / 2f)
-}
+/** Distance to the nearest photo (so it can snap). */
+private fun sliderSnapDelta(target: Float, step: Float): Float =
+    -(sliderWrap(target + step / 2f, step) - step / 2f)
 
 private class SliderPhysics {
     var target = 0f
@@ -2091,7 +1957,7 @@ private class SliderPhysics {
     var direction = 0f
     var directionTarget = 0f
     var velocityPeak = 0f
-    var autoplayIdle = 0f
+    var active = 0
     val velHistory = FloatArray(5)
     val wake = Channel<Unit>(Channel.CONFLATED)
 
@@ -2101,19 +1967,13 @@ private class SliderPhysics {
     fun holdScrolling(ms: Long) { scrollingUntil = System.nanoTime() + ms * 1_000_000L }
 }
 
-private fun sliderNearestDelta(target: Float, geo: SliderGeo): Float {
-    val wrapped = sliderWrap(target, geo.loop)
-    var best = Float.MAX_VALUE
-    for (i in 0 until geo.n) {
-        var d = geo.offsets[i] - wrapped
-        if (d > geo.loop / 2f) d -= geo.loop
-        if (d < -geo.loop / 2f) d += geo.loop
-        if (abs(d) < abs(best)) best = d
-    }
-    return if (best == Float.MAX_VALUE) 0f else best
-}
-
-private fun sliderImageRequest(context: android.content.Context, imageName: String): ImageRequest {
+/**
+ * Same request everywhere (preload + display) with a FIXED cache key.
+ * Base64 photos have no automatic cache key in Coil, so before this they were decoded
+ * again every time a card came back on screen. That was the flicker.
+ */
+private fun sliderImageRequest(context: android.content.Context, user: SnapUser): ImageRequest {
+    val imageName = user.imageName
     val data: Any = when {
         imageName.startsWith("data:image") -> try {
             Base64.decode(imageName.substringAfter("base64,"), Base64.DEFAULT)
@@ -2124,12 +1984,14 @@ private fun sliderImageRequest(context: android.content.Context, imageName: Stri
         imageName.isNotEmpty() -> "file:///android_asset/$imageName"
         else -> R.drawable.logo
     }
+    val key = "slider_${user.uid}_${imageName.hashCode()}"
     return ImageRequest.Builder(context)
         .data(data)
+        .memoryCacheKey(key)
         .size(SLIDER_MAX_IMAGE_PX, SLIDER_MAX_IMAGE_PX)   // up to 4K, never upscaled
         .precision(Precision.INEXACT)
         .bitmapConfig(Bitmap.Config.ARGB_8888)
-        .crossfade(450)
+        .crossfade(220)                                   // only on first load, skipped for cached images
         .build()
 }
 
@@ -2140,56 +2002,65 @@ fun Scroll3DUsersSlider(
     onUserLongPress: (SnapUser) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    // ---- auto theme (follows the phone's dark / light setting) ----
     val isDark = isSystemInDarkTheme()
-    val bg = if (isDark) Color(0xFF141414) else Color(0xFFF2F2F5)
-    val fg = if (isDark) Color.White else Color(0xFF111114)
+    val bg = if (isDark) Color(0xFF0B0B0D) else Color(0xFFF2F2F5)
+    val context = LocalContext.current
+    val density = LocalDensity.current
 
-    var effect by remember { mutableStateOf(SliderEffect.Distortion) }
-    var horizontal by remember { mutableStateOf(false) }
-    var autoplay by remember { mutableStateOf(false) }
-    var snapOn by remember { mutableStateOf(true) }
     var viewSize by remember { mutableStateOf(IntSize.Zero) }
-    var activeIndex by remember { mutableStateOf(0) }
 
-    // Few users? repeat them so the loop is always longer than the screen.
-    val slides = remember(users) {
-        if (users.isEmpty()) emptyList()
+    // Keep the photo order stable (online / pin changes from Firebase must not reshuffle photos).
+    val orderRef = remember { mutableListOf<String>() }
+    val currentUids = users.map { it.uid }
+    orderRef.retainAll(currentUids.toSet())
+    currentUids.forEach { if (it !in orderRef) orderRef.add(it) }
+    val byUid = users.associateBy { it.uid }
+    val stable = orderRef.mapNotNull { byUid[it] }
+
+    // Few users? repeat them so the infinite loop always looks right.
+    val slides = remember(stable) {
+        if (stable.isEmpty()) emptyList()
         else {
-            val reps = ceil(6f / users.size).toInt().coerceAtLeast(1)
-            List(users.size * reps) { users[it % users.size] }
+            val reps = ceil(SLIDER_MIN_SLIDES.toFloat() / stable.size).toInt().coerceAtLeast(1)
+            List(stable.size * reps) { stable[it % stable.size] }
         }
     }
     val n = slides.size
-    val geo = remember(n, horizontal) { buildSliderGeo(n, horizontal) }
+    val step = SLIDER_FOV_UNITS
+    val loop = step * max(n, 1)
+    val unitPx = if (viewSize.height > 0) viewSize.height / SLIDER_FOV_UNITS else 0f
+    val gapPx = with(density) { SLIDER_GAP_DP.dp.toPx() }
+
     val physics = remember { SliderPhysics() }
     val scrollPos = remember { mutableStateOf(0f) }
     val distortion = remember { mutableStateOf(0f) }
-    val unitPx = if (viewSize.height > 0) viewSize.height / SLIDER_FOV_UNITS else 0f
 
-    // Only compose the slides that are near the screen (smooth even with hundreds of users).
-    val visible by remember(geo, viewSize, horizontal, unitPx) {
+    // Warm the cache for every user so photos are already decoded before they scroll in.
+    LaunchedEffect(stable) {
+        val loader = context.imageLoader
+        stable.take(40).forEach { loader.enqueue(sliderImageRequest(context, it)) }
+    }
+
+    // Only the photo on screen + its neighbours are composed.
+    val visible by remember(n, viewSize) {
         derivedStateOf {
-            if (unitPx <= 0f) emptyList()
+            if (unitPx <= 0f || n == 0) emptyList<Int>()
             else {
                 val s = scrollPos.value
-                val half = ((if (horizontal) viewSize.width else viewSize.height) / unitPx) / 2f + 1.4f
-                (0 until geo.n).filter { abs(sliderPos(geo.offsets[it], s, geo.loop)) < half + geo.sizes[it] / 2f }
+                (0 until n).filter { abs(sliderPos(it, step, s, loop)) < step * 1.15f }
             }
         }
     }
 
-    // ---------------- physics loop (runs only while something is moving) ----------------
-    LaunchedEffect(geo, snapOn, autoplay) {
-        if (geo.n == 0) return@LaunchedEffect
+    // ---------------- physics loop (sleeps when nothing moves) ----------------
+    LaunchedEffect(n, unitPx > 0f) {
+        if (n == 0) return@LaunchedEffect
         val p = physics
         var last = 0L
         while (true) {
-            val nowCheck = System.nanoTime()
-            val idle = !autoplay && !p.isScrolling(nowCheck) && abs(p.momentum) < 0.001f &&
+            val idle = !p.isScrolling(System.nanoTime()) && abs(p.momentum) < 0.001f &&
                     abs(p.target - p.pos) < 0.0005f && p.distortionAmount < 0.002f &&
-                    p.distortionTarget < 0.002f &&
-                    (!snapOn || abs(sliderNearestDelta(p.target, geo)) <= 0.001f)
+                    p.distortionTarget < 0.002f && abs(sliderSnapDelta(p.target, step)) <= 0.001f
             if (idle) {
                 p.wake.receive()
                 last = 0L
@@ -2199,37 +2070,31 @@ fun Scroll3DUsersSlider(
                 val dt = if (last == 0L) 0.016f else ((nanos - last) / 1_000_000_000f).coerceIn(0.001f, 0.1f)
                 last = nanos
                 val f = dt * 60f
-                val now = System.nanoTime()
-                val scrolling = p.isScrolling(now)
+                val scrolling = p.isScrolling(System.nanoTime())
                 val prev = p.pos
 
+                // fling momentum
                 if (!p.dragging && scrolling) {
                     p.target += p.momentum * f
                     p.momentum *= 0.95f.pow(f)
                     if (abs(p.momentum) < 0.001f) p.momentum = 0f
                 }
-
-                if (snapOn && !scrolling && abs(p.momentum) < 0.001f) {
-                    val best = sliderNearestDelta(p.target, geo)
-                    if (abs(best) > 0.001f) p.target += best * (1f - 0.93f.pow(f))
+                // snap to nearest photo when the finger is up
+                if (!scrolling && abs(p.momentum) < 0.001f) {
+                    val d = sliderSnapDelta(p.target, step)
+                    if (abs(d) > 0.001f) p.target += d * (1f - 0.90f.pow(f))
                 }
+                // follow quickly while the finger is down, smoothly otherwise
+                val follow = if (p.dragging) 0.40f else 0.12f
+                p.pos += (p.target - p.pos) * (1f - (1f - follow).pow(f))
 
-                if (autoplay && !scrolling) {
-                    p.autoplayIdle += dt
-                    if (p.autoplayIdle > 0.8f) p.target += 0.35f * dt
-                } else {
-                    p.autoplayIdle = 0f
-                }
-
-                p.pos += (p.target - p.pos) * (1f - 0.90f.pow(f))
-
-                if (abs(p.pos) > geo.loop * 1000f) {
-                    val off = floor(p.pos / geo.loop) * geo.loop
+                if (abs(p.pos) > loop * 1000f) {
+                    val off = floor(p.pos / loop) * loop
                     p.pos -= off
                     p.target -= off
                 }
 
-                // ---- distortion amount (same logic as the Framer version) ----
+                // distortion amount (same idea as the Framer version)
                 val frameDelta = p.pos - prev
                 if (abs(frameDelta) > 0.00001f) p.directionTarget = if (frameDelta > 0f) 1f else -1f
                 p.direction += (p.directionTarget - p.direction) * 0.08f * f
@@ -2249,30 +2114,25 @@ fun Scroll3DUsersSlider(
 
                 var closest = 0
                 var closestDist = Float.MAX_VALUE
-                for (i in 0 until geo.n) {
-                    val d = abs(sliderPos(geo.offsets[i], p.pos, geo.loop))
+                for (i in 0 until n) {
+                    val d = abs(sliderPos(i, step, p.pos, loop))
                     if (d < closestDist) { closestDist = d; closest = i }
                 }
-                if (closest != activeIndex) activeIndex = closest
+                p.active = closest
                 Unit
             }
         }
     }
 
-    // ---------------- input helpers ----------------
+    // ---------------- input ----------------
     fun hit(off: Offset): Int? {
-        val cx = viewSize.width / 2f
         val cy = viewSize.height / 2f
+        val half = (viewSize.height - gapPx) / 2f
         var best: Int? = null
         var bestD = Float.MAX_VALUE
         for (i in visible) {
-            val pos = sliderPos(geo.offsets[i], scrollPos.value, geo.loop)
-            val along = -pos * unitPx
-            val wPx = geo.heights[i] * SLIDER_ASPECT * unitPx
-            val hPx = geo.heights[i] * unitPx
-            val dx = off.x - (cx + if (horizontal) along else 0f)
-            val dy = off.y - (cy + if (horizontal) 0f else along)
-            if (abs(dx) <= wPx / 2f && abs(dy) <= hPx / 2f && abs(pos) < bestD) {
+            val pos = sliderPos(i, step, scrollPos.value, loop)
+            if (abs(off.y - (cy - pos * unitPx)) <= half && abs(pos) < bestD) {
                 bestD = abs(pos)
                 best = i
             }
@@ -2282,34 +2142,32 @@ fun Scroll3DUsersSlider(
 
     fun scrollToSlide(index: Int) {
         val p = physics
-        var d = geo.offsets[index] - sliderWrap(p.target, geo.loop)
-        if (d > geo.loop / 2f) d -= geo.loop
-        if (d < -geo.loop / 2f) d += geo.loop
-        p.burst(min(1f, abs(d) * 0.4f))
+        var d = index * step - sliderWrap(p.target, loop)
+        if (d > loop / 2f) d -= loop
+        if (d < -loop / 2f) d += loop
+        p.burst(min(1f, abs(d) * 0.3f))
         p.target += d
-        p.holdScrolling(600)
+        p.holdScrolling(700)
         p.poke()
     }
 
     Box(
         modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 8.dp)
-            .clip(RoundedCornerShape(28.dp))
+            .fillMaxSize()
             .background(bg)
             .onSizeChanged { viewSize = it }
-            .pointerInput(geo, unitPx, horizontal, slides) {
+            .pointerInput(n, unitPx, slides) {
                 detectTapGestures(
                     onTap = { off ->
                         val i = hit(off)
                         if (i != null) {
-                            if (i == activeIndex) onUserClick(slides[i]) else scrollToSlide(i)
+                            if (i == physics.active) onUserClick(slides[i]) else scrollToSlide(i)
                         }
                     },
                     onLongPress = { off -> hit(off)?.let { onUserLongPress(slides[it]) } }
                 )
             }
-            .pointerInput(geo, unitPx, horizontal) {
+            .pointerInput(n, unitPx) {
                 val tracker = VelocityTracker()
                 detectDragGestures(
                     onDragStart = {
@@ -2321,51 +2179,45 @@ fun Scroll3DUsersSlider(
                     onDrag = { change, amount ->
                         change.consume()
                         tracker.addPosition(change.uptimeMillis, change.position)
-                        val d = if (horizontal) amount.x else amount.y
-                        physics.burst(abs(d) * 0.006f)
-                        physics.target -= d / unitPx * 1.3f
+                        physics.burst(abs(amount.y) * 0.004f)
+                        physics.target -= amount.y / unitPx
                         physics.poke()
                     },
                     onDragEnd = {
-                        val v = tracker.calculateVelocity()
-                        val vAxis = if (horizontal) v.x else v.y
+                        val vy = tracker.calculateVelocity().y
                         physics.dragging = false
-                        val m = (-vAxis / unitPx / 60f * 0.9f).coerceIn(-0.35f, 0.35f)
+                        val m = (-vy / unitPx / 60f * 0.9f).coerceIn(-0.22f, 0.22f)
                         if (abs(m) > 0.02f) {
                             physics.momentum = m
                             physics.burst(min(1f, abs(m) * 2f))
                             physics.holdScrolling(800)
                         } else {
-                            physics.holdScrolling(150)
+                            physics.holdScrolling(120)
                         }
                         physics.poke()
                     },
                     onDragCancel = {
                         physics.dragging = false
-                        physics.holdScrolling(150)
+                        physics.holdScrolling(120)
                         physics.poke()
                     }
                 )
             }
     ) {
-        if (n == 0) {
-            Text(
-                "No friends yet",
-                color = fg.copy(alpha = 0.6f),
-                fontSize = 16.sp,
-                modifier = Modifier.align(Alignment.Center)
-            )
-        } else if (unitPx > 0f) {
+        if (n > 0 && unitPx > 0f) {
+            val wPx = viewSize.width.toFloat()
+            val hPx = viewSize.height - gapPx
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 visible.forEach { i ->
                     key(i) {
                         SliderSlide(
                             user = slides[i],
                             index = i,
-                            geo = geo,
-                            horizontal = horizontal,
+                            step = step,
+                            loop = loop,
                             unitPx = unitPx,
-                            effect = effect,
+                            wPx = wPx,
+                            hPx = hPx,
                             scrollPos = scrollPos,
                             distortion = distortion
                         )
@@ -2373,153 +2225,53 @@ fun Scroll3DUsersSlider(
                 }
             }
         }
-
-        // ---------------- controls ----------------
-        Row(
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            SliderChip(if (horizontal) "↔ Horizontal" else "↕ Vertical", true, fg, bg) {
-                horizontal = !horizontal
-            }
-            SliderChip("Snap", snapOn, fg, bg) { snapOn = !snapOn; physics.poke() }
-            SliderChip("Auto", autoplay, fg, bg) { autoplay = !autoplay; physics.poke() }
-            SliderEffect.values().forEach { e ->
-                SliderChip(e.label, effect == e, fg, bg) { effect = e; physics.poke() }
-            }
-        }
-
-        // ---------------- overlay: name + counter ----------------
-        val activeUser = slides.getOrNull(activeIndex)
-        if (activeUser != null) {
-            val realIdx = activeIndex % users.size
-            Row(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(start = 20.dp, bottom = 100.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Text(
-                    text = activeUser.name + "  ↗",
-                    color = fg,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .widthIn(max = 220.dp)
-                        .clip(CircleShape)
-                        .background(bg.copy(alpha = 0.65f))
-                        .clickable { onUserClick(activeUser) }
-                        .padding(horizontal = 14.dp, vertical = 7.dp)
-                )
-                Text(
-                    text = String.format("%02d / %02d", realIdx + 1, users.size),
-                    color = fg.copy(alpha = 0.75f),
-                    fontSize = 14.sp,
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(bg.copy(alpha = 0.65f))
-                        .padding(horizontal = 12.dp, vertical = 7.dp)
-                )
-            }
-        }
     }
 }
 
-// ---------------- ONE SLIDE (profile photo, 3D effect, distortion bend) ----------------
+// ---------------- ONE FULLSCREEN PHOTO ----------------
 @Composable
 private fun SliderSlide(
     user: SnapUser,
     index: Int,
-    geo: SliderGeo,
-    horizontal: Boolean,
+    step: Float,
+    loop: Float,
     unitPx: Float,
-    effect: SliderEffect,
+    wPx: Float,
+    hPx: Float,
     scrollPos: State<Float>,
     distortion: State<Float>
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
-    val hUnits = geo.heights[index]
-    val wPx = hUnits * SLIDER_ASPECT * unitPx
-    val hPx = hUnits * unitPx
-    val request = remember(user.imageName) { sliderImageRequest(context, user.imageName) }
-    val shape = RoundedCornerShape(14.dp)
+    val request = remember(user.uid, user.imageName) { sliderImageRequest(context, user) }
+    val shape = RoundedCornerShape(28.dp)
 
     Box(
         modifier = Modifier
             .size(with(density) { wPx.toDp() }, with(density) { hPx.toDp() })
-            // nearest slide is drawn on top
+            // the photo nearest to the centre is always drawn on top
             .layout { measurable, constraints ->
                 val placeable = measurable.measure(constraints)
                 layout(placeable.width, placeable.height) {
-                    val pos = sliderPos(geo.offsets[index], scrollPos.value, geo.loop)
+                    val pos = sliderPos(index, step, scrollPos.value, loop)
                     placeable.place(0, 0, zIndex = -abs(pos))
                 }
             }
             .graphicsLayer {
-                val pos = sliderPos(geo.offsets[index], scrollPos.value, geo.loop)
-                val along = -pos * unitPx
-                val signed = if (horizontal) -pos else pos
-                var rot = 0f
-                var rotZ = 0f
-                var depth = 0f
-                when (effect) {
-                    SliderEffect.Carousel -> {
-                        val t = (signed / 2f).coerceIn(-1f, 1f)
-                        rot = t * SLIDER_ROTATION
-                        depth = abs(t) * SLIDER_DEPTH
-                    }
-                    SliderEffect.Coverflow -> {
-                        val t = (signed / 1.5f).coerceIn(-1f, 1f)
-                        rot = t * SLIDER_ROTATION
-                        depth = abs(t) * SLIDER_DEPTH * 0.5f
-                    }
-                    SliderEffect.Cube -> {
-                        val t = (signed / 1.5f).coerceIn(-1f, 1f)
-                        rot = t * 90f
-                        depth = abs(sin(t * PI.toFloat() / 2f)) * SLIDER_DEPTH
-                    }
-                    SliderEffect.Cards -> {
-                        val t = (signed / 2f).coerceIn(-1f, 1f)
-                        depth = abs(t) * SLIDER_DEPTH
-                        rot = t * SLIDER_ROTATION * 0.3f
-                        rotZ = (if (horizontal) -t else t) * SLIDER_ROTATION * 0.3f * 0.2f
-                    }
-                    SliderEffect.Distortion -> {}
-                }
-                // perspective: things that are further back look smaller and closer to the centre
-                val s = SLIDER_CAM_Z / (SLIDER_CAM_Z + depth)
-                if (horizontal) {
-                    translationX = along * s
-                    rotationY = rot * SLIDER_TILT_SIGN
-                } else {
-                    translationY = along * s
-                    rotationX = rot * SLIDER_TILT_SIGN
-                }
-                rotationZ = rotZ
-                scaleX = s
-                scaleY = s
-                cameraDistance = 12f * density.density
+                val pos = sliderPos(index, step, scrollPos.value, loop)
+                translationY = -pos * unitPx
             }
             .drawWithContent {
                 val strength = SLIDER_DISTORTION * distortion.value
-                if (effect != SliderEffect.Distortion || abs(strength) < 0.03f) {
+                if (abs(strength) < 0.004f) {
                     drawContent()
                 } else {
-                    // bend the photo in strips, like the vertex bend in the Three.js version
-                    val pos = sliderPos(geo.offsets[index], scrollPos.value, geo.loop)
-                    val total = if (horizontal) size.width else size.height
-                    val cross = if (horizontal) size.height else size.width
-                    val strips = 24
+                    // bend the photo in thin strips (same look as the vertex bend in Three.js)
+                    val pos = sliderPos(index, step, scrollPos.value, loop)
+                    val total = size.height
+                    val strips = 28
                     val stripLen = total / strips
-                    val crossEff = cross / unitPx * 0.18f
+                    val crossEff = size.width / unitPx * 0.18f
                     for (k in 0 until strips) {
                         val a = k * stripLen
                         val b = a + stripLen
@@ -2531,20 +2283,14 @@ private fun SliderSlide(
                         val z = bend * strength
                         val s = SLIDER_CAM_Z / (SLIDER_CAM_Z - z).coerceAtLeast(0.8f)
                         val shift = worldAlong * (s - 1f) * unitPx
-                        val pivot = if (horizontal) Offset(a + stripLen / 2f, size.height / 2f)
-                        else Offset(size.width / 2f, a + stripLen / 2f)
+                        val pivot = Offset(size.width / 2f, a + stripLen / 2f)
                         withTransform({
-                            if (horizontal) translate(left = shift, top = 0f) else translate(left = 0f, top = shift)
+                            translate(left = 0f, top = shift)
                             scale(s, s, pivot)
                         }) {
-                            if (horizontal) {
-                                clipRect(left = a - 0.5f, top = 0f, right = b + 0.5f, bottom = size.height) {
-                                    this@drawWithContent.drawContent()
-                                }
-                            } else {
-                                clipRect(left = 0f, top = a - 0.5f, right = size.width, bottom = b + 0.5f) {
-                                    this@drawWithContent.drawContent()
-                                }
+                            // 2px overlap between strips so no thin lines flicker between them
+                            clipRect(left = 0f, top = a - 2f, right = size.width, bottom = b + 2f) {
+                                this@drawWithContent.drawContent()
                             }
                         }
                     }
@@ -2555,32 +2301,23 @@ private fun SliderSlide(
             modifier = Modifier
                 .fillMaxSize()
                 .clip(shape)
-                .background(Color(0xFF262626))
         ) {
             AsyncImage(
                 model = request,
-                contentDescription = user.name,
-                modifier = Modifier.fillMaxSize(),
+                contentDescription = null,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        // gentle parallax: the photo moves a little slower than its card
+                        val pos = sliderPos(index, step, scrollPos.value, loop)
+                        translationY = pos * unitPx * 0.06f
+                        scaleX = 1.12f
+                        scaleY = 1.12f
+                    },
                 contentScale = ContentScale.Crop,
                 filterQuality = FilterQuality.High,
                 error = painterResource(R.drawable.logo)
             )
         }
     }
-}
-
-@Composable
-private fun SliderChip(label: String, selected: Boolean, fg: Color, bg: Color, onClick: () -> Unit) {
-    Text(
-        text = label,
-        color = if (selected) bg else fg.copy(alpha = 0.85f),
-        fontSize = 12.sp,
-        fontWeight = FontWeight.Medium,
-        maxLines = 1,
-        modifier = Modifier
-            .clip(CircleShape)
-            .background(if (selected) fg else fg.copy(alpha = 0.12f))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 7.dp)
-    )
 }
