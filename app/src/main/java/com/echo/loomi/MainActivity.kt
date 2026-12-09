@@ -115,9 +115,31 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.util.lerp
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.pager.PageSize
-import androidx.compose.ui.graphics.drawscope.Stroke
+import android.graphics.Bitmap
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.key
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
+import coil.size.Precision
+import kotlinx.coroutines.channels.Channel
+import kotlin.math.PI
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
 
 class MainActivity : ComponentActivity() {
 
@@ -1105,9 +1127,9 @@ fun MainContent(
                                 }
                             }
 
-                            // Apple "Dynamic Island" user cards (replaces the old chat list)
-                            item(key = "island_users") {
-                                IslandUsersGallery(
+                            // Scroll 3D slider with your users' profile photos (replaces the old chat list)
+                            item(key = "scroll3d_users") {
+                                Scroll3DUsersSlider(
                                     users = filteredUsersList.value,
                                     onUserClick = { user ->
                                         val intent =
@@ -1122,7 +1144,7 @@ fun MainContent(
                                         longPressedUser = user
                                         userMenuOpen = true
                                     },
-                                    modifier = Modifier.fillParentMaxHeight(0.88f)
+                                    modifier = Modifier.fillParentMaxHeight(0.92f)
                                 )
                             }
                         }
@@ -1995,27 +2017,106 @@ fun UserActionOverlay(
 }
 
 // =====================================================================================
-//  APPLE "DYNAMIC ISLAND" USER CARDS  (replaces the old user list)
+//  SCROLL 3D USER SLIDER  (Compose port of the Framer "Scroll3DSlider")
 //
-//   - Your users' profile images are big rounded photo cards.
-//   - Carousel mode: swipe left/right, cards tilt in 3D (Apple Photos style).
-//   - Stack mode:    cards sit in a deck.
-//   - Swipe a card UP: it shrinks into the black island at the top. The island wobbles,
-//     glows in the card's colour, shows a ripple + haptic, and counts the cards inside.
-//   - Tap the centre card: it grows (focus) and a "Message" button opens the chat.
-//   - Long-press a card: your existing Pin / Block / Report menu opens.
-//   - All cards gone: "All clear" + "Bring them back".
+//   - Your users' profile photos in an infinite loop (scroll forever, it wraps around).
+//   - Drag + fling with momentum, smooth follow, snap-to-slide, optional autoplay.
+//   - 5 effects: Distortion (bend while scrolling), Carousel, Coverflow, Cube, Cards.
+//   - Vertical or Horizontal direction.
+//   - Photos are decoded up to 4K (3840px) and drawn with high filter quality.
+//   - Auto dark / light theme from the phone's system theme.
+//   - Tap a side card = scroll to it.  Tap the centre card (or the name) = open chat.
+//   - Long-press a card = your existing Pin / Block / Report menu.
 // =====================================================================================
 
-private val IslandAccents = listOf(
-    Color(0xFFFF6B6B), Color(0xFFFFB347), Color(0xFFFFD93D), Color(0xFF6BCB77),
-    Color(0xFF4D96FF), Color(0xFF9B5DE5), Color(0xFFF15BB5), Color(0xFF00BBF9)
+private enum class SliderEffect(val label: String) {
+    Distortion("Distortion"), Carousel("Carousel"), Coverflow("Coverflow"), Cube("Cube"), Cards("Cards")
+}
+
+private const val SLIDER_CAM_Z = 5f
+private const val SLIDER_FOV_UNITS = 4.142f      // visible height in world units (camera z=5, fov 45)
+private const val SLIDER_ASPECT = 1.0f           // card width / height
+private const val SLIDER_MIN_H = 1.0f
+private const val SLIDER_MAX_H = 1.5f
+private const val SLIDER_GAP = 0.08f
+private const val SLIDER_DISTORTION = 2.5f
+private const val SLIDER_ROTATION = 45f
+private const val SLIDER_DEPTH = 2f
+private const val SLIDER_TILT_SIGN = 1f          // if the 3D tilt looks mirrored, change to -1f
+private const val SLIDER_MAX_IMAGE_PX = 3840     // 4K
+
+private fun sliderWrap(value: Float, range: Float): Float = ((value % range) + range) % range
+
+private fun sliderRandom(i: Int): Float =
+    (((i.toLong() * 2654435761L) and 0xFFFFFFFFL).toDouble() / 4294967296.0).toFloat()
+
+/** Position (world units) of a slide relative to the centre. Wraps around = infinite loop. */
+private fun sliderPos(offset: Float, scroll: Float, loop: Float): Float {
+    val p = -(offset - sliderWrap(scroll, loop))
+    return sliderWrap(p + loop / 2f, loop) - loop / 2f
+}
+
+private class SliderGeo(
+    val n: Int,
+    val heights: FloatArray,
+    val sizes: FloatArray,
+    val offsets: FloatArray,
+    val loop: Float
 )
 
-private fun accentFor(uid: String): Color =
-    IslandAccents[(uid.hashCode() and 0x7fffffff) % IslandAccents.size]
+private fun buildSliderGeo(n: Int, horizontal: Boolean): SliderGeo {
+    if (n == 0) return SliderGeo(0, FloatArray(0), FloatArray(0), FloatArray(0), 1f)
+    val heights = FloatArray(n) { SLIDER_MIN_H + sliderRandom(it) * (SLIDER_MAX_H - SLIDER_MIN_H) }
+    val sizes = FloatArray(n) { if (horizontal) heights[it] * SLIDER_ASPECT else heights[it] }
+    val offsets = FloatArray(n)
+    var stack = 0f
+    for (i in 0 until n) {
+        if (i == 0) {
+            offsets[0] = 0f
+            stack = sizes[0] / 2f
+        } else {
+            stack += SLIDER_GAP + sizes[i] / 2f
+            offsets[i] = stack
+            stack += sizes[i] / 2f
+        }
+    }
+    return SliderGeo(n, heights, sizes, offsets, stack + SLIDER_GAP + sizes[0] / 2f)
+}
 
-private fun islandImageRequest(context: android.content.Context, imageName: String): ImageRequest {
+private class SliderPhysics {
+    var target = 0f
+    var pos = 0f
+    var momentum = 0f
+    var dragging = false
+    var scrollingUntil = 0L
+    var distortionTarget = 0f
+    var distortionAmount = 0f
+    var direction = 0f
+    var directionTarget = 0f
+    var velocityPeak = 0f
+    var autoplayIdle = 0f
+    val velHistory = FloatArray(5)
+    val wake = Channel<Unit>(Channel.CONFLATED)
+
+    fun isScrolling(now: Long) = dragging || now < scrollingUntil
+    fun poke() { wake.trySend(Unit) }
+    fun burst(amount: Float) { distortionTarget = min(1f, distortionTarget + amount) }
+    fun holdScrolling(ms: Long) { scrollingUntil = System.nanoTime() + ms * 1_000_000L }
+}
+
+private fun sliderNearestDelta(target: Float, geo: SliderGeo): Float {
+    val wrapped = sliderWrap(target, geo.loop)
+    var best = Float.MAX_VALUE
+    for (i in 0 until geo.n) {
+        var d = geo.offsets[i] - wrapped
+        if (d > geo.loop / 2f) d -= geo.loop
+        if (d < -geo.loop / 2f) d += geo.loop
+        if (abs(d) < abs(best)) best = d
+    }
+    return if (best == Float.MAX_VALUE) 0f else best
+}
+
+private fun sliderImageRequest(context: android.content.Context, imageName: String): ImageRequest {
     val data: Any = when {
         imageName.startsWith("data:image") -> try {
             Base64.decode(imageName.substringAfter("base64,"), Base64.DEFAULT)
@@ -2028,513 +2129,461 @@ private fun islandImageRequest(context: android.content.Context, imageName: Stri
     }
     return ImageRequest.Builder(context)
         .data(data)
-        .crossfade(true)
-        .size(600, 840)
+        .size(SLIDER_MAX_IMAGE_PX, SLIDER_MAX_IMAGE_PX)   // up to 4K, never upscaled
+        .precision(Precision.INEXACT)
+        .bitmapConfig(Bitmap.Config.ARGB_8888)
+        .crossfade(450)
         .build()
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun IslandUsersGallery(
+fun Scroll3DUsersSlider(
     users: List<SnapUser>,
     onUserClick: (SnapUser) -> Unit,
     onUserLongPress: (SnapUser) -> Unit,
-    modifier: Modifier = Modifier,
-    maxCards: Int = 30
+    modifier: Modifier = Modifier
 ) {
-    val swallowedUids = remember { mutableStateListOf<String>() }
-    val visible = users.filter { it.uid !in swallowedUids }.take(maxCards)
+    // ---- auto theme (follows the phone's dark / light setting) ----
+    val isDark = isSystemInDarkTheme()
+    val bg = if (isDark) Color(0xFF141414) else Color(0xFFF2F2F5)
+    val fg = if (isDark) Color.White else Color(0xFF111114)
 
-    var stackMode by remember { mutableStateOf(false) }
-    var focusedUid by remember { mutableStateOf<String?>(null) }
-    var lastAccent by remember { mutableStateOf(IslandAccents[4]) }
-    var islandCenterY by remember { mutableStateOf(0f) }
-    var areaCenterY by remember { mutableStateOf(0f) }
+    var effect by remember { mutableStateOf(SliderEffect.Distortion) }
+    var horizontal by remember { mutableStateOf(false) }
+    var autoplay by remember { mutableStateOf(false) }
+    var snapOn by remember { mutableStateOf(true) }
+    var viewSize by remember { mutableStateOf(IntSize.Zero) }
+    var activeIndex by remember { mutableStateOf(0) }
 
-    val pulse = remember { Animatable(0f) }   // island wobble
-    val glow = remember { Animatable(0f) }    // island glow + ripple
-    val scope = rememberCoroutineScope()
-    val haptic = LocalHapticFeedback.current
-    val textColor = MaterialTheme.colorScheme.onSurface
-
-    BackHandler(enabled = focusedUid != null) { focusedUid = null }
-
-    val onSwallowed: (SnapUser) -> Unit = { user ->
-        if (user.uid !in swallowedUids) swallowedUids.add(user.uid)
-        lastAccent = accentFor(user.uid)
-        if (focusedUid == user.uid) focusedUid = null
-        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-        scope.launch {
-            pulse.snapTo(1f)
-            pulse.animateTo(0f, spring(dampingRatio = 0.35f, stiffness = 280f))
+    // Few users? repeat them so the loop is always longer than the screen.
+    val slides = remember(users) {
+        if (users.isEmpty()) emptyList()
+        else {
+            val reps = ceil(6f / users.size).toInt().coerceAtLeast(1)
+            List(users.size * reps) { users[it % users.size] }
         }
-        scope.launch {
-            glow.snapTo(1f)
-            glow.animateTo(0f, tween(900))
+    }
+    val n = slides.size
+    val geo = remember(n, horizontal) { buildSliderGeo(n, horizontal) }
+    val physics = remember { SliderPhysics() }
+    val scrollPos = remember { mutableStateOf(0f) }
+    val distortion = remember { mutableStateOf(0f) }
+    val unitPx = if (viewSize.height > 0) viewSize.height / SLIDER_FOV_UNITS else 0f
+
+    // Only compose the slides that are near the screen (smooth even with hundreds of users).
+    val visible by remember(geo, viewSize, horizontal, unitPx) {
+        derivedStateOf {
+            if (unitPx <= 0f) emptyList()
+            else {
+                val s = scrollPos.value
+                val half = ((if (horizontal) viewSize.width else viewSize.height) / unitPx) / 2f + 1.4f
+                (0 until geo.n).filter { abs(sliderPos(geo.offsets[it], s, geo.loop)) < half + geo.sizes[it] / 2f }
+            }
         }
+    }
+
+    // ---------------- physics loop (runs only while something is moving) ----------------
+    LaunchedEffect(geo, snapOn, autoplay) {
+        if (geo.n == 0) return@LaunchedEffect
+        val p = physics
+        var last = 0L
+        while (true) {
+            val nowCheck = System.nanoTime()
+            val idle = !autoplay && !p.isScrolling(nowCheck) && abs(p.momentum) < 0.001f &&
+                    abs(p.target - p.pos) < 0.0005f && p.distortionAmount < 0.002f &&
+                    p.distortionTarget < 0.002f &&
+                    (!snapOn || abs(sliderNearestDelta(p.target, geo)) <= 0.001f)
+            if (idle) {
+                p.wake.receive()
+                last = 0L
+                continue
+            }
+            withFrameNanos { nanos ->
+                val dt = if (last == 0L) 0.016f else ((nanos - last) / 1_000_000_000f).coerceIn(0.001f, 0.1f)
+                last = nanos
+                val f = dt * 60f
+                val now = System.nanoTime()
+                val scrolling = p.isScrolling(now)
+                val prev = p.pos
+
+                if (!p.dragging && scrolling) {
+                    p.target += p.momentum * f
+                    p.momentum *= 0.95f.pow(f)
+                    if (abs(p.momentum) < 0.001f) p.momentum = 0f
+                }
+
+                if (snapOn && !scrolling && abs(p.momentum) < 0.001f) {
+                    val best = sliderNearestDelta(p.target, geo)
+                    if (abs(best) > 0.001f) p.target += best * (1f - 0.93f.pow(f))
+                }
+
+                if (autoplay && !scrolling) {
+                    p.autoplayIdle += dt
+                    if (p.autoplayIdle > 0.8f) p.target += 0.35f * dt
+                } else {
+                    p.autoplayIdle = 0f
+                }
+
+                p.pos += (p.target - p.pos) * (1f - 0.90f.pow(f))
+
+                if (abs(p.pos) > geo.loop * 1000f) {
+                    val off = floor(p.pos / geo.loop) * geo.loop
+                    p.pos -= off
+                    p.target -= off
+                }
+
+                // ---- distortion amount (same logic as the Framer version) ----
+                val frameDelta = p.pos - prev
+                if (abs(frameDelta) > 0.00001f) p.directionTarget = if (frameDelta > 0f) 1f else -1f
+                p.direction += (p.directionTarget - p.direction) * 0.08f * f
+                val velocity = abs(frameDelta) / dt
+                for (k in 0 until 4) p.velHistory[k] = p.velHistory[k + 1]
+                p.velHistory[4] = velocity
+                val avg = p.velHistory.sum() / 5f
+                if (avg > p.velocityPeak) p.velocityPeak = avg
+                val decel = avg / (p.velocityPeak + 0.001f) < 0.7f && p.velocityPeak > 0.5f
+                p.velocityPeak *= 0.99f.pow(f)
+                if (velocity > 0.05f) p.distortionTarget = max(p.distortionTarget, min(1f, velocity * 0.1f))
+                if (decel || avg < 0.2f) p.distortionTarget *= (if (decel) 0.95f else 0.855f).pow(f)
+                p.distortionAmount += (p.distortionTarget - p.distortionAmount) * (1f - 0.90f.pow(f))
+
+                scrollPos.value = p.pos
+                distortion.value = p.distortionAmount * p.direction
+
+                var closest = 0
+                var closestDist = Float.MAX_VALUE
+                for (i in 0 until geo.n) {
+                    val d = abs(sliderPos(geo.offsets[i], p.pos, geo.loop))
+                    if (d < closestDist) { closestDist = d; closest = i }
+                }
+                if (closest != activeIndex) activeIndex = closest
+                Unit
+            }
+        }
+    }
+
+    // ---------------- input helpers ----------------
+    fun hit(off: Offset): Int? {
+        val cx = viewSize.width / 2f
+        val cy = viewSize.height / 2f
+        var best: Int? = null
+        var bestD = Float.MAX_VALUE
+        for (i in visible) {
+            val pos = sliderPos(geo.offsets[i], scrollPos.value, geo.loop)
+            val along = -pos * unitPx
+            val wPx = geo.heights[i] * SLIDER_ASPECT * unitPx
+            val hPx = geo.heights[i] * unitPx
+            val dx = off.x - (cx + if (horizontal) along else 0f)
+            val dy = off.y - (cy + if (horizontal) 0f else along)
+            if (abs(dx) <= wPx / 2f && abs(dy) <= hPx / 2f && abs(pos) < bestD) {
+                bestD = abs(pos)
+                best = i
+            }
+        }
+        return best
+    }
+
+    fun scrollToSlide(index: Int) {
+        val p = physics
+        var d = geo.offsets[index] - sliderWrap(p.target, geo.loop)
+        if (d > geo.loop / 2f) d -= geo.loop
+        if (d < -geo.loop / 2f) d += geo.loop
+        p.burst(min(1f, abs(d) * 0.4f))
+        p.target += d
+        p.holdScrolling(600)
+        p.poke()
     }
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .pointerInput(Unit) { detectTapGestures(onTap = { focusedUid = null }) }
+            .padding(horizontal = 8.dp)
+            .clip(RoundedCornerShape(28.dp))
+            .background(bg)
+            .onSizeChanged { viewSize = it }
+            .pointerInput(geo, unitPx, horizontal, slides) {
+                detectTapGestures(
+                    onTap = { off ->
+                        val i = hit(off)
+                        if (i != null) {
+                            if (i == activeIndex) onUserClick(slides[i]) else scrollToSlide(i)
+                        }
+                    },
+                    onLongPress = { off -> hit(off)?.let { onUserLongPress(slides[it]) } }
+                )
+            }
+            .pointerInput(geo, unitPx, horizontal) {
+                val tracker = VelocityTracker()
+                detectDragGestures(
+                    onDragStart = {
+                        tracker.resetTracking()
+                        physics.dragging = true
+                        physics.momentum = 0f
+                        physics.poke()
+                    },
+                    onDrag = { change, amount ->
+                        change.consume()
+                        tracker.addPosition(change.uptimeMillis, change.position)
+                        val d = if (horizontal) amount.x else amount.y
+                        physics.burst(abs(d) * 0.006f)
+                        physics.target -= d / unitPx * 1.3f
+                        physics.poke()
+                    },
+                    onDragEnd = {
+                        val v = tracker.calculateVelocity()
+                        val vAxis = if (horizontal) v.x else v.y
+                        physics.dragging = false
+                        val m = (-vAxis / unitPx / 60f * 0.9f).coerceIn(-0.35f, 0.35f)
+                        if (abs(m) > 0.02f) {
+                            physics.momentum = m
+                            physics.burst(min(1f, abs(m) * 2f))
+                            physics.holdScrolling(800)
+                        } else {
+                            physics.holdScrolling(150)
+                        }
+                        physics.poke()
+                    },
+                    onDragCancel = {
+                        physics.dragging = false
+                        physics.holdScrolling(150)
+                        physics.poke()
+                    }
+                )
+            }
     ) {
-        // ---------------- THE ISLAND ----------------
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .padding(top = 6.dp)
-                .onGloballyPositioned {
-                    islandCenterY = it.positionInRoot().y + it.size.height / 2f
-                }
-                .graphicsLayer {
-                    scaleX = 1f + 0.28f * pulse.value
-                    scaleY = 1f + 0.18f * pulse.value
-                }
-                .size(width = 126.dp, height = 37.dp)
-                .drawBehind {
-                    val g = glow.value
-                    if (g > 0.01f) {
-                        val r = size.width * 0.9f
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(lastAccent.copy(alpha = 0.55f * g), Color.Transparent),
-                                center = center,
-                                radius = r
-                            ),
-                            radius = r,
-                            center = center
-                        )
-                        drawCircle(
-                            color = lastAccent.copy(alpha = 0.7f * g),
-                            radius = size.width * (0.5f + 0.7f * (1f - g)),
-                            center = center,
-                            style = Stroke(width = 2.dp.toPx())
+        if (n == 0) {
+            Text(
+                "No friends yet",
+                color = fg.copy(alpha = 0.6f),
+                fontSize = 16.sp,
+                modifier = Modifier.align(Alignment.Center)
+            )
+        } else if (unitPx > 0f) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                visible.forEach { i ->
+                    key(i) {
+                        SliderSlide(
+                            user = slides[i],
+                            index = i,
+                            geo = geo,
+                            horizontal = horizontal,
+                            unitPx = unitPx,
+                            effect = effect,
+                            scrollPos = scrollPos,
+                            distortion = distortion
                         )
                     }
                 }
-                .clip(CircleShape)
-                .background(Color.Black),
-            contentAlignment = Alignment.Center
-        ) {
-            if (swallowedUids.isNotEmpty()) {
-                Text(
-                    text = swallowedUids.size.toString(),
-                    color = Color.White,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold
-                )
             }
         }
 
-        Text(
-            text = "Swipe a card up into the island  ·  Tap to focus",
-            color = textColor.copy(alpha = 0.5f),
-            fontSize = 12.sp,
-            textAlign = TextAlign.Center,
+        // ---------------- controls ----------------
+        Row(
             modifier = Modifier
-                .align(Alignment.TopCenter)
-                .padding(top = 52.dp)
-        )
-
-        // ---------------- CARDS ----------------
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(top = 80.dp, bottom = 130.dp)
-                .onGloballyPositioned {
-                    areaCenterY = it.positionInRoot().y + it.size.height / 2f
-                },
-            contentAlignment = Alignment.Center
+                .align(Alignment.TopStart)
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            val travelPx = (areaCenterY - islandCenterY).coerceAtLeast(300f)
-            when {
-                users.isEmpty() -> Text(
-                    "No friends yet",
-                    color = textColor.copy(alpha = 0.6f),
-                    fontSize = 16.sp
-                )
-                visible.isEmpty() -> IslandAllClear(
-                    onBringBack = { swallowedUids.clear() }
-                )
-                stackMode -> IslandStackLayout(
-                    users = visible,
-                    focusedUid = focusedUid,
-                    travelPx = travelPx,
-                    onFocus = { focusedUid = it },
-                    onLongPress = onUserLongPress,
-                    onSwallowed = onSwallowed
-                )
-                else -> IslandCarouselLayout(
-                    users = visible,
-                    focusedUid = focusedUid,
-                    travelPx = travelPx,
-                    onFocus = { focusedUid = it },
-                    onLongPress = onUserLongPress,
-                    onSwallowed = onSwallowed
-                )
+            SliderChip(if (horizontal) "↔ Horizontal" else "↕ Vertical", true, fg, bg) {
+                horizontal = !horizontal
+            }
+            SliderChip("Snap", snapOn, fg, bg) { snapOn = !snapOn; physics.poke() }
+            SliderChip("Auto", autoplay, fg, bg) { autoplay = !autoplay; physics.poke() }
+            SliderEffect.values().forEach { e ->
+                SliderChip(e.label, effect == e, fg, bg) { effect = e; physics.poke() }
             }
         }
 
-        // ---------------- BOTTOM PANEL ----------------
-        val focusedUser = visible.firstOrNull { it.uid == focusedUid }
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            if (focusedUser != null) {
+        // ---------------- overlay: name + counter ----------------
+        val activeUser = slides.getOrNull(activeIndex)
+        if (activeUser != null) {
+            val realIdx = activeIndex % users.size
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = 20.dp, bottom = 100.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 Text(
-                    text = focusedUser.name,
-                    color = textColor,
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.Bold,
+                    text = activeUser.name + "  ↗",
+                    color = fg,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 32.dp)
+                    modifier = Modifier
+                        .widthIn(max = 220.dp)
+                        .clip(CircleShape)
+                        .background(bg.copy(alpha = 0.65f))
+                        .clickable { onUserClick(activeUser) }
+                        .padding(horizontal = 14.dp, vertical = 7.dp)
                 )
                 Text(
-                    text = if (focusedUser.status == "Online") "Online"
-                    else "Last seen ${formatLastSeen(focusedUser.lastSeen)}",
-                    color = textColor.copy(alpha = 0.55f),
-                    fontSize = 13.sp
-                )
-                Spacer(Modifier.height(12.dp))
-                Button(onClick = { onUserClick(focusedUser) }) {
-                    Text("Message", fontWeight = FontWeight.SemiBold)
-                }
-            } else if (visible.isNotEmpty()) {
-                IslandModeToggle(stackMode = stackMode, onChange = { stackMode = it })
-            }
-        }
-    }
-}
-
-// ---------------- CAROUSEL (3D tilt, scale and fade by distance from centre) ----------------
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun IslandCarouselLayout(
-    users: List<SnapUser>,
-    focusedUid: String?,
-    travelPx: Float,
-    onFocus: (String?) -> Unit,
-    onLongPress: (SnapUser) -> Unit,
-    onSwallowed: (SnapUser) -> Unit
-) {
-    val cardW = 250.dp
-    val cardH = 350.dp
-    val screenW = LocalConfiguration.current.screenWidthDp.dp
-    val sidePad = ((screenW - cardW) / 2).coerceAtLeast(0.dp)
-    val usersState by rememberUpdatedState(users)
-    val pagerState = rememberPagerState(pageCount = { usersState.size })
-    val scope = rememberCoroutineScope()
-    val density = LocalDensity.current.density
-
-    HorizontalPager(
-        state = pagerState,
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(cardH + 60.dp),
-        contentPadding = PaddingValues(horizontal = sidePad),
-        pageSize = PageSize.Fixed(cardW),
-        pageSpacing = 6.dp,
-        userScrollEnabled = focusedUid == null,
-        key = { index -> usersState.getOrNull(index)?.uid ?: index }
-    ) { page ->
-        val user = usersState.getOrNull(page) ?: return@HorizontalPager
-        val distance = abs((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction)
-
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .zIndex(-distance),
-            contentAlignment = Alignment.Center
-        ) {
-            IslandCard(
-                user = user,
-                focused = focusedUid == user.uid,
-                width = cardW,
-                height = cardH,
-                travelPx = travelPx,
-                canDrag = true,
-                modifier = Modifier.graphicsLayer {
-                    val o = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
-                    val a = abs(o).coerceAtMost(2f)
-                    // If the tilt looks mirrored on your phone, change 30f to -30f.
-                    rotationY = o * 30f
-                    val s = 1f - 0.13f * a
-                    scaleX = s
-                    scaleY = s
-                    alpha = (1f - 0.4f * a).coerceAtLeast(0.2f)
-                    translationX = o * 22.dp.toPx()
-                    cameraDistance = 14f * density
-                },
-                onTap = {
-                    if (page == pagerState.currentPage) {
-                        onFocus(if (focusedUid == user.uid) null else user.uid)
-                    } else {
-                        scope.launch { pagerState.animateScrollToPage(page) }
-                    }
-                },
-                onLongPress = { onLongPress(user) },
-                onSwallowed = { onSwallowed(user) }
-            )
-        }
-    }
-}
-
-// ---------------- STACK (deck of cards, only the top one swipes into the island) ----------------
-@Composable
-private fun IslandStackLayout(
-    users: List<SnapUser>,
-    focusedUid: String?,
-    travelPx: Float,
-    onFocus: (String?) -> Unit,
-    onLongPress: (SnapUser) -> Unit,
-    onSwallowed: (SnapUser) -> Unit
-) {
-    val cardW = 270.dp
-    val cardH = 370.dp
-    val top = users.take(4)
-
-    Box(
-        modifier = Modifier.size(cardW + 40.dp, cardH + 60.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        top.asReversed().forEach { user ->
-            key(user.uid) {
-                val depth = top.indexOf(user)
-                val s by animateFloatAsState(1f - 0.07f * depth, spring(0.8f, 320f), label = "stackScale")
-                val y by animateDpAsState((depth * 24).dp, spring(0.8f, 320f), label = "stackY")
-                val rot by animateFloatAsState(
-                    if (depth == 0) 0f else if (depth % 2 == 1) -3f else 3f,
-                    spring(0.8f, 320f), label = "stackRot"
-                )
-                val shade by animateFloatAsState(0.22f * depth, spring(0.8f, 320f), label = "stackShade")
-
-                IslandCard(
-                    user = user,
-                    focused = focusedUid == user.uid,
-                    width = cardW,
-                    height = cardH,
-                    travelPx = travelPx,
-                    canDrag = depth == 0,
-                    shade = shade,
-                    modifier = Modifier.graphicsLayer {
-                        scaleX = s
-                        scaleY = s
-                        translationY = y.toPx()
-                        rotationZ = rot
-                    },
-                    onTap = {
-                        if (depth == 0) onFocus(if (focusedUid == user.uid) null else user.uid)
-                    },
-                    onLongPress = { if (depth == 0) onLongPress(user) },
-                    onSwallowed = { onSwallowed(user) }
+                    text = String.format("%02d / %02d", realIdx + 1, users.size),
+                    color = fg.copy(alpha = 0.75f),
+                    fontSize = 14.sp,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(bg.copy(alpha = 0.65f))
+                        .padding(horizontal = 12.dp, vertical = 7.dp)
                 )
             }
         }
     }
 }
 
-// ---------------- ONE CARD (profile image + drag-up-into-island gesture) ----------------
+// ---------------- ONE SLIDE (profile photo, 3D effect, distortion bend) ----------------
 @Composable
-private fun IslandCard(
+private fun SliderSlide(
     user: SnapUser,
-    focused: Boolean,
-    width: Dp,
-    height: Dp,
-    travelPx: Float,
-    canDrag: Boolean,
-    onTap: () -> Unit,
-    onLongPress: () -> Unit,
-    onSwallowed: () -> Unit,
-    modifier: Modifier = Modifier,
-    shade: Float = 0f
+    index: Int,
+    geo: SliderGeo,
+    horizontal: Boolean,
+    unitPx: Float,
+    effect: SliderEffect,
+    scrollPos: State<Float>,
+    distortion: State<Float>
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val dragY = remember { Animatable(0f) }
-    val focusScale by animateFloatAsState(
-        targetValue = if (focused) 1.08f else 1f,
-        animationSpec = spring(dampingRatio = 0.7f, stiffness = 300f),
-        label = "focusScale"
-    )
-    val cardShape = RoundedCornerShape(34.dp)
-    val accent = remember(user.uid) { accentFor(user.uid) }
-    val request = remember(user.imageName) { islandImageRequest(context, user.imageName) }
-    val currentOnTap by rememberUpdatedState(onTap)
-    val currentOnLongPress by rememberUpdatedState(onLongPress)
-    val currentOnSwallowed by rememberUpdatedState(onSwallowed)
+    val density = LocalDensity.current
+    val hUnits = geo.heights[index]
+    val wPx = hUnits * SLIDER_ASPECT * unitPx
+    val hPx = hUnits * unitPx
+    val request = remember(user.imageName) { sliderImageRequest(context, user.imageName) }
+    val shape = RoundedCornerShape(14.dp)
 
     Box(
-        modifier = modifier
-            .size(width, height)
-            .graphicsLayer {
-                // p: 0 = resting, 1 = inside the island
-                val p = (-dragY.value / travelPx).coerceIn(0f, 1f)
-                val s = (1f - 0.82f * p) * focusScale
-                scaleX = s * (1f - 0.12f * p)        // slight squeeze = "gooey" feel
-                scaleY = s
-                translationY = dragY.value
-                alpha = 1f - ((p - 0.75f) / 0.25f).coerceIn(0f, 1f)
-                shadowElevation = 24.dp.toPx()
-                ambientShadowColor = accent
-                spotShadowColor = accent
-                this.shape = cardShape
-                clip = false
-            }
-            .pointerInput(Unit) {
-                detectTapGestures(
-                    onTap = { currentOnTap() },
-                    onLongPress = { currentOnLongPress() }
-                )
-            }
-            .pointerInput(canDrag, travelPx) {
-                if (canDrag) {
-                    detectVerticalDragGestures(
-                        onDragEnd = {
-                            scope.launch {
-                                if (dragY.value < -travelPx * 0.3f) {
-                                    dragY.animateTo(-travelPx, tween(220, easing = FastOutLinearInEasing))
-                                    currentOnSwallowed()
-                                } else {
-                                    dragY.animateTo(0f, spring(dampingRatio = 0.65f, stiffness = 380f))
-                                }
-                            }
-                        },
-                        onDragCancel = {
-                            scope.launch { dragY.animateTo(0f, spring(dampingRatio = 0.65f, stiffness = 380f)) }
-                        },
-                        onVerticalDrag = { change, amount ->
-                            change.consume()
-                            scope.launch {
-                                val delta = if (dragY.value >= 0f && amount > 0f) amount * 0.35f else amount
-                                dragY.snapTo((dragY.value + delta).coerceAtMost(90f))
-                            }
-                        }
-                    )
+        modifier = Modifier
+            .size(with(density) { wPx.toDp() }, with(density) { hPx.toDp() })
+            // nearest slide is drawn on top
+            .layout { measurable, constraints ->
+                val placeable = measurable.measure(constraints)
+                layout(placeable.width, placeable.height) {
+                    val pos = sliderPos(geo.offsets[index], scrollPos.value, geo.loop)
+                    placeable.place(0, 0, zIndex = -abs(pos))
                 }
             }
-            .clip(cardShape)
-            .background(Color(0xFF1C1C21))
-            .border(
-                1.dp,
-                Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.35f), Color.White.copy(alpha = 0.05f))),
-                cardShape
-            )
+            .graphicsLayer {
+                val pos = sliderPos(geo.offsets[index], scrollPos.value, geo.loop)
+                val along = -pos * unitPx
+                val signed = if (horizontal) -pos else pos
+                var rot = 0f
+                var rotZ = 0f
+                var depth = 0f
+                when (effect) {
+                    SliderEffect.Carousel -> {
+                        val t = (signed / 2f).coerceIn(-1f, 1f)
+                        rot = t * SLIDER_ROTATION
+                        depth = abs(t) * SLIDER_DEPTH
+                    }
+                    SliderEffect.Coverflow -> {
+                        val t = (signed / 1.5f).coerceIn(-1f, 1f)
+                        rot = t * SLIDER_ROTATION
+                        depth = abs(t) * SLIDER_DEPTH * 0.5f
+                    }
+                    SliderEffect.Cube -> {
+                        val t = (signed / 1.5f).coerceIn(-1f, 1f)
+                        rot = t * 90f
+                        depth = abs(sin(t * PI.toFloat() / 2f)) * SLIDER_DEPTH
+                    }
+                    SliderEffect.Cards -> {
+                        val t = (signed / 2f).coerceIn(-1f, 1f)
+                        depth = abs(t) * SLIDER_DEPTH
+                        rot = t * SLIDER_ROTATION * 0.3f
+                        rotZ = (if (horizontal) -t else t) * SLIDER_ROTATION * 0.3f * 0.2f
+                    }
+                    SliderEffect.Distortion -> {}
+                }
+                // perspective: things that are further back look smaller and closer to the centre
+                val s = SLIDER_CAM_Z / (SLIDER_CAM_Z + depth)
+                if (horizontal) {
+                    translationX = along * s
+                    rotationY = rot * SLIDER_TILT_SIGN
+                } else {
+                    translationY = along * s
+                    rotationX = rot * SLIDER_TILT_SIGN
+                }
+                rotationZ = rotZ
+                scaleX = s
+                scaleY = s
+                cameraDistance = 12f * density.density
+            }
+            .drawWithContent {
+                val strength = SLIDER_DISTORTION * distortion.value
+                if (effect != SliderEffect.Distortion || abs(strength) < 0.03f) {
+                    drawContent()
+                } else {
+                    // bend the photo in strips, like the vertex bend in the Three.js version
+                    val pos = sliderPos(geo.offsets[index], scrollPos.value, geo.loop)
+                    val total = if (horizontal) size.width else size.height
+                    val cross = if (horizontal) size.height else size.width
+                    val strips = 24
+                    val stripLen = total / strips
+                    val crossEff = cross / unitPx * 0.18f
+                    for (k in 0 until strips) {
+                        val a = k * stripLen
+                        val b = a + stripLen
+                        val centerLocal = a + stripLen / 2f - total / 2f
+                        val worldAlong = -pos + centerLocal / unitPx
+                        val d = sqrt(crossEff * crossEff + worldAlong * worldAlong)
+                        val falloff = max(0f, 1f - d / 2f)
+                        val bend = sin(falloff * PI.toFloat() / 2f).pow(1.5f)
+                        val z = bend * strength
+                        val s = SLIDER_CAM_Z / (SLIDER_CAM_Z - z).coerceAtLeast(0.8f)
+                        val shift = worldAlong * (s - 1f) * unitPx
+                        val pivot = if (horizontal) Offset(a + stripLen / 2f, size.height / 2f)
+                        else Offset(size.width / 2f, a + stripLen / 2f)
+                        withTransform({
+                            if (horizontal) translate(left = shift, top = 0f) else translate(left = 0f, top = shift)
+                            scale(s, s, pivot)
+                        }) {
+                            if (horizontal) {
+                                clipRect(left = a - 0.5f, top = 0f, right = b + 0.5f, bottom = size.height) {
+                                    this@drawWithContent.drawContent()
+                                }
+                            } else {
+                                clipRect(left = 0f, top = a - 0.5f, right = size.width, bottom = b + 0.5f) {
+                                    this@drawWithContent.drawContent()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
     ) {
-        AsyncImage(
-            model = request,
-            contentDescription = user.name,
-            modifier = Modifier.fillMaxSize(),
-            contentScale = ContentScale.Crop,
-            error = painterResource(R.drawable.logo)
-        )
-
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0.5f to Color.Transparent,
-                        1f to Color.Black.copy(alpha = 0.8f)
-                    )
-                )
-        )
-
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding(horizontal = 20.dp, vertical = 18.dp)
+                .clip(shape)
+                .background(Color(0xFF262626))
         ) {
-            Text(
-                text = user.name,
-                color = Color.White,
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            if (user.lastMessage.isNotEmpty()) {
-                Text(
-                    text = user.lastMessage,
-                    color = Color.White.copy(alpha = 0.7f),
-                    fontSize = 13.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Spacer(Modifier.height(4.dp))
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(if (user.status == "Online") Color(0xFF34C759) else accent)
-                )
-                Text(
-                    text = (if (user.status == "Online") "Online" else "Offline") +
-                            (if (user.isPinned) "  ·  Pinned" else ""),
-                    color = Color.White.copy(alpha = 0.75f),
-                    fontSize = 12.sp
-                )
-            }
-        }
-
-        if (shade > 0.001f) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = shade.coerceIn(0f, 0.8f)))
+            AsyncImage(
+                model = request,
+                contentDescription = user.name,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+                filterQuality = FilterQuality.High,
+                error = painterResource(R.drawable.logo)
             )
         }
     }
 }
 
 @Composable
-private fun IslandAllClear(onBringBack: () -> Unit) {
-    val textColor = MaterialTheme.colorScheme.onSurface
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text("All clear", color = textColor, fontSize = 30.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(6.dp))
-        Text(
-            "Everyone is tucked into the island.",
-            color = textColor.copy(alpha = 0.55f),
-            fontSize = 14.sp
-        )
-        Spacer(Modifier.height(20.dp))
-        Button(onClick = onBringBack) { Text("Bring them back", fontWeight = FontWeight.SemiBold) }
-    }
-}
-
-@Composable
-private fun IslandModeToggle(stackMode: Boolean, onChange: (Boolean) -> Unit) {
-    val onSurface = MaterialTheme.colorScheme.onSurface
-    val surface = MaterialTheme.colorScheme.surface
-    Row(
+private fun SliderChip(label: String, selected: Boolean, fg: Color, bg: Color, onClick: () -> Unit) {
+    Text(
+        text = label,
+        color = if (selected) bg else fg.copy(alpha = 0.85f),
+        fontSize = 12.sp,
+        fontWeight = FontWeight.Medium,
+        maxLines = 1,
         modifier = Modifier
             .clip(CircleShape)
-            .background(onSurface.copy(alpha = 0.10f))
-            .padding(4.dp)
-    ) {
-        listOf("Carousel" to false, "Stack" to true).forEach { (label, mode) ->
-            val selected = stackMode == mode
-            Text(
-                text = label,
-                color = if (selected) surface else onSurface.copy(alpha = 0.7f),
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(if (selected) onSurface else Color.Transparent)
-                    .clickable { onChange(mode) }
-                    .padding(horizontal = 18.dp, vertical = 8.dp)
-            )
-        }
-    }
+            .background(if (selected) fg else fg.copy(alpha = 0.12f))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 7.dp)
+    )
 }
