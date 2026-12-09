@@ -792,10 +792,32 @@ fun MainContent(
                     .fillMaxSize()
                     .blur(androidx.compose.ui.unit.lerp(0.dp, globalUserBlur.value.dp, blurProgress))
             ) {
-                Scaffold(
-                    modifier = Modifier.fillMaxSize(),
-                    containerColor = MaterialTheme.colorScheme.background,
-                    topBar = {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background)
+                ) {
+                    // Fullscreen photos: edge to edge, top to bottom, behind the top bar and nav bar.
+                    Scroll3DUsersSlider(
+                        users = filteredUsersList.value,
+                        onUserClick = { user ->
+                            val intent =
+                                Intent(context, MessageActivity::class.java).apply {
+                                    putExtra("receiverUid", user.uid)
+                                    putExtra("receiverName", user.name)
+                                    putExtra("receiverImage", user.imageName)
+                                }
+                            context.startActivity(intent)
+                        },
+                        onUserLongPress = { user ->
+                            longPressedUser = user
+                            userMenuOpen = true
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+
+                    // TOP BAR (drawn over the photos)
+                    Box(modifier = Modifier.align(Alignment.TopCenter)) {
                         Column(
                             modifier = Modifier
                                 .statusBarsPadding()
@@ -1028,28 +1050,6 @@ fun MainContent(
                                 }
                             }
                         }
-                    }
-                ) { padding ->
-                    // Fullscreen photos only. The slider fills the whole screen (behind the top bar),
-                    // the top bar and the glass nav bar are drawn on top of it.
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        Scroll3DUsersSlider(
-                            users = filteredUsersList.value,
-                            onUserClick = { user ->
-                                val intent =
-                                    Intent(context, MessageActivity::class.java).apply {
-                                        putExtra("receiverUid", user.uid)
-                                        putExtra("receiverName", user.name)
-                                        putExtra("receiverImage", user.imageName)
-                                    }
-                                context.startActivity(intent)
-                            },
-                            onUserLongPress = { user ->
-                                longPressedUser = user
-                                userMenuOpen = true
-                            },
-                            modifier = Modifier.fillMaxSize()
-                        )
                     }
                 }
 
@@ -1931,7 +1931,7 @@ private const val SLIDER_CAM_Z = 5f
 private const val SLIDER_FOV_UNITS = 4.142f      // visible height in world units (camera z=5, fov 45)
 private const val SLIDER_DISTORTION = 2.2f
 private const val SLIDER_MAX_IMAGE_PX = 3840     // 4K
-private const val SLIDER_GAP_DP = 12f
+private const val SLIDER_GAP_DP = 8f
 private const val SLIDER_MIN_SLIDES = 4
 
 private fun sliderWrap(value: Float, range: Float): Float = ((value % range) + range) % range
@@ -2026,10 +2026,11 @@ fun Scroll3DUsersSlider(
         }
     }
     val n = slides.size
-    val step = SLIDER_FOV_UNITS
-    val loop = step * max(n, 1)
     val unitPx = if (viewSize.height > 0) viewSize.height / SLIDER_FOV_UNITS else 0f
     val gapPx = with(density) { SLIDER_GAP_DP.dp.toPx() }
+    // one step = exactly one full screen + a small gap that is only visible while scrolling
+    val step = if (unitPx > 0f) (viewSize.height + gapPx) / unitPx else SLIDER_FOV_UNITS
+    val loop = step * max(n, 1)
 
     val physics = remember { SliderPhysics() }
     val scrollPos = remember { mutableStateOf(0f) }
@@ -2127,7 +2128,7 @@ fun Scroll3DUsersSlider(
     // ---------------- input ----------------
     fun hit(off: Offset): Int? {
         val cy = viewSize.height / 2f
-        val half = (viewSize.height - gapPx) / 2f
+        val half = viewSize.height / 2f
         var best: Int? = null
         var bestD = Float.MAX_VALUE
         for (i in visible) {
@@ -2206,7 +2207,7 @@ fun Scroll3DUsersSlider(
     ) {
         if (n > 0 && unitPx > 0f) {
             val wPx = viewSize.width.toFloat()
-            val hPx = viewSize.height - gapPx
+            val hPx = viewSize.height.toFloat()
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 visible.forEach { i ->
                     key(i) {
@@ -2244,7 +2245,6 @@ private fun SliderSlide(
     val context = LocalContext.current
     val density = LocalDensity.current
     val request = remember(user.uid, user.imageName) { sliderImageRequest(context, user) }
-    val shape = RoundedCornerShape(28.dp)
 
     Box(
         modifier = Modifier
@@ -2297,27 +2297,13 @@ private fun SliderSlide(
                 }
             }
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .clip(shape)
-        ) {
-            AsyncImage(
-                model = request,
-                contentDescription = null,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        // gentle parallax: the photo moves a little slower than its card
-                        val pos = sliderPos(index, step, scrollPos.value, loop)
-                        translationY = pos * unitPx * 0.06f
-                        scaleX = 1.12f
-                        scaleY = 1.12f
-                    },
-                contentScale = ContentScale.Crop,
-                filterQuality = FilterQuality.High,
-                error = painterResource(R.drawable.logo)
-            )
-        }
+        AsyncImage(
+            model = request,
+            contentDescription = null,
+            modifier = Modifier.fillMaxSize(),
+            contentScale = ContentScale.Crop,     // fills the screen edge to edge, full height
+            filterQuality = FilterQuality.High,   // sharpest scaling
+            error = painterResource(R.drawable.logo)
+        )
     }
 }
