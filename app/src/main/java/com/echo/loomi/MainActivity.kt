@@ -116,6 +116,7 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.util.lerp
 import android.graphics.Bitmap
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import coil.imageLoader
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
@@ -792,38 +793,27 @@ fun MainContent(
                     .fillMaxSize()
                     .blur(androidx.compose.ui.unit.lerp(0.dp, globalUserBlur.value.dp, blurProgress))
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.background)
-                ) {
-                    // Fullscreen photos: edge to edge, top to bottom, behind the top bar and nav bar.
-                    Scroll3DUsersSlider(
-                        users = filteredUsersList.value,
-                        onUserClick = { user ->
-                            val intent =
-                                Intent(context, MessageActivity::class.java).apply {
-                                    putExtra("receiverUid", user.uid)
-                                    putExtra("receiverName", user.name)
-                                    putExtra("receiverImage", user.imageName)
-                                }
-                            context.startActivity(intent)
-                        },
-                        onUserLongPress = { user ->
-                            longPressedUser = user
-                            userMenuOpen = true
-                        },
-                        modifier = Modifier.fillMaxSize()
-                    )
-
-                    // TOP BAR (drawn over the photos)
-                    Box(modifier = Modifier.align(Alignment.TopCenter)) {
+                Scaffold(
+                    modifier = Modifier.fillMaxSize(),
+                    containerColor = MaterialTheme.colorScheme.background,
+                    topBar = {
                         Column(
                             modifier = Modifier
                                 .statusBarsPadding()
                                 .fillMaxWidth()
                                 .background(Color.Transparent)
                         ) {
+                            // Apple-style motion: items spring in one after another, and shrink a little while pressed
+                            val profileSource = remember { MutableInteractionSource() }
+                            val logoSource = remember { MutableInteractionSource() }
+                            val settingsSource = remember { MutableInteractionSource() }
+                            val profilePress by rememberApplePress(profileSource)
+                            val logoPress by rememberApplePress(logoSource)
+                            val settingsPress by rememberApplePress(settingsSource)
+                            val enterProfile by rememberAppleEntrance(0L)
+                            val enterLogo by rememberAppleEntrance(70L)
+                            val enterSettings by rememberAppleEntrance(140L)
+
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -834,12 +824,21 @@ fun MainContent(
                                     modifier = Modifier
                                         .size(50.dp)
                                         .align(Alignment.CenterStart)
+                                        .graphicsLayer {
+                                            val s = profilePress * (0.80f + 0.20f * enterProfile)
+                                            scaleX = s
+                                            scaleY = s
+                                            alpha = enterProfile.coerceIn(0f, 1f)
+                                            translationY = (1f - enterProfile) * -18.dp.toPx()
+                                        }
                                         .clip(CircleShape)
                                         .background(
                                             if (isDark) Color.White else Color(0xFFFFFCDC),
                                             CircleShape
                                         )
                                         .combinedClickable(
+                                            interactionSource = profileSource,
+                                            indication = null,
                                             onClick = {
                                                 context.startActivity(
                                                     Intent(
@@ -921,7 +920,14 @@ fun MainContent(
 
                                 Box(
                                     modifier = Modifier.align(Alignment.Center)
-                                        .clickable {
+                                        .graphicsLayer {
+                                            val s = logoPress * (0.85f + 0.15f * enterLogo)
+                                            scaleX = s
+                                            scaleY = s
+                                            alpha = enterLogo.coerceIn(0f, 1f)
+                                            translationY = (1f - enterLogo) * -18.dp.toPx()
+                                        }
+                                        .clickable(interactionSource = logoSource, indication = null) {
                                             context.startActivity(
                                                 Intent(
                                                     context,
@@ -952,7 +958,16 @@ fun MainContent(
                                                 )
                                             )
                                         },
-                                        modifier = Modifier.size(35.dp).clip(CircleShape).background(
+                                        interactionSource = settingsSource,
+                                        modifier = Modifier
+                                            .graphicsLayer {
+                                                val s = settingsPress * (0.80f + 0.20f * enterSettings)
+                                                scaleX = s
+                                                scaleY = s
+                                                alpha = enterSettings.coerceIn(0f, 1f)
+                                                translationY = (1f - enterSettings) * -18.dp.toPx()
+                                            }
+                                            .size(35.dp).clip(CircleShape).background(
                                             if (isDark) Color.White else Color(0xFFFFECB3).copy(
                                                 alpha = 0.5f
                                             ), CircleShape
@@ -970,8 +985,12 @@ fun MainContent(
 
                             AnimatedVisibility(
                                 visible = isSearchVisible,
-                                enter = fadeIn(animationSpec = tween(100)) + expandVertically(),
-                                exit = fadeOut(animationSpec = tween(100)) + shrinkVertically()
+                                enter = fadeIn(tween(220)) +
+                                        expandVertically(spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow)) +
+                                        scaleIn(initialScale = 0.94f, animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow)),
+                                exit = fadeOut(tween(140)) +
+                                        shrinkVertically(spring(dampingRatio = 1f, stiffness = Spring.StiffnessMedium)) +
+                                        scaleOut(targetScale = 0.96f)
                             ) {
                                 Row(
                                     modifier = Modifier
@@ -1050,6 +1069,27 @@ fun MainContent(
                                 }
                             }
                         }
+                    }
+                ) { padding ->
+                    // 3 photos on one screen (centre = selected user), below the top bar
+                    Box(modifier = Modifier.padding(padding).fillMaxSize()) {
+                        Scroll3DUsersSlider(
+                            users = filteredUsersList.value,
+                            onUserClick = { user ->
+                                val intent =
+                                    Intent(context, MessageActivity::class.java).apply {
+                                        putExtra("receiverUid", user.uid)
+                                        putExtra("receiverName", user.name)
+                                        putExtra("receiverImage", user.imageName)
+                                    }
+                                context.startActivity(intent)
+                            },
+                            onUserLongPress = { user ->
+                                longPressedUser = user
+                                userMenuOpen = true
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
                     }
                 }
 
@@ -1919,39 +1959,41 @@ fun UserActionOverlay(
 }
 
 // =====================================================================================
-//  FULLSCREEN 3D USER PHOTO SLIDER
-//   - Only photos: no text, no buttons, no boxes (top bar + nav bar stay on top).
-//   - Vertical, manual scroll, snaps to the nearest photo, distortion bend while scrolling.
-//   - Infinite loop. Photos decoded up to 4K, high filter quality.
-//   - Auto dark / light from the system theme (only visible in the thin gap between photos).
-//   - Tap = open chat, tap the edge of the next photo = scroll to it, long-press = your menu.
+//  3:4 USER PHOTO SLIDER  (3 photos on one screen, centre photo = selected user)
+//   - Photos are 3:4 portrait, 3 mm gap to the screen edges and 3 mm between photos.
+//   - The centre photo is fully visible, the previous / next user peek in above and below.
+//   - Infinite loop. One swipe = exactly the next photo, then it STOPS (no slow drifting).
+//   - Distortion bend while scrolling. Manual scroll only (no autoplay).
+//   - Photos decoded up to 4K, high filter quality. Colours follow the system theme.
+//   - Tap the centre photo = open chat, tap a peeking photo = scroll to it, long-press = menu.
 // =====================================================================================
 
 private const val SLIDER_CAM_Z = 5f
 private const val SLIDER_FOV_UNITS = 4.142f      // visible height in world units (camera z=5, fov 45)
 private const val SLIDER_DISTORTION = 2.2f
 private const val SLIDER_MAX_IMAGE_PX = 3840     // 4K
-private const val SLIDER_GAP_DP = 8f
+private const val SLIDER_GAP_MM = 3f             // gap to the screen edge AND between photos
+private const val SLIDER_MAX_CARD_FRACTION = 0.78f
 private const val SLIDER_MIN_SLIDES = 4
 
 private fun sliderWrap(value: Float, range: Float): Float = ((value % range) + range) % range
 
-/** Position (world units) of slide [index] from the screen centre. Wraps = infinite loop. */
+/** Position (world units) of slide [index] from the centre. Wraps = infinite loop. */
 private fun sliderPos(index: Int, step: Float, scroll: Float, loop: Float): Float {
     val p = -(index * step - sliderWrap(scroll, loop))
     return sliderWrap(p + loop / 2f, loop) - loop / 2f
 }
 
-/** Distance to the nearest photo (so it can snap). */
+/** Distance to the nearest photo position. */
 private fun sliderSnapDelta(target: Float, step: Float): Float =
     -(sliderWrap(target + step / 2f, step) - step / 2f)
 
 private class SliderPhysics {
     var target = 0f
     var pos = 0f
-    var momentum = 0f
     var dragging = false
-    var scrollingUntil = 0L
+    var startPage = 0
+    var vel = 0f
     var distortionTarget = 0f
     var distortionAmount = 0f
     var direction = 0f
@@ -1961,16 +2003,14 @@ private class SliderPhysics {
     val velHistory = FloatArray(5)
     val wake = Channel<Unit>(Channel.CONFLATED)
 
-    fun isScrolling(now: Long) = dragging || now < scrollingUntil
     fun poke() { wake.trySend(Unit) }
     fun burst(amount: Float) { distortionTarget = min(1f, distortionTarget + amount) }
-    fun holdScrolling(ms: Long) { scrollingUntil = System.nanoTime() + ms * 1_000_000L }
 }
 
 /**
  * Same request everywhere (preload + display) with a FIXED cache key.
- * Base64 photos have no automatic cache key in Coil, so before this they were decoded
- * again every time a card came back on screen. That was the flicker.
+ * Base64 photos have no automatic cache key in Coil, so without this they were decoded
+ * again every time a photo came back on screen (that was the flicker).
  */
 private fun sliderImageRequest(context: android.content.Context, user: SnapUser): ImageRequest {
     val imageName = user.imageName
@@ -2002,10 +2042,7 @@ fun Scroll3DUsersSlider(
     onUserLongPress: (SnapUser) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val isDark = isSystemInDarkTheme()
-    val bg = if (isDark) Color(0xFF0B0B0D) else Color(0xFFF2F2F5)
     val context = LocalContext.current
-    val density = LocalDensity.current
 
     var viewSize by remember { mutableStateOf(IntSize.Zero) }
 
@@ -2026,10 +2063,21 @@ fun Scroll3DUsersSlider(
         }
     }
     val n = slides.size
-    val unitPx = if (viewSize.height > 0) viewSize.height / SLIDER_FOV_UNITS else 0f
-    val gapPx = with(density) { SLIDER_GAP_DP.dp.toPx() }
-    // one step = exactly one full screen + a small gap that is only visible while scrolling
-    val step = if (unitPx > 0f) (viewSize.height + gapPx) / unitPx else SLIDER_FOV_UNITS
+
+    // ---- sizes: 3:4 photo, exactly 3 mm from the screen edges, 3 mm between photos ----
+    val mmPx = android.util.TypedValue.applyDimension(
+        android.util.TypedValue.COMPLEX_UNIT_MM, SLIDER_GAP_MM, context.resources.displayMetrics
+    )
+    val viewW = viewSize.width.toFloat()
+    val viewH = viewSize.height.toFloat()
+    var cardW = viewW - 2f * mmPx
+    var cardH = cardW * 4f / 3f
+    if (cardH > viewH * SLIDER_MAX_CARD_FRACTION) {      // short screens: keep the neighbours visible
+        cardH = viewH * SLIDER_MAX_CARD_FRACTION
+        cardW = cardH * 3f / 4f
+    }
+    val unitPx = if (viewH > 0f) viewH / SLIDER_FOV_UNITS else 0f
+    val step = if (unitPx > 0f) (cardH + mmPx) / unitPx else SLIDER_FOV_UNITS
     val loop = step * max(n, 1)
 
     val physics = remember { SliderPhysics() }
@@ -2042,26 +2090,28 @@ fun Scroll3DUsersSlider(
         stable.take(40).forEach { loader.enqueue(sliderImageRequest(context, it)) }
     }
 
-    // Only the photo on screen + its neighbours are composed.
-    val visible by remember(n, viewSize) {
+    // Only the photos on screen (+ one spare on each side) are composed.
+    val visible by remember(n, viewSize, step, cardH) {
         derivedStateOf {
             if (unitPx <= 0f || n == 0) emptyList<Int>()
             else {
                 val s = scrollPos.value
-                (0 until n).filter { abs(sliderPos(it, step, s, loop)) < step * 1.15f }
+                (0 until n).filter {
+                    abs(sliderPos(it, step, s, loop)) * unitPx - cardH / 2f < viewH / 2f + cardH * 0.6f
+                }
             }
         }
     }
 
     // ---------------- physics loop (sleeps when nothing moves) ----------------
-    LaunchedEffect(n, unitPx > 0f) {
-        if (n == 0) return@LaunchedEffect
+    LaunchedEffect(n, step, unitPx > 0f) {
+        if (n == 0 || unitPx <= 0f) return@LaunchedEffect
         val p = physics
         var last = 0L
         while (true) {
-            val idle = !p.isScrolling(System.nanoTime()) && abs(p.momentum) < 0.001f &&
-                    abs(p.target - p.pos) < 0.0005f && p.distortionAmount < 0.002f &&
-                    p.distortionTarget < 0.002f && abs(sliderSnapDelta(p.target, step)) <= 0.001f
+            val idle = !p.dragging && abs(p.target - p.pos) < 0.0005f && abs(p.vel) < 0.01f &&
+                    p.distortionAmount < 0.002f && p.distortionTarget < 0.002f &&
+                    abs(sliderSnapDelta(p.target, step)) <= 0.001f
             if (idle) {
                 p.wake.receive()
                 last = 0L
@@ -2071,23 +2121,31 @@ fun Scroll3DUsersSlider(
                 val dt = if (last == 0L) 0.016f else ((nanos - last) / 1_000_000_000f).coerceIn(0.001f, 0.1f)
                 last = nanos
                 val f = dt * 60f
-                val scrolling = p.isScrolling(System.nanoTime())
                 val prev = p.pos
 
-                // fling momentum
-                if (!p.dragging && scrolling) {
-                    p.target += p.momentum * f
-                    p.momentum *= 0.95f.pow(f)
-                    if (abs(p.momentum) < 0.001f) p.momentum = 0f
-                }
-                // snap to nearest photo when the finger is up
-                if (!scrolling && abs(p.momentum) < 0.001f) {
+                // finger is up -> the target is always exactly one photo position
+                if (!p.dragging) {
                     val d = sliderSnapDelta(p.target, step)
-                    if (abs(d) > 0.001f) p.target += d * (1f - 0.90f.pow(f))
+                    if (abs(d) > 0.0005f) p.target += d
                 }
-                // follow quickly while the finger is down, smoothly otherwise
-                val follow = if (p.dragging) 0.40f else 0.12f
-                p.pos += (p.target - p.pos) * (1f - (1f - follow).pow(f))
+                if (p.dragging) {
+                    // the photo follows your finger
+                    p.pos += (p.target - p.pos) * (1f - 0.5f.pow(f))
+                    p.vel = ((p.pos - prev) / dt).coerceIn(-12f, 12f)
+                } else {
+                    // Apple-style spring: quick, a tiny soft overshoot, then it stops exactly on the photo
+                    var left = dt
+                    while (left > 0f) {
+                        val h = min(left, 1f / 120f)
+                        p.vel += ((p.target - p.pos) * 900f - p.vel * 51f) * h
+                        p.pos += p.vel * h
+                        left -= h
+                    }
+                    if (abs(p.target - p.pos) < 0.0008f && abs(p.vel) < 0.02f) {
+                        p.pos = p.target
+                        p.vel = 0f
+                    }
+                }
 
                 if (abs(p.pos) > loop * 1000f) {
                     val off = floor(p.pos / loop) * loop
@@ -2127,13 +2185,12 @@ fun Scroll3DUsersSlider(
 
     // ---------------- input ----------------
     fun hit(off: Offset): Int? {
-        val cy = viewSize.height / 2f
-        val half = viewSize.height / 2f
+        val cy = viewH / 2f
         var best: Int? = null
         var bestD = Float.MAX_VALUE
         for (i in visible) {
             val pos = sliderPos(i, step, scrollPos.value, loop)
-            if (abs(off.y - (cy - pos * unitPx)) <= half && abs(pos) < bestD) {
+            if (abs(off.y - (cy - pos * unitPx)) <= cardH / 2f + mmPx / 2f && abs(pos) < bestD) {
                 bestD = abs(pos)
                 best = i
             }
@@ -2148,16 +2205,14 @@ fun Scroll3DUsersSlider(
         if (d < -loop / 2f) d += loop
         p.burst(min(1f, abs(d) * 0.3f))
         p.target += d
-        p.holdScrolling(700)
         p.poke()
     }
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(bg)
             .onSizeChanged { viewSize = it }
-            .pointerInput(n, unitPx, slides) {
+            .pointerInput(n, unitPx, step, slides) {
                 detectTapGestures(
                     onTap = { off ->
                         val i = hit(off)
@@ -2168,46 +2223,44 @@ fun Scroll3DUsersSlider(
                     onLongPress = { off -> hit(off)?.let { onUserLongPress(slides[it]) } }
                 )
             }
-            .pointerInput(n, unitPx) {
+            .pointerInput(n, unitPx, step) {
                 val tracker = VelocityTracker()
                 detectDragGestures(
                     onDragStart = {
                         tracker.resetTracking()
                         physics.dragging = true
-                        physics.momentum = 0f
+                        physics.startPage = (physics.target / step).roundToInt()
                         physics.poke()
                     },
                     onDrag = { change, amount ->
                         change.consume()
                         tracker.addPosition(change.uptimeMillis, change.position)
                         physics.burst(abs(amount.y) * 0.004f)
-                        physics.target -= amount.y / unitPx
+                        // you can drag at most about one photo away, so a swipe never runs past the next one
+                        val lo = (physics.startPage - 1.15f) * step
+                        val hi = (physics.startPage + 1.15f) * step
+                        physics.target = (physics.target - amount.y / unitPx).coerceIn(lo, hi)
                         physics.poke()
                     },
                     onDragEnd = {
                         val vy = tracker.calculateVelocity().y
                         physics.dragging = false
-                        val m = (-vy / unitPx / 60f * 0.9f).coerceIn(-0.22f, 0.22f)
-                        if (abs(m) > 0.02f) {
-                            physics.momentum = m
-                            physics.burst(min(1f, abs(m) * 2f))
-                            physics.holdScrolling(800)
-                        } else {
-                            physics.holdScrolling(120)
-                        }
+                        val nearest = (physics.target / step).roundToInt()
+                        var page = nearest.coerceIn(physics.startPage - 1, physics.startPage + 1)
+                        // a quick flick always goes to the next / previous photo
+                        if (abs(vy) > 450f) page = physics.startPage + if (vy < 0f) 1 else -1
+                        physics.target = page * step          // stop exactly on that photo
                         physics.poke()
                     },
                     onDragCancel = {
                         physics.dragging = false
-                        physics.holdScrolling(120)
+                        physics.target = (physics.target / step).roundToInt() * step
                         physics.poke()
                     }
                 )
             }
     ) {
         if (n > 0 && unitPx > 0f) {
-            val wPx = viewSize.width.toFloat()
-            val hPx = viewSize.height.toFloat()
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 visible.forEach { i ->
                     key(i) {
@@ -2217,8 +2270,8 @@ fun Scroll3DUsersSlider(
                             step = step,
                             loop = loop,
                             unitPx = unitPx,
-                            wPx = wPx,
-                            hPx = hPx,
+                            wPx = cardW,
+                            hPx = cardH,
                             scrollPos = scrollPos,
                             distortion = distortion
                         )
@@ -2229,7 +2282,7 @@ fun Scroll3DUsersSlider(
     }
 }
 
-// ---------------- ONE FULLSCREEN PHOTO ----------------
+// ---------------- ONE 3:4 PHOTO ----------------
 @Composable
 private fun SliderSlide(
     user: SnapUser,
@@ -2245,6 +2298,7 @@ private fun SliderSlide(
     val context = LocalContext.current
     val density = LocalDensity.current
     val request = remember(user.uid, user.imageName) { sliderImageRequest(context, user) }
+    val shape = RoundedCornerShape(24.dp)
 
     Box(
         modifier = Modifier
@@ -2297,13 +2351,45 @@ private fun SliderSlide(
                 }
             }
     ) {
-        AsyncImage(
-            model = request,
-            contentDescription = null,
-            modifier = Modifier.fillMaxSize(),
-            contentScale = ContentScale.Crop,     // fills the screen edge to edge, full height
-            filterQuality = FilterQuality.High,   // sharpest scaling
-            error = painterResource(R.drawable.logo)
-        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(shape)
+        ) {
+            AsyncImage(
+                model = request,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,     // 3:4 photo, no stretching
+                filterQuality = FilterQuality.High,   // sharpest scaling
+                error = painterResource(R.drawable.logo)
+            )
+        }
     }
+}
+
+// =====================================================================================
+//  APPLE-STYLE MOTION HELPERS (top bar)
+// =====================================================================================
+
+/** Shrinks a little while the finger is down and springs back with a tiny bounce. */
+@Composable
+private fun rememberApplePress(source: MutableInteractionSource, pressedScale: Float = 0.90f): State<Float> {
+    val pressed by source.collectIsPressedAsState()
+    return animateFloatAsState(
+        targetValue = if (pressed) pressedScale else 1f,
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = 500f),
+        label = "apple_press"
+    )
+}
+
+/** Fades in and slides down with a soft spring (use a different delay for each item). */
+@Composable
+private fun rememberAppleEntrance(delayMs: Long): State<Float> {
+    val progress = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        delay(delayMs)
+        progress.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = 260f))
+    }
+    return progress.asState()
 }
