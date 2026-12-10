@@ -373,12 +373,12 @@ internal class MsgTheme(
 )
 
 private val MsgStaticThemes = listOf(
-    MsgTheme("loomi", "Loomi", accent = Color(0xFF66BB6A), sent = Color(0xFF4FA854), tint = Color(0xFFDCEBD6), background = Color(0xFFF3F8F0), background2 = Color(0xFFE6F1E1)),
-    MsgTheme("love", "Love", accent = Color(0xFFEC62A8), sent = Color(0xFFEC62A8), tint = Color(0xFFFFDDEB), background = Color(0xFFFFDCEA), background2 = Color(0xFFFFC6DD), hearts = true),
-    MsgTheme("sky", "Sky", accent = Color(0xFF4A7DC9), sent = Color(0xFF4A7DC9), tint = Color(0xFFDCE6F7), background = Color(0xFFF1F5FD), background2 = Color(0xFFE4ECFA)),
-    MsgTheme("mint", "Mint", accent = Color(0xFF2E9E8F), sent = Color(0xFF2E9E8F), tint = Color(0xFFD6EEE9), background = Color(0xFFF0F9F6), background2 = Color(0xFFE0F3EE)),
-    MsgTheme("lavender", "Lavender", accent = Color(0xFF7E6BC4), sent = Color(0xFF7E6BC4), tint = Color(0xFFE5DDF6), background = Color(0xFFF6F2FD), background2 = Color(0xFFECE5FA)),
-    MsgTheme("sunset", "Sunset", accent = Color(0xFFF07A4B), sent = Color(0xFFEE6F3E), tint = Color(0xFFFFE0D2), background = Color(0xFFFFF3EC), background2 = Color(0xFFFFE4D6))
+    MsgTheme("loomi", "M3 Emerald", accent = Color(0xFF006C4C), sent = Color(0xFF006C4C), tint = Color(0xFF89F8C7), background = Color(0xFFF4FBF7), background2 = Color(0xFFE2F5EC)),
+    MsgTheme("sky", "M3 Cobalt", accent = Color(0xFF005BCB), sent = Color(0xFF005BCB), tint = Color(0xFFD8E2FF), background = Color(0xFFF8F9FE), background2 = Color(0xFFE8EEFF)),
+    MsgTheme("love", "M3 Rose", accent = Color(0xFF984061), sent = Color(0xFF984061), tint = Color(0xFFFFD9E2), background = Color(0xFFFFF8F8), background2 = Color(0xFFFFECF0), hearts = true),
+    MsgTheme("sunset", "M3 Amber", accent = Color(0xFF7A5900), sent = Color(0xFF7A5900), tint = Color(0xFFFFDEA1), background = Color(0xFFFFFDF6), background2 = Color(0xFFFFF5E0)),
+    MsgTheme("lavender", "M3 Violet", accent = Color(0xFF6B4EA2), sent = Color(0xFF6B4EA2), tint = Color(0xFFEBDCFF), background = Color(0xFFFAF7FD), background2 = Color(0xFFF1E8FB)),
+    MsgTheme("mint", "M3 Coral", accent = Color(0xFF9C4329), sent = Color(0xFF9C4329), tint = Color(0xFFFFDAD2), background = Color(0xFFFFF8F6), background2 = Color(0xFFFFEDE9))
 )
 
 /** Static themes + "Material You" (colours from the phone wallpaper, Android 12+). */
@@ -644,15 +644,15 @@ private fun msgBuildRows(
             continue
         }
         val first = !hasPrev ||
-            visible[i - 1].senderId == "system" ||
-            visible[i - 1].senderId != m.senderId ||
-            days[i - 1] != days[i] ||
-            m.timestamp - visible[i - 1].timestamp > MSG_GROUP_GAP_MS
+                visible[i - 1].senderId == "system" ||
+                visible[i - 1].senderId != m.senderId ||
+                days[i - 1] != days[i] ||
+                m.timestamp - visible[i - 1].timestamp > MSG_GROUP_GAP_MS
         val last = !hasNext ||
-            visible[i + 1].senderId == "system" ||
-            visible[i + 1].senderId != m.senderId ||
-            days[i + 1] != days[i] ||
-            visible[i + 1].timestamp - m.timestamp > MSG_GROUP_GAP_MS
+                visible[i + 1].senderId == "system" ||
+                visible[i + 1].senderId != m.senderId ||
+                days[i + 1] != days[i] ||
+                visible[i + 1].timestamp - m.timestamp > MSG_GROUP_GAP_MS
         out.add(
             MsgChatRow(
                 msg = m,
@@ -799,7 +799,47 @@ fun MessageScreen(
     val prefs = remember { context.getSharedPreferences("loomi_chat_prefs", Context.MODE_PRIVATE) }
 
     // ---- state ----
-    val messagesList = remember { mutableStateListOf<ChatMessage>() }
+    val messagesList = remember {
+        val cachedJson = prefs.getString("loomi_cache_$chatId", null)
+        val list = mutableStateListOf<ChatMessage>()
+        val twentyFourHours = 24 * 3600 * 1000L
+        val now = System.currentTimeMillis()
+        if (!cachedJson.isNullOrEmpty()) {
+            try {
+                val arr = org.json.JSONArray(cachedJson)
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    val ts = obj.getLong("timestamp")
+                    if (now - ts <= twentyFourHours) {
+                        list.add(ChatMessage(
+                            id = obj.getString("id"),
+                            senderId = obj.getString("senderId"),
+                            receiverId = obj.getString("receiverId"),
+                            message = obj.getString("message"),
+                            timestamp = ts
+                        ))
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+        list
+    }
+
+    LaunchedEffect(messagesList.toList()) {
+        try {
+            val arr = org.json.JSONArray()
+            messagesList.forEach { m ->
+                val obj = org.json.JSONObject()
+                obj.put("id", m.id)
+                obj.put("senderId", m.senderId)
+                obj.put("receiverId", m.receiverId)
+                obj.put("message", m.message)
+                obj.put("timestamp", m.timestamp)
+                arr.put(obj)
+            }
+            prefs.edit().putString("loomi_cache_$chatId", arr.toString()).apply()
+        } catch (_: Exception) {}
+    }
     val hiddenIds = remember {
         mutableStateListOf<String>().also { it.addAll(prefs.getStringSet("hidden_$chatId", emptySet()) ?: emptySet()) }
     }
@@ -830,6 +870,14 @@ fun MessageScreen(
     var isResumed by remember { mutableStateOf(true) }
     var userExists by remember { mutableStateOf(false) }
     var typingSent by remember { mutableStateOf(false) }
+
+    val tappedMessage = remember { mutableStateOf<ChatMessage?>(null) }
+    LaunchedEffect(tappedMessage.value) {
+        if (tappedMessage.value != null) {
+            delay(3000L)
+            tappedMessage.value = null
+        }
+    }
 
     val listState = rememberLazyListState()
     val focusRequester = remember { FocusRequester() }
@@ -971,6 +1019,11 @@ fun MessageScreen(
                     messagesList.add(at, msg)
                     // only messages that arrive after the first load animate
                     if (isNew && initialDone && !msg.message.startsWith("img:")) pendingAnimIds.add(msg.id)
+                }
+                val twentyFourHours = 24 * 3600 * 1000L
+                if (System.currentTimeMillis() - msg.timestamp > twentyFourHours) {
+                    database.child("chats").child(chatId).child(msg.id).removeValue()
+                    return
                 }
             }
 
@@ -1588,7 +1641,7 @@ internal fun MessageTopBar(
                             targetState = statusKey,
                             transitionSpec = {
                                 (fadeIn(tween(220, delayMillis = 60)) + slideInVertically(tween(260)) { it / 2 }) togetherWith
-                                    (fadeOut(tween(120)) + slideOutVertically(tween(200)) { -it / 2 })
+                                        (fadeOut(tween(120)) + slideOutVertically(tween(200)) { -it / 2 })
                             },
                             label = "chatStatus"
                         ) { state ->
@@ -2336,6 +2389,8 @@ internal fun ChatBubble(
                             Column(
                                 modifier = Modifier
                                     .widthIn(max = maxBubbleWidth)
+                                    .wrapContentWidth()
+                                    .wrapContentHeight()
                                     .clip(bubbleShape)
                                     .background(bubbleColor)
                                     .then(if (highlight) Modifier.border(2.dp, pal.accent, bubbleShape) else Modifier)
@@ -2352,16 +2407,12 @@ internal fun ChatBubble(
                                         onClick = { onQuoteClick(extra.replyToId) }
                                     )
                                 }
-                                // animate = true only for a message just sent / received. Old messages = plain text.
                                 SoftHeading(
                                     text = plain,
-                                    fontSize = 12.sp,
+                                    fontSize = 15.sp,
                                     color = textColor,
-                                    fontFamily = FontFamily.Monospace,
-                                    wordSpacing = 0.57f,
-                                    stagger = 0.03f,
-                                    maxTotalStagger = 0.9f,
-                                    animate = animate
+                                    fontFamily = FontFamily.Default,
+                                    stagger = 0.025f
                                 )
                             }
                         }
@@ -2397,19 +2448,6 @@ internal fun ChatBubble(
                         }
                         if (edited) {
                             Text(text = "edited", fontSize = 10.sp, color = mutedColor)
-                        }
-                        if (isMe && showStatus) {
-                            Icon(
-                                imageVector = if (isSeen) Icons.Rounded.DoneAll else Icons.Rounded.Done,
-                                contentDescription = null,
-                                tint = if (isSeen) pal.accent else mutedColor,
-                                modifier = Modifier.size(13.dp)
-                            )
-                            Text(
-                                text = if (isSeen) "Seen" else "Sent",
-                                fontSize = 10.sp,
-                                color = if (isSeen) pal.accent else mutedColor
-                            )
                         }
                     }
                 }
@@ -2738,19 +2776,7 @@ private fun MsgThemeSheet(
                 modifier = Modifier.padding(horizontal = 22.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Palette,
-                    contentDescription = null,
-                    tint = palette.onBar,
-                    modifier = Modifier.size(22.dp)
-                )
-                Spacer(Modifier.width(12.dp))
-                Text(
-                    text = "Chat theme",
-                    color = palette.onBar,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
+
             }
             Spacer(Modifier.height(16.dp))
             LazyRow(
@@ -2779,13 +2805,19 @@ private fun MsgThemeSheet(
                                     modifier = Modifier
                                         .weight(1f)
                                         .fillMaxHeight()
-                                        .background(t.sent)
+                                        .background(t.accent)
                                 )
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
                                         .fillMaxHeight()
-                                        .background(t.background2)
+                                        .background(t.tint)
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                        .background(t.background)
                                 )
                             }
                             if (selected) {
