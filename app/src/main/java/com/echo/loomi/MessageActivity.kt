@@ -103,7 +103,14 @@ import coil.compose.AsyncImage
 import com.echo.loomi.ui.theme.LoomiTheme
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.database.*
+import android.content.ContentValues
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import com.echo.loomi.ui.theme.InterFontFamily
 import java.io.ByteArrayOutputStream
+import java.io.File
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
 import java.util.Calendar
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -191,6 +198,7 @@ class MessageActivity : ComponentActivity() {
 
         setContent {
             LoomiTheme {
+              MsgFontScope {
                 val sosActive = showSOSOverlay.value
                 val selectedImage = remember { mutableStateOf<String?>(null) }
 
@@ -285,8 +293,285 @@ class MessageActivity : ComponentActivity() {
                         }
                     }
                 }
+              }
             }
         }
+    }
+}
+
+// =====================================================================================
+//  APP FONT  (one font for the whole chat: Inter from Type.kt, never the system font)
+// =====================================================================================
+
+private fun Typography.msgWithFont(f: FontFamily): Typography = copy(
+    displayLarge = displayLarge.copy(fontFamily = f),
+    displayMedium = displayMedium.copy(fontFamily = f),
+    displaySmall = displaySmall.copy(fontFamily = f),
+    headlineLarge = headlineLarge.copy(fontFamily = f),
+    headlineMedium = headlineMedium.copy(fontFamily = f),
+    headlineSmall = headlineSmall.copy(fontFamily = f),
+    titleLarge = titleLarge.copy(fontFamily = f),
+    titleMedium = titleMedium.copy(fontFamily = f),
+    titleSmall = titleSmall.copy(fontFamily = f),
+    bodyLarge = bodyLarge.copy(fontFamily = f),
+    bodyMedium = bodyMedium.copy(fontFamily = f),
+    bodySmall = bodySmall.copy(fontFamily = f),
+    labelLarge = labelLarge.copy(fontFamily = f),
+    labelMedium = labelMedium.copy(fontFamily = f),
+    labelSmall = labelSmall.copy(fontFamily = f)
+)
+
+/** Every Text / dialog / sheet inside uses the app font. */
+@Composable
+private fun MsgFontScope(content: @Composable () -> Unit) {
+    val base = MaterialTheme.typography
+    val typo = remember(base) { base.msgWithFont(InterFontFamily) }
+    MaterialTheme(
+        colorScheme = MaterialTheme.colorScheme,
+        shapes = MaterialTheme.shapes,
+        typography = typo
+    ) {
+        ProvideTextStyle(TextStyle(fontFamily = InterFontFamily), content)
+    }
+}
+
+// =====================================================================================
+//  LOCAL MESSAGE STORE
+//  Every message is saved on THIS phone (SQLite). The cloud copy is deleted after 24 hours,
+//  the phone copy stays. Photos are stored as files (a database row can't hold a big photo).
+// =====================================================================================
+
+private const val MSG_MEDIA_MARK = "img:@file"
+
+internal class MsgLocalStore private constructor(ctx: Context) :
+    SQLiteOpenHelper(ctx.applicationContext, "loomi_chat_local.db", null, 1) {
+
+    private val io = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val mediaDir = File(ctx.applicationContext.filesDir, "chat_media").apply { mkdirs() }
+
+    override fun onCreate(db: SQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS messages(" +
+                    "chat_id TEXT NOT NULL, id TEXT NOT NULL, sender TEXT, receiver TEXT, " +
+                    "message TEXT, ts INTEGER, PRIMARY KEY(chat_id, id))"
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_messages_chat_ts ON messages(chat_id, ts)")
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS extras(" +
+                    "chat_id TEXT NOT NULL, id TEXT NOT NULL, json TEXT, PRIMARY KEY(chat_id, id))"
+        )
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {}
+
+    private fun mediaFile(chatId: String, id: String): File =
+        File(File(mediaDir, chatId).apply { mkdirs() }, id)
+
+    // ---- messages ----
+
+    fun upsert(chatId: String, m: ChatMessage) {
+        try {
+            var body = m.message
+            if (body.startsWith("img:")) {
+                mediaFile(chatId, m.id).writeText(body.substring(4))
+                body = MSG_MEDIA_MARK
+            }
+            val cv = ContentValues().apply {
+                put("chat_id", chatId)
+                put("id", m.id)
+                put("sender", m.senderId)
+                put("receiver", m.receiverId)
+                put("message", body)
+                put("ts", m.timestamp)
+            }
+            writableDatabase.insertWithOnConflict("messages", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+        } catch (_: Throwable) {
+        }
+    }
+
+    /** Saves in the background. [onDone] runs after the message is safely on the phone. */
+    fun upsertAsync(chatId: String, m: ChatMessage, onDone: (() -> Unit)? = null) {
+        io.execute {
+            upsert(chatId, m)
+            onDone?.invoke()
+        }
+    }
+
+    fun deleteAsync(chatId: String, id: String) {
+        io.execute {
+            try {
+                writableDatabase.delete("messages", "chat_id=? AND id=?", arrayOf(chatId, id))
+                mediaFile(chatId, id).delete()
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private fun readMessages(chatId: String, sql: String, args: Array<String>): List<ChatMessage> {
+        val out = ArrayList<ChatMessage>()
+        try {
+            readableDatabase.rawQuery(sql, args).use { c ->
+                while (c.moveToNext()) {
+                    val id = c.getString(0)
+                    var body = c.getString(3) ?: ""
+                    if (body == MSG_MEDIA_MARK) {
+                        val f = mediaFile(chatId, id)
+                        if (!f.exists()) continue
+                        body = "img:" + f.readText()
+                    }
+                    out.add(
+                        ChatMessage(
+                            id = id,
+                            senderId = c.getString(1) ?: "",
+                            receiverId = c.getString(2) ?: "",
+                            message = body,
+                            timestamp = c.getLong(4)
+                        )
+                    )
+                }
+            }
+        } catch (_: Throwable) {
+        }
+        return out
+    }
+
+    /** Newest [limit] messages of a chat, oldest first. */
+    fun loadNewest(chatId: String, limit: Int): List<ChatMessage> =
+        readMessages(
+            chatId,
+            "SELECT id, sender, receiver, message, ts FROM messages WHERE chat_id=? ORDER BY ts DESC LIMIT ?",
+            arrayOf(chatId, limit.toString())
+        ).reversed()
+
+    /** [limit] messages older than [beforeTs], oldest first. */
+    fun loadOlder(chatId: String, beforeTs: Long, limit: Int): List<ChatMessage> =
+        readMessages(
+            chatId,
+            "SELECT id, sender, receiver, message, ts FROM messages WHERE chat_id=? AND ts<? ORDER BY ts DESC LIMIT ?",
+            arrayOf(chatId, beforeTs.toString(), limit.toString())
+        ).reversed()
+
+    // ---- replies / reactions / edited flag ----
+
+    fun upsertExtraAsync(chatId: String, id: String, e: MsgExtra) {
+        io.execute {
+            try {
+                val o = org.json.JSONObject()
+                o.put("replyToId", e.replyToId)
+                o.put("replyText", e.replyText)
+                o.put("replySender", e.replySender)
+                o.put("edited", e.edited)
+                o.put("pinnedAt", e.pinnedAt)
+                val r = org.json.JSONObject()
+                e.reactions.forEach { (k, v) -> r.put(k, v) }
+                o.put("reactions", r)
+                val cv = ContentValues().apply {
+                    put("chat_id", chatId)
+                    put("id", id)
+                    put("json", o.toString())
+                }
+                writableDatabase.insertWithOnConflict("extras", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    fun deleteExtraAsync(chatId: String, id: String) {
+        io.execute {
+            try {
+                writableDatabase.delete("extras", "chat_id=? AND id=?", arrayOf(chatId, id))
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    fun loadExtras(chatId: String): Map<String, MsgExtra> {
+        val out = HashMap<String, MsgExtra>()
+        try {
+            readableDatabase.rawQuery("SELECT id, json FROM extras WHERE chat_id=?", arrayOf(chatId)).use { c ->
+                while (c.moveToNext()) {
+                    try {
+                        val o = org.json.JSONObject(c.getString(1) ?: continue)
+                        val reacts = HashMap<String, String>()
+                        val r = o.optJSONObject("reactions")
+                        if (r != null) {
+                            val keys = r.keys()
+                            while (keys.hasNext()) {
+                                val k = keys.next()
+                                reacts[k] = r.optString(k)
+                            }
+                        }
+                        out[c.getString(0)] = MsgExtra(
+                            replyToId = o.optString("replyToId"),
+                            replyText = o.optString("replyText"),
+                            replySender = o.optString("replySender"),
+                            reactions = reacts,
+                            edited = o.optBoolean("edited"),
+                            pinnedAt = o.optLong("pinnedAt")
+                        )
+                    } catch (_: Throwable) {
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+        }
+        return out
+    }
+
+    companion object {
+        @Volatile
+        private var instance: MsgLocalStore? = null
+
+        fun get(context: Context): MsgLocalStore =
+            instance ?: synchronized(this) {
+                instance ?: MsgLocalStore(context.applicationContext).also { instance = it }
+            }
+    }
+}
+
+private suspend fun Query.msgAwait(): DataSnapshot? = suspendCancellableCoroutine { cont ->
+    val l = object : ValueEventListener {
+        override fun onDataChange(snapshot: DataSnapshot) {
+            if (cont.isActive) cont.resume(snapshot)
+        }
+
+        override fun onCancelled(error: DatabaseError) {
+            if (cont.isActive) cont.resume(null)
+        }
+    }
+    addListenerForSingleValueEvent(l)
+    cont.invokeOnCancellation { removeEventListener(l) }
+}
+
+/**
+ * Cloud auto-delete: every message older than 24 hours is first saved on this phone,
+ * then removed from the cloud (together with its reply / reaction data).
+ * Push ids are in time order, so the oldest messages come first and no database index is needed.
+ */
+private suspend fun msgPurgeExpiredFromCloud(
+    database: DatabaseReference,
+    chatId: String,
+    store: MsgLocalStore
+) {
+    val chatRef = database.child("chats").child(chatId)
+    repeat(20) {
+        val snap = chatRef.orderByKey().limitToFirst(50).msgAwait() ?: return
+        val cutoff = System.currentTimeMillis() - MSG_CLOUD_TTL_MS
+        val expired = ArrayList<ChatMessage>()
+        var foundLive = false
+        for (child in snap.children) {
+            if (child.key == "messageExtras") continue
+            val m = child.getValue(ChatMessage::class.java) ?: continue
+            if (m.id.isBlank()) continue
+            if (m.timestamp in 1L until cutoff) expired.add(m) else foundLive = true
+        }
+        if (expired.isEmpty()) return
+        withContext(Dispatchers.IO) { expired.forEach { store.upsert(chatId, it) } }   // saved on the phone first
+        for (m in expired) {
+            chatRef.child(m.id).removeValue()
+            chatRef.child("messageExtras").child(m.id).removeValue()
+        }
+        if (foundLive) return
     }
 }
 
@@ -331,6 +616,7 @@ fun parseMarkdown(text: String): AnnotatedString {
 private const val MSG_GROUP_GAP_MS = 5 * 60 * 1000L
 private const val MSG_EDIT_WINDOW_MS = 15 * 60 * 1000L
 private const val MSG_PAGE_SIZE = 40
+private const val MSG_CLOUD_TTL_MS = 24 * 3600 * 1000L   // cloud copy lives 24 hours, the phone copy stays
 private const val MSG_DARK_BLACK = 0.5f   // dark mode: bubble colours with 50% black on top
 private val MsgQuickReactions = listOf("❤️", "😂", "😮", "😢", "🙏", "👍")
 private val MsgGreen = Color(0xFF34C759)
@@ -372,44 +658,58 @@ internal class MsgTheme(
     val dynamic: Boolean = false
 )
 
-private val MsgStaticThemes = listOf(
-    MsgTheme("loomi", "M3 Emerald", accent = Color(0xFF006C4C), sent = Color(0xFF006C4C), tint = Color(0xFF89F8C7), background = Color(0xFFF4FBF7), background2 = Color(0xFFE2F5EC)),
-    MsgTheme("sky", "M3 Cobalt", accent = Color(0xFF005BCB), sent = Color(0xFF005BCB), tint = Color(0xFFD8E2FF), background = Color(0xFFF8F9FE), background2 = Color(0xFFE8EEFF)),
-    MsgTheme("love", "M3 Rose", accent = Color(0xFF984061), sent = Color(0xFF984061), tint = Color(0xFFFFD9E2), background = Color(0xFFFFF8F8), background2 = Color(0xFFFFECF0), hearts = true),
-    MsgTheme("sunset", "M3 Amber", accent = Color(0xFF7A5900), sent = Color(0xFF7A5900), tint = Color(0xFFFFDEA1), background = Color(0xFFFFFDF6), background2 = Color(0xFFFFF5E0)),
-    MsgTheme("lavender", "M3 Violet", accent = Color(0xFF6B4EA2), sent = Color(0xFF6B4EA2), tint = Color(0xFFEBDCFF), background = Color(0xFFFAF7FD), background2 = Color(0xFFF1E8FB)),
-    MsgTheme("mint", "M3 Coral", accent = Color(0xFF9C4329), sent = Color(0xFF9C4329), tint = Color(0xFFFFDAD2), background = Color(0xFFFFF8F6), background2 = Color(0xFFFFEDE9))
+private fun msgMix(a: Color, b: Color, t: Float): Color = Color(
+    red = a.red + (b.red - a.red) * t,
+    green = a.green + (b.green - a.green) * t,
+    blue = a.blue + (b.blue - a.blue) * t,
+    alpha = 1f
 )
 
-/** Static themes + "Material You" (colours from the phone wallpaper, Android 12+). */
-@Composable
-private fun rememberMsgThemes(): List<MsgTheme> {
-    val context = LocalContext.current
-    val isDark = isSystemInDarkTheme()
-    return remember(isDark) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val scheme = if (isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-            MsgStaticThemes + MsgTheme(
-                id = "you",
-                name = "Material You",
-                accent = scheme.primary,
-                sent = scheme.primary,
-                tint = scheme.secondaryContainer,
-                background = scheme.surface,
-                background2 = scheme.surface,
-                onSent = scheme.onPrimary,
-                dynamic = true
-            )
-        } else {
-            MsgStaticThemes
-        }
-    }
+private val MsgGoogleBlue = Color(0xFF4285F4)
+private val MsgGoogleRed = Color(0xFFEA4335)
+private val MsgGoogleYellow = Color(0xFFFBBC04)
+private val MsgGoogleGreen = Color(0xFF34A853)
+
+/**
+ * One theme = 3 soft colours made from a Google colour:
+ *   50% colour  (your bubble, buttons)   -> accent / sent
+ *   light tint  (input bar, chips)       -> tint
+ *   very light  (chat wallpaper)         -> background
+ * Only light colours, text on them is dark.
+ */
+private fun msgGoogleTheme(id: String, name: String, base: Color, hearts: Boolean = false): MsgTheme {
+    val half = msgMix(base, Color.White, 0.5f)
+    return MsgTheme(
+        id = id,
+        name = name,
+        accent = half,
+        sent = half,
+        tint = msgMix(base, Color.White, 0.78f),
+        background = msgMix(base, Color.White, 0.94f),
+        background2 = msgMix(base, Color.White, 0.87f),
+        onSent = Color(0xFF1B1B1F),
+        hearts = hearts
+    )
 }
+
+// the ids are kept from the old themes, so chats that already saved a theme still open fine
+private val MsgStaticThemes = listOf(
+    msgGoogleTheme("loomi", "Blue", MsgGoogleBlue),
+    msgGoogleTheme("sky", "Green", MsgGoogleGreen),
+    msgGoogleTheme("love", "Red", MsgGoogleRed, hearts = true),
+    msgGoogleTheme("sunset", "Yellow", MsgGoogleYellow),
+    msgGoogleTheme("lavender", "Aqua", msgMix(MsgGoogleBlue, MsgGoogleGreen, 0.5f)),
+    msgGoogleTheme("mint", "Peach", msgMix(MsgGoogleRed, MsgGoogleYellow, 0.5f))
+)
+
+@Composable
+private fun rememberMsgThemes(): List<MsgTheme> = MsgStaticThemes
 
 /** Every colour the chat screen needs for the chosen theme + light / dark mode. */
 @Immutable
 internal class MsgPalette(
     val accent: Color,
+    val accentDeep: Color,     // darker accent for small text / icons on light surfaces
     val sent: Color,          // your bubble
     val onSent: Color,        // text on your bubble
     val received: Color,      // their bubble (soft, see-through)
@@ -427,13 +727,15 @@ internal class MsgPalette(
 )
 
 private fun msgPalette(theme: MsgTheme, isDark: Boolean): MsgPalette {
+    val textDark = Color(0xFF1B1B1F)
     if (!isDark) {
         return MsgPalette(
             accent = theme.accent,
+            accentDeep = msgMix(theme.accent, Color.Black, 0.45f),
             sent = theme.sent,
             onSent = theme.onSent,
-            received = Color.White.copy(alpha = 0.55f),
-            onBubble = Color.Black.copy(alpha = 0.75f),
+            received = Color.White.copy(alpha = 0.85f),
+            onBubble = textDark,
             background = theme.background,
             background2 = theme.background2,
             bar = theme.tint.copy(alpha = 0.85f),
@@ -446,31 +748,18 @@ private fun msgPalette(theme: MsgTheme, isDark: Boolean): MsgPalette {
             isDark = false
         )
     }
+    // dark phone mode: the screen is dark, but the bubbles stay LIGHT (50% colour, dark text)
     val darkBase = Color(0xFF0B0B0D)
-    val sent: Color
-    val background: Color
-    val background2: Color
-    val bar: Color
-    if (theme.dynamic) {
-        sent = theme.sent
-        background = theme.background
-        background2 = theme.background2
-        bar = theme.tint
-    } else {
-        sent = Color.Black.copy(alpha = MSG_DARK_BLACK).compositeOver(theme.sent)
-        background = theme.accent.copy(alpha = 0.07f).compositeOver(darkBase)
-        background2 = theme.accent.copy(alpha = 0.14f).compositeOver(darkBase)
-        bar = theme.accent.copy(alpha = 0.18f).compositeOver(Color(0xFF161618))
-    }
     return MsgPalette(
         accent = theme.accent,
-        sent = sent,
-        onSent = if (theme.dynamic) theme.onSent else Color.White,
-        received = Color.White.copy(alpha = 0.12f),
-        onBubble = Color.White,
-        background = background,
-        background2 = background2,
-        bar = bar,
+        accentDeep = theme.accent,
+        sent = theme.sent,
+        onSent = theme.onSent,
+        received = Color(0xFFE6E8EB),
+        onBubble = textDark,
+        background = theme.accent.copy(alpha = 0.07f).compositeOver(darkBase),
+        background2 = theme.accent.copy(alpha = 0.14f).compositeOver(darkBase),
+        bar = theme.accent.copy(alpha = 0.18f).compositeOver(Color(0xFF161618)),
         surface = Color(0xFF242427),
         onBar = Color.White,
         muted = Color.White.copy(alpha = 0.55f),
@@ -799,47 +1088,12 @@ fun MessageScreen(
     val prefs = remember { context.getSharedPreferences("loomi_chat_prefs", Context.MODE_PRIVATE) }
 
     // ---- state ----
-    val messagesList = remember {
-        val cachedJson = prefs.getString("loomi_cache_$chatId", null)
-        val list = mutableStateListOf<ChatMessage>()
-        val twentyFourHours = 24 * 3600 * 1000L
-        val now = System.currentTimeMillis()
-        if (!cachedJson.isNullOrEmpty()) {
-            try {
-                val arr = org.json.JSONArray(cachedJson)
-                for (i in 0 until arr.length()) {
-                    val obj = arr.getJSONObject(i)
-                    val ts = obj.getLong("timestamp")
-                    if (now - ts <= twentyFourHours) {
-                        list.add(ChatMessage(
-                            id = obj.getString("id"),
-                            senderId = obj.getString("senderId"),
-                            receiverId = obj.getString("receiverId"),
-                            message = obj.getString("message"),
-                            timestamp = ts
-                        ))
-                    }
-                }
-            } catch (_: Exception) {}
-        }
-        list
-    }
-
-    LaunchedEffect(messagesList.toList()) {
-        try {
-            val arr = org.json.JSONArray()
-            messagesList.forEach { m ->
-                val obj = org.json.JSONObject()
-                obj.put("id", m.id)
-                obj.put("senderId", m.senderId)
-                obj.put("receiverId", m.receiverId)
-                obj.put("message", m.message)
-                obj.put("timestamp", m.timestamp)
-                arr.put(obj)
-            }
-            prefs.edit().putString("loomi_cache_$chatId", arr.toString()).apply()
-        } catch (_: Exception) {}
-    }
+    // Messages live on this phone (SQLite). The cloud copy is deleted after 24 hours, the phone copy stays.
+    val localStore = remember { MsgLocalStore.get(context) }
+    val localExtras = remember(chatId) { HashMap<String, MsgExtra>() }
+    val messagesList = remember { mutableStateListOf<ChatMessage>() }
+    var localLoaded by remember { mutableStateOf(false) }
+    var localHasMore by remember { mutableStateOf(true) }
     val hiddenIds = remember {
         mutableStateListOf<String>().also { it.addAll(prefs.getStringSet("hidden_$chatId", emptySet()) ?: emptySet()) }
     }
@@ -889,6 +1143,35 @@ fun MessageScreen(
     val theme = themes.firstOrNull { it.id == themeId } ?: themes[0]
     val palette = remember(theme, isDark) { msgPalette(theme, isDark) }
     val avatar = rememberMsgAvatar(receiverImage)
+
+    // ---- load what is saved on this phone, so old chats are always here (even offline) ----
+    LaunchedEffect(chatId) {
+        prefs.edit().remove("loomi_cache_$chatId").apply()   // old 24h cache, replaced by the phone database
+        val savedMessages = withContext(Dispatchers.IO) { localStore.loadNewest(chatId, MSG_PAGE_SIZE * 2) }
+        val savedExtras = withContext(Dispatchers.IO) { localStore.loadExtras(chatId) }
+        savedMessages.forEach { knownIds.add(it.id) }
+        val have = messagesList.map { it.id }.toHashSet()
+        val merged = (messagesList.toList() + savedMessages.filter { it.id !in have }).sortedBy { it.timestamp }
+        messagesList.clear()
+        messagesList.addAll(merged)
+        localExtras.putAll(savedExtras)
+        val m = HashMap<String, MsgExtra>(localExtras)
+        m.putAll(extras)
+        extras = m
+        localLoaded = true
+    }
+
+    // ---- cloud auto-delete: messages older than 24 hours are saved here, then removed from the cloud ----
+    LaunchedEffect(chatId) {
+        delay(3000)          // let the listeners deliver first
+        while (true) {
+            try {
+                msgPurgeExpiredFromCloud(database, chatId, localStore)
+            } catch (_: Exception) {
+            }
+            delay(15 * 60 * 1000L)
+        }
+    }
 
     val rows by remember {
         derivedStateOf { msgBuildRows(messagesList.toList(), hiddenIds.toSet(), currentUid, plainCache) }
@@ -991,7 +1274,24 @@ fun MessageScreen(
                     pinnedAt = child.child("pinnedAt").getValue(Long::class.java) ?: 0L
                 )
             }
-            extras = map
+            // keep reply / reaction data on the phone, also after the cloud copy is auto-deleted
+            val now = System.currentTimeMillis()
+            for ((key, value) in map) {
+                if (localExtras[key] != value) {
+                    localExtras[key] = value
+                    localStore.upsertExtraAsync(chatId, key, value)
+                }
+            }
+            for (key in localExtras.keys.toList()) {
+                if (key in map) continue
+                val ts = messagesList.firstOrNull { it.id == key }?.timestamp
+                // recent message without extras in the cloud = they were removed for everyone
+                if (ts != null && now - ts < MSG_CLOUD_TTL_MS) {
+                    localExtras.remove(key)
+                    localStore.deleteExtraAsync(chatId, key)
+                }
+            }
+            extras = HashMap(localExtras)
         }
         onDispose { off() }
     }
@@ -1020,10 +1320,14 @@ fun MessageScreen(
                     // only messages that arrive after the first load animate
                     if (isNew && initialDone && !msg.message.startsWith("img:")) pendingAnimIds.add(msg.id)
                 }
-                val twentyFourHours = 24 * 3600 * 1000L
-                if (System.currentTimeMillis() - msg.timestamp > twentyFourHours) {
-                    database.child("chats").child(chatId).child(msg.id).removeValue()
-                    return
+                // keep a copy on this phone; the cloud copy is deleted after 24 hours
+                val expired = System.currentTimeMillis() - msg.timestamp > MSG_CLOUD_TTL_MS
+                localStore.upsertAsync(chatId, msg) {
+                    if (expired) {
+                        val chatRef = database.child("chats").child(chatId)
+                        chatRef.child(msg.id).removeValue()
+                        chatRef.child("messageExtras").child(msg.id).removeValue()
+                    }
                 }
             }
 
@@ -1032,11 +1336,17 @@ fun MessageScreen(
                 val msg = snapshot.getValue(ChatMessage::class.java) ?: return
                 val idx = messagesList.indexOfFirst { it.id == msg.id }
                 if (idx >= 0 && messagesList[idx] != msg) messagesList[idx] = msg
+                localStore.upsertAsync(chatId, msg)
             }
 
             override fun onChildRemoved(snapshot: DataSnapshot) {
                 val key = snapshot.key ?: return
+                val removed = snapshot.getValue(ChatMessage::class.java)
+                // removed after 24 hours = the cloud auto-delete -> the message stays on this phone
+                if (removed != null && System.currentTimeMillis() - removed.timestamp >= MSG_CLOUD_TTL_MS - 60_000L) return
+                // otherwise somebody used "Delete for everyone"
                 messagesList.removeAll { it.id == key }
+                localStore.deleteAsync(chatId, key)
             }
 
             override fun onChildMoved(snapshot: DataSnapshot, previousChildName: String?) {}
@@ -1114,9 +1424,22 @@ fun MessageScreen(
             val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
             lastVisible to info.totalItemsCount
         }.distinctUntilChanged().collect { (lastVisible, total) ->
-            if (total > 0 && lastVisible >= total - 4 && hasMore && loaded && !loadingMore) {
-                loadingMore = true
-                limit += MSG_PAGE_SIZE
+            if (total > 0 && lastVisible >= total - 4 && loaded && !loadingMore) {
+                if (hasMore) {
+                    loadingMore = true
+                    limit += MSG_PAGE_SIZE
+                } else if (localHasMore) {
+                    // the cloud has no more (auto-deleted after 24h) -> read older messages from the phone
+                    loadingMore = true
+                    val oldest = messagesList.firstOrNull()?.timestamp ?: Long.MAX_VALUE
+                    val older = withContext(Dispatchers.IO) { localStore.loadOlder(chatId, oldest, MSG_PAGE_SIZE) }
+                    val have = messagesList.map { it.id }.toHashSet()
+                    val fresh = older.filter { it.id !in have }
+                    fresh.forEach { knownIds.add(it.id) }
+                    if (fresh.isNotEmpty()) messagesList.addAll(0, fresh)
+                    if (older.size < MSG_PAGE_SIZE) localHasMore = false
+                    loadingMore = false
+                }
             }
         }
     }
@@ -1185,6 +1508,10 @@ fun MessageScreen(
     fun deleteForEveryone(msg: ChatMessage) {
         database.child("chats").child(chatId).child(msg.id).removeValue()
         database.child("chats").child(chatId).child("messageExtras").child(msg.id).removeValue()
+        messagesList.removeAll { it.id == msg.id }
+        localStore.deleteAsync(chatId, msg.id)
+        localExtras.remove(msg.id)
+        localStore.deleteExtraAsync(chatId, msg.id)
     }
 
     suspend fun encodeAndSendImage(bitmap: Bitmap) {
@@ -1284,7 +1611,7 @@ fun MessageScreen(
                     .fillMaxWidth()
                     .weight(1f)
             ) {
-                if (loaded && messagesList.isEmpty() && !isReceiverTyping) {
+                if (loaded && localLoaded && messagesList.isEmpty() && !isReceiverTyping) {
                     Column(
                         modifier = Modifier.align(Alignment.Center),
                         horizontalAlignment = Alignment.CenterHorizontally
@@ -1408,7 +1735,7 @@ fun MessageScreen(
                             ) {
                                 Text(
                                     text = if (unread > 99) "99+" else unread.toString(),
-                                    color = Color.White,
+                                    color = palette.onSent,
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -1653,12 +1980,12 @@ internal fun MessageTopBar(
                                     Text(
                                         text = "typing",
                                         fontSize = 12.sp,
-                                        color = pal.accent,
+                                        color = pal.accentDeep,
                                         fontWeight = FontWeight.Medium
                                     )
                                     MonoLoader(
                                         animation = MonoLoaderType.Pulse,
-                                        color = pal.accent,
+                                        color = pal.accentDeep,
                                         size = 16.dp,
                                         speed = 0.8f
                                     )
@@ -1798,7 +2125,7 @@ private fun MsgSearchBar(
                         value = query,
                         onValueChange = onQueryChange,
                         singleLine = true,
-                        textStyle = TextStyle(color = textColor, fontSize = 15.sp),
+                        textStyle = TextStyle(color = textColor, fontSize = 15.sp, fontFamily = InterFontFamily),
                         cursorBrush = SolidColor(palette.accent),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -2052,7 +2379,7 @@ private fun ChatInputBar(
                         painter = painterResource(R.drawable.camera),
                         contentDescription = "Camera",
                         modifier = Modifier.size(24.dp),
-                        tint = Color.White
+                        tint = palette.onSent
                     )
                 }
 
@@ -2066,7 +2393,7 @@ private fun ChatInputBar(
                         .padding(vertical = 10.dp)
                         .focusRequester(focusRequester)
                         .onFocusChanged { if (it.isFocused) showEmoji = false },
-                    textStyle = TextStyle(color = palette.onBar, fontSize = 16.sp),
+                    textStyle = TextStyle(color = palette.onBar, fontSize = 16.sp, fontFamily = InterFontFamily),
                     cursorBrush = SolidColor(palette.accent),
                     maxLines = 5,
                     // keyboard Enter = send
@@ -2126,7 +2453,7 @@ private fun ChatInputBar(
                         Icon(
                             painter = painterResource(R.drawable.send),
                             contentDescription = "Send",
-                            tint = Color.White,
+                            tint = palette.onSent,
                             modifier = Modifier.size(21.dp)
                         )
                     }
@@ -2298,7 +2625,7 @@ internal fun ChatBubble(
             Icon(
                 imageVector = Icons.AutoMirrored.Rounded.Reply,
                 contentDescription = null,
-                tint = pal.accent,
+                tint = pal.accentDeep,
                 modifier = Modifier
                     .padding(start = 2.dp)
                     .size(22.dp)
@@ -2411,7 +2738,7 @@ internal fun ChatBubble(
                                     text = plain,
                                     fontSize = 15.sp,
                                     color = textColor,
-                                    fontFamily = FontFamily.Default,
+                                    fontFamily = InterFontFamily,
                                     stagger = 0.025f
                                 )
                             }
@@ -2467,11 +2794,8 @@ private fun MsgQuote(
 ) {
     // card inside the bubble: lighter background, bar on the left, bold name
     val onColor = if (isMe) pal.onSent else pal.onBubble
-    val cardColor = when {
-        isMe -> Color.White.copy(alpha = 0.22f)
-        pal.isDark -> Color.White.copy(alpha = 0.10f)
-        else -> Color.Black.copy(alpha = 0.06f)
-    }
+    // bubbles are always light, so the quote card is a soft darker shade of the bubble
+    val cardColor = if (isMe) Color.Black.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f)
     Row(
         modifier = modifier
             .widthIn(min = 150.dp)
@@ -2484,7 +2808,7 @@ private fun MsgQuote(
             modifier = Modifier
                 .width(4.dp)
                 .fillMaxHeight()
-                .background(if (isMe) pal.onSent else pal.accent)
+                .background(if (isMe) pal.onSent.copy(alpha = 0.55f) else pal.accentDeep)
         )
         Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
             Text(
@@ -2824,7 +3148,7 @@ private fun MsgThemeSheet(
                                 Icon(
                                     imageVector = Icons.Rounded.Check,
                                     contentDescription = null,
-                                    tint = Color.White,
+                                    tint = Color(0xFF1B1B1F),
                                     modifier = Modifier
                                         .align(Alignment.Center)
                                         .size(24.dp)
