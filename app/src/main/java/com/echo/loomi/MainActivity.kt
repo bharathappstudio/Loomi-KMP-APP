@@ -115,30 +115,6 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.util.lerp
-import android.graphics.Bitmap
-import androidx.compose.foundation.interaction.collectIsPressedAsState
-import coil.imageLoader
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.runtime.State
-import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.key
-import androidx.compose.ui.graphics.FilterQuality
-import androidx.compose.ui.graphics.drawscope.clipRect
-import androidx.compose.ui.graphics.drawscope.withTransform
-import androidx.compose.ui.input.pointer.util.VelocityTracker
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.unit.IntSize
-import coil.size.Precision
-import kotlinx.coroutines.channels.Channel
-import kotlin.math.PI
-import kotlin.math.ceil
-import kotlin.math.floor
-import kotlin.math.max
-import kotlin.math.min
-import kotlin.math.pow
 
 class MainActivity : ComponentActivity() {
 
@@ -803,17 +779,6 @@ fun MainContent(
                                 .fillMaxWidth()
                                 .background(Color.Transparent)
                         ) {
-                            // Apple-style motion: items spring in one after another, and shrink a little while pressed
-                            val profileSource = remember { MutableInteractionSource() }
-                            val logoSource = remember { MutableInteractionSource() }
-                            val settingsSource = remember { MutableInteractionSource() }
-                            val profilePress by rememberApplePress(profileSource)
-                            val logoPress by rememberApplePress(logoSource)
-                            val settingsPress by rememberApplePress(settingsSource)
-                            val enterProfile by rememberAppleEntrance(0L)
-                            val enterLogo by rememberAppleEntrance(70L)
-                            val enterSettings by rememberAppleEntrance(140L)
-
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -824,21 +789,12 @@ fun MainContent(
                                     modifier = Modifier
                                         .size(50.dp)
                                         .align(Alignment.CenterStart)
-                                        .graphicsLayer {
-                                            val s = profilePress * (0.80f + 0.20f * enterProfile)
-                                            scaleX = s
-                                            scaleY = s
-                                            alpha = enterProfile.coerceIn(0f, 1f)
-                                            translationY = (1f - enterProfile) * -18.dp.toPx()
-                                        }
                                         .clip(CircleShape)
                                         .background(
                                             if (isDark) Color.White else Color(0xFFFFFCDC),
                                             CircleShape
                                         )
                                         .combinedClickable(
-                                            interactionSource = profileSource,
-                                            indication = null,
                                             onClick = {
                                                 context.startActivity(
                                                     Intent(
@@ -920,14 +876,7 @@ fun MainContent(
 
                                 Box(
                                     modifier = Modifier.align(Alignment.Center)
-                                        .graphicsLayer {
-                                            val s = logoPress * (0.85f + 0.15f * enterLogo)
-                                            scaleX = s
-                                            scaleY = s
-                                            alpha = enterLogo.coerceIn(0f, 1f)
-                                            translationY = (1f - enterLogo) * -18.dp.toPx()
-                                        }
-                                        .clickable(interactionSource = logoSource, indication = null) {
+                                        .clickable {
                                             context.startActivity(
                                                 Intent(
                                                     context,
@@ -958,16 +907,7 @@ fun MainContent(
                                                 )
                                             )
                                         },
-                                        interactionSource = settingsSource,
-                                        modifier = Modifier
-                                            .graphicsLayer {
-                                                val s = settingsPress * (0.80f + 0.20f * enterSettings)
-                                                scaleX = s
-                                                scaleY = s
-                                                alpha = enterSettings.coerceIn(0f, 1f)
-                                                translationY = (1f - enterSettings) * -18.dp.toPx()
-                                            }
-                                            .size(35.dp).clip(CircleShape).background(
+                                        modifier = Modifier.size(35.dp).clip(CircleShape).background(
                                             if (isDark) Color.White else Color(0xFFFFECB3).copy(
                                                 alpha = 0.5f
                                             ), CircleShape
@@ -985,12 +925,8 @@ fun MainContent(
 
                             AnimatedVisibility(
                                 visible = isSearchVisible,
-                                enter = fadeIn(tween(220)) +
-                                        expandVertically(spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow)) +
-                                        scaleIn(initialScale = 0.94f, animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow)),
-                                exit = fadeOut(tween(140)) +
-                                        shrinkVertically(spring(dampingRatio = 1f, stiffness = Spring.StiffnessMedium)) +
-                                        scaleOut(targetScale = 0.96f)
+                                enter = fadeIn(animationSpec = tween(100)) + expandVertically(),
+                                exit = fadeOut(animationSpec = tween(100)) + shrinkVertically()
                             ) {
                                 Row(
                                     modifier = Modifier
@@ -1071,25 +1007,119 @@ fun MainContent(
                         }
                     }
                 ) { padding ->
-                    // 3 photos on one screen (centre = selected user), below the top bar
                     Box(modifier = Modifier.padding(padding).fillMaxSize()) {
-                        Scroll3DUsersSlider(
-                            users = filteredUsersList.value,
-                            onUserClick = { user ->
-                                val intent =
-                                    Intent(context, MessageActivity::class.java).apply {
-                                        putExtra("receiverUid", user.uid)
-                                        putExtra("receiverName", user.name)
-                                        putExtra("receiverImage", user.imageName)
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(bottom = 120.dp)
+                        ) {
+                            // Stories Row at the Top
+                            item {
+                                AnimatedVisibility(
+                                    visible = isStoriesVisible,
+                                    enter = fadeIn(animationSpec = tween(300)) + expandVertically(),
+                                    exit = fadeOut(animationSpec = tween(300)) + shrinkVertically()
+                                ) {
+                                    Column {
+                                        if (storiesList.isNotEmpty()) {
+                                            LazyRow(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(vertical = 12.dp),
+                                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                            ) {
+                                                items(storiesList, key = { it.id }) { story ->
+                                                    Column(
+                                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                                        modifier = Modifier.clickable {
+                                                            selectedStoryForSheet = story
+                                                        }
+                                                    ) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .size(68.dp)
+                                                                .clip(CircleShape)
+                                                                .border(
+                                                                    2.dp,
+                                                                    Color(0xFF81C995),
+                                                                    CircleShape
+                                                                )
+                                                                .padding(3.dp)
+                                                                .clip(CircleShape)
+                                                                .background(
+                                                                    Color.Gray.copy(
+                                                                        alpha = 0.1f
+                                                                    )
+                                                                )
+                                                        ) {
+                                                            val storyBitmap = remember(story.image) {
+                                                                try {
+                                                                    val imageBytes = Base64.decode(story.image, Base64.DEFAULT)
+                                                                    BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size)
+                                                                } catch (e: Throwable) {
+                                                                    null
+                                                                }
+                                                            }
+                                                            if (storyBitmap != null) {
+                                                                Image(
+                                                                    bitmap = storyBitmap.asImageBitmap(),
+                                                                    contentDescription = null,
+                                                                    modifier = Modifier.fillMaxSize(),
+                                                                    contentScale = ContentScale.Crop
+                                                                )
+                                                            } else if (story.userProfileImage.isNotEmpty()) {
+                                                                AsyncImage(
+                                                                    model = story.userProfileImage,
+                                                                    contentDescription = null,
+                                                                    modifier = Modifier.fillMaxSize(),
+                                                                    contentScale = ContentScale.Crop
+                                                                )
+                                                            }
+                                                        }
+                                                        Spacer(modifier = Modifier.height(4.dp))
+                                                        Text(
+                                                            text = story.userName.split(" ")
+                                                                .firstOrNull() ?: "",
+                                                            fontSize = 11.sp,
+                                                            fontWeight = FontWeight.Medium,
+                                                            color = MaterialTheme.colorScheme.onSurface.copy(
+                                                                alpha = 0.7f
+                                                            )
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            HorizontalDivider(
+                                                modifier = Modifier.fillMaxWidth()
+                                                    .padding(horizontal = 16.dp),
+                                                thickness = 1.dp,
+                                                color = if (isDark) Color.White.copy(alpha = 0.15f) else MaterialTheme.colorScheme.onSurface.copy(
+                                                    alpha = 0.08f
+                                                )
+                                            )
+                                        }
                                     }
-                                context.startActivity(intent)
-                            },
-                            onUserLongPress = { user ->
-                                longPressedUser = user
-                                userMenuOpen = true
-                            },
-                            modifier = Modifier.fillMaxSize()
-                        )
+                                }
+                            }
+
+                            items(items = filteredUsersList.value, key = { it.uid }) { user ->
+                                SnapChatItem(
+                                    user = user,
+                                    isAnimating = animatingUserUid == user.uid,
+                                    onClick = {
+                                        val intent =
+                                            Intent(context, MessageActivity::class.java).apply {
+                                                putExtra("receiverUid", user.uid)
+                                                putExtra("receiverName", user.name)
+                                                putExtra("receiverImage", user.imageName)
+                                            }
+                                        context.startActivity(intent)
+                                    }, onLongClick = {
+                                        longPressedUser = user
+                                        userMenuOpen = true
+                                    })
+                            }
+                        }
                     }
                 }
 
@@ -1225,6 +1255,103 @@ fun MainContent(
                 )
             }
         }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun SnapChatItem(user: SnapUser, onClick: () -> Unit, onLongClick: () -> Unit, isAnimating: Boolean = false) {
+    val isDark = isSystemInDarkTheme()
+
+    val scale = remember { Animatable(1f) }
+    val rotation = remember { Animatable(0f) }
+
+    LaunchedEffect(isAnimating) {
+        if (isAnimating) {
+            launch {
+                scale.animateTo(0.85f, spring(dampingRatio = Spring.DampingRatioHighBouncy, stiffness = Spring.StiffnessLow))
+                scale.animateTo(1f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium))
+            }
+            launch {
+                rotation.animateTo(3f, spring(dampingRatio = Spring.DampingRatioHighBouncy))
+                rotation.animateTo(-3f, spring(dampingRatio = Spring.DampingRatioHighBouncy))
+                rotation.animateTo(0f, spring(dampingRatio = Spring.DampingRatioMediumBouncy))
+            }
+        }
+    }
+
+    Row(modifier = Modifier
+        .fillMaxWidth()
+        .graphicsLayer {
+            scaleX = scale.value
+            scaleY = scale.value
+            rotationZ = rotation.value
+        }
+        .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+        .drawBehind {
+            val strokeWidth = 1.dp.toPx()
+            val y = size.height - strokeWidth / 2
+            drawLine(color = if (isDark) Color.White.copy(alpha = 0.15f) else Color.Gray.copy(alpha = 0.1f), start = Offset(0f, y), end = Offset(size.width, y), strokeWidth = strokeWidth)
+        }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        val statusColor = if (user.status == "Online") Color(0xFFA5D6A7)
+        else if (isDark) Color.White.copy(alpha = 0.2f)
+        else Color(0xFFFFD54F).copy(alpha = 0.5f)
+
+        Box(modifier = Modifier.size(50.dp).border(width = 2.dp, color = statusColor, shape = CircleShape).background(MaterialTheme.colorScheme.surface, CircleShape), contentAlignment = Alignment.Center) {
+            val context = LocalContext.current
+            val imageRequest = remember(user.imageName) {
+                val data: Any = if (user.imageName.startsWith("data:image")) {
+                    try {
+                        val base64Data = user.imageName.substringAfter("base64,")
+                        Base64.decode(base64Data, Base64.DEFAULT)
+                    } catch (e: Exception) {
+                        user.imageName
+                    }
+                } else if (user.imageName.startsWith("http")) {
+                    user.imageName
+                } else if (user.imageName.isNotEmpty()) {
+                    "file:///android_asset/${user.imageName}"
+                } else {
+                    R.drawable.logo
+                }
+
+                ImageRequest.Builder(context)
+                    .data(data)
+                    .crossfade(true)
+                    .size(150, 150)
+                    .build()
+            }
+            AsyncImage(
+                model = imageRequest,
+                contentDescription = null,
+                modifier = Modifier.padding(4.dp).clip(CircleShape),
+                contentScale = ContentScale.Crop,
+                error = painterResource(R.drawable.logo)
+            )
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(text = user.name, fontSize = 17.sp, fontWeight = FontWeight.Normal, color = MaterialTheme.colorScheme.onSurface)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                val displayMsg = remember(user.lastMessage) {
+                    if (user.lastMessage.startsWith("img:")) "Sent an image"
+                    else EncryptionUtils.decrypt(user.lastMessage)
+                }
+                val statusText = when {
+                    displayMsg.isNotEmpty() -> displayMsg
+                    user.status == "Online" -> "Online"
+                    else -> "Last seen ${formatLastSeen(user.lastSeen)}"
+                }
+                Text(text = "➤", color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f), fontSize = 11.sp, modifier = Modifier.padding(end = 4.dp))
+                Text(text = statusText, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f), fontSize = 13.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            }
+        }
+        Icon(
+            painter = painterResource(id = R.drawable.heart),
+            contentDescription = null,
+            modifier = Modifier.size(28.dp).padding(end = 4.dp),
+            tint = if (user.isPinned) Color.Red else (if (isDark) Color.White.copy(alpha = 0.6f) else Color.Black.copy(alpha = 0.4f))
+        )
     }
 }
 
@@ -1956,440 +2083,4 @@ fun UserActionOverlay(
             }
         }
     }
-}
-
-// =====================================================================================
-//  3:4 USER PHOTO SLIDER  (3 photos on one screen, centre photo = selected user)
-//   - Photos are 3:4 portrait, 3 mm gap to the screen edges and 3 mm between photos.
-//   - The centre photo is fully visible, the previous / next user peek in above and below.
-//   - Infinite loop. One swipe = exactly the next photo, then it STOPS (no slow drifting).
-//   - Distortion bend while scrolling. Manual scroll only (no autoplay).
-//   - Photos decoded up to 4K, high filter quality. Colours follow the system theme.
-//   - Tap the centre photo = open chat, tap a peeking photo = scroll to it, long-press = menu.
-// =====================================================================================
-
-private const val SLIDER_CAM_Z = 5f
-private const val SLIDER_FOV_UNITS = 4.142f      // visible height in world units (camera z=5, fov 45)
-private const val SLIDER_DISTORTION = 2.2f
-private const val SLIDER_MAX_IMAGE_PX = 3840     // 4K
-private const val SLIDER_GAP_MM = 3f             // gap to the screen edge AND between photos
-private const val SLIDER_MAX_CARD_FRACTION = 0.78f
-private const val SLIDER_MIN_SLIDES = 4
-
-private fun sliderWrap(value: Float, range: Float): Float = ((value % range) + range) % range
-
-/** Position (world units) of slide [index] from the centre. Wraps = infinite loop. */
-private fun sliderPos(index: Int, step: Float, scroll: Float, loop: Float): Float {
-    val p = -(index * step - sliderWrap(scroll, loop))
-    return sliderWrap(p + loop / 2f, loop) - loop / 2f
-}
-
-/** Distance to the nearest photo position. */
-private fun sliderSnapDelta(target: Float, step: Float): Float =
-    -(sliderWrap(target + step / 2f, step) - step / 2f)
-
-private class SliderPhysics {
-    var target = 0f
-    var pos = 0f
-    var dragging = false
-    var startPage = 0
-    var vel = 0f
-    var distortionTarget = 0f
-    var distortionAmount = 0f
-    var direction = 0f
-    var directionTarget = 0f
-    var velocityPeak = 0f
-    var active = 0
-    val velHistory = FloatArray(5)
-    val wake = Channel<Unit>(Channel.CONFLATED)
-
-    fun poke() { wake.trySend(Unit) }
-    fun burst(amount: Float) { distortionTarget = min(1f, distortionTarget + amount) }
-}
-
-/**
- * Same request everywhere (preload + display) with a FIXED cache key.
- * Base64 photos have no automatic cache key in Coil, so without this they were decoded
- * again every time a photo came back on screen (that was the flicker).
- */
-private fun sliderImageRequest(context: android.content.Context, user: SnapUser): ImageRequest {
-    val imageName = user.imageName
-    val data: Any = when {
-        imageName.startsWith("data:image") -> try {
-            Base64.decode(imageName.substringAfter("base64,"), Base64.DEFAULT)
-        } catch (e: Exception) {
-            imageName
-        }
-        imageName.startsWith("http") -> imageName
-        imageName.isNotEmpty() -> "file:///android_asset/$imageName"
-        else -> R.drawable.logo
-    }
-    val key = "slider_${user.uid}_${imageName.hashCode()}"
-    return ImageRequest.Builder(context)
-        .data(data)
-        .memoryCacheKey(key)
-        .size(SLIDER_MAX_IMAGE_PX, SLIDER_MAX_IMAGE_PX)   // up to 4K, never upscaled
-        .precision(Precision.INEXACT)
-        .bitmapConfig(Bitmap.Config.ARGB_8888)
-        .crossfade(220)                                   // only on first load, skipped for cached images
-        .build()
-}
-
-@Composable
-fun Scroll3DUsersSlider(
-    users: List<SnapUser>,
-    onUserClick: (SnapUser) -> Unit,
-    onUserLongPress: (SnapUser) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val context = LocalContext.current
-
-    var viewSize by remember { mutableStateOf(IntSize.Zero) }
-
-    // Keep the photo order stable (online / pin changes from Firebase must not reshuffle photos).
-    val orderRef = remember { mutableListOf<String>() }
-    val currentUids = users.map { it.uid }
-    orderRef.retainAll(currentUids.toSet())
-    currentUids.forEach { if (it !in orderRef) orderRef.add(it) }
-    val byUid = users.associateBy { it.uid }
-    val stable = orderRef.mapNotNull { byUid[it] }
-
-    // Few users? repeat them so the infinite loop always looks right.
-    val slides = remember(stable) {
-        if (stable.isEmpty()) emptyList()
-        else {
-            val reps = ceil(SLIDER_MIN_SLIDES.toFloat() / stable.size).toInt().coerceAtLeast(1)
-            List(stable.size * reps) { stable[it % stable.size] }
-        }
-    }
-    val n = slides.size
-
-    // ---- sizes: 3:4 photo, exactly 3 mm from the screen edges, 3 mm between photos ----
-    val mmPx = android.util.TypedValue.applyDimension(
-        android.util.TypedValue.COMPLEX_UNIT_MM, SLIDER_GAP_MM, context.resources.displayMetrics
-    )
-    val viewW = viewSize.width.toFloat()
-    val viewH = viewSize.height.toFloat()
-    var cardW = viewW - 2f * mmPx
-    var cardH = cardW * 4f / 3f
-    if (cardH > viewH * SLIDER_MAX_CARD_FRACTION) {      // short screens: keep the neighbours visible
-        cardH = viewH * SLIDER_MAX_CARD_FRACTION
-        cardW = cardH * 3f / 4f
-    }
-    val unitPx = if (viewH > 0f) viewH / SLIDER_FOV_UNITS else 0f
-    val step = if (unitPx > 0f) (cardH + mmPx) / unitPx else SLIDER_FOV_UNITS
-    val loop = step * max(n, 1)
-
-    val physics = remember { SliderPhysics() }
-    val scrollPos = remember { mutableStateOf(0f) }
-    val distortion = remember { mutableStateOf(0f) }
-
-    // Warm the cache for every user so photos are already decoded before they scroll in.
-    LaunchedEffect(stable) {
-        val loader = context.imageLoader
-        stable.take(40).forEach { loader.enqueue(sliderImageRequest(context, it)) }
-    }
-
-    // Only the photos on screen (+ one spare on each side) are composed.
-    val visible by remember(n, viewSize, step, cardH) {
-        derivedStateOf {
-            if (unitPx <= 0f || n == 0) emptyList<Int>()
-            else {
-                val s = scrollPos.value
-                (0 until n).filter {
-                    abs(sliderPos(it, step, s, loop)) * unitPx - cardH / 2f < viewH / 2f + cardH * 0.6f
-                }
-            }
-        }
-    }
-
-    // ---------------- physics loop (sleeps when nothing moves) ----------------
-    LaunchedEffect(n, step, unitPx > 0f) {
-        if (n == 0 || unitPx <= 0f) return@LaunchedEffect
-        val p = physics
-        var last = 0L
-        while (true) {
-            val idle = !p.dragging && abs(p.target - p.pos) < 0.0005f && abs(p.vel) < 0.01f &&
-                    p.distortionAmount < 0.002f && p.distortionTarget < 0.002f &&
-                    abs(sliderSnapDelta(p.target, step)) <= 0.001f
-            if (idle) {
-                p.wake.receive()
-                last = 0L
-                continue
-            }
-            withFrameNanos { nanos ->
-                val dt = if (last == 0L) 0.016f else ((nanos - last) / 1_000_000_000f).coerceIn(0.001f, 0.1f)
-                last = nanos
-                val f = dt * 60f
-                val prev = p.pos
-
-                // finger is up -> the target is always exactly one photo position
-                if (!p.dragging) {
-                    val d = sliderSnapDelta(p.target, step)
-                    if (abs(d) > 0.0005f) p.target += d
-                }
-                if (p.dragging) {
-                    // the photo follows your finger
-                    p.pos += (p.target - p.pos) * (1f - 0.5f.pow(f))
-                    p.vel = ((p.pos - prev) / dt).coerceIn(-12f, 12f)
-                } else {
-                    // Apple-style spring: quick, a tiny soft overshoot, then it stops exactly on the photo
-                    var left = dt
-                    while (left > 0f) {
-                        val h = min(left, 1f / 120f)
-                        p.vel += ((p.target - p.pos) * 900f - p.vel * 51f) * h
-                        p.pos += p.vel * h
-                        left -= h
-                    }
-                    if (abs(p.target - p.pos) < 0.0008f && abs(p.vel) < 0.02f) {
-                        p.pos = p.target
-                        p.vel = 0f
-                    }
-                }
-
-                if (abs(p.pos) > loop * 1000f) {
-                    val off = floor(p.pos / loop) * loop
-                    p.pos -= off
-                    p.target -= off
-                }
-
-                // distortion amount (same idea as the Framer version)
-                val frameDelta = p.pos - prev
-                if (abs(frameDelta) > 0.00001f) p.directionTarget = if (frameDelta > 0f) 1f else -1f
-                p.direction += (p.directionTarget - p.direction) * 0.08f * f
-                val velocity = abs(frameDelta) / dt
-                for (k in 0 until 4) p.velHistory[k] = p.velHistory[k + 1]
-                p.velHistory[4] = velocity
-                val avg = p.velHistory.sum() / 5f
-                if (avg > p.velocityPeak) p.velocityPeak = avg
-                val decel = avg / (p.velocityPeak + 0.001f) < 0.7f && p.velocityPeak > 0.5f
-                p.velocityPeak *= 0.99f.pow(f)
-                if (velocity > 0.05f) p.distortionTarget = max(p.distortionTarget, min(1f, velocity * 0.1f))
-                if (decel || avg < 0.2f) p.distortionTarget *= (if (decel) 0.95f else 0.855f).pow(f)
-                p.distortionAmount += (p.distortionTarget - p.distortionAmount) * (1f - 0.90f.pow(f))
-
-                scrollPos.value = p.pos
-                distortion.value = p.distortionAmount * p.direction
-
-                var closest = 0
-                var closestDist = Float.MAX_VALUE
-                for (i in 0 until n) {
-                    val d = abs(sliderPos(i, step, p.pos, loop))
-                    if (d < closestDist) { closestDist = d; closest = i }
-                }
-                p.active = closest
-                Unit
-            }
-        }
-    }
-
-    // ---------------- input ----------------
-    fun hit(off: Offset): Int? {
-        val cy = viewH / 2f
-        var best: Int? = null
-        var bestD = Float.MAX_VALUE
-        for (i in visible) {
-            val pos = sliderPos(i, step, scrollPos.value, loop)
-            if (abs(off.y - (cy - pos * unitPx)) <= cardH / 2f + mmPx / 2f && abs(pos) < bestD) {
-                bestD = abs(pos)
-                best = i
-            }
-        }
-        return best
-    }
-
-    fun scrollToSlide(index: Int) {
-        val p = physics
-        var d = index * step - sliderWrap(p.target, loop)
-        if (d > loop / 2f) d -= loop
-        if (d < -loop / 2f) d += loop
-        p.burst(min(1f, abs(d) * 0.3f))
-        p.target += d
-        p.poke()
-    }
-
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .onSizeChanged { viewSize = it }
-            .pointerInput(n, unitPx, step, slides) {
-                detectTapGestures(
-                    onTap = { off ->
-                        val i = hit(off)
-                        if (i != null) {
-                            if (i == physics.active) onUserClick(slides[i]) else scrollToSlide(i)
-                        }
-                    },
-                    onLongPress = { off -> hit(off)?.let { onUserLongPress(slides[it]) } }
-                )
-            }
-            .pointerInput(n, unitPx, step) {
-                val tracker = VelocityTracker()
-                detectDragGestures(
-                    onDragStart = {
-                        tracker.resetTracking()
-                        physics.dragging = true
-                        physics.startPage = (physics.target / step).roundToInt()
-                        physics.poke()
-                    },
-                    onDrag = { change, amount ->
-                        change.consume()
-                        tracker.addPosition(change.uptimeMillis, change.position)
-                        physics.burst(abs(amount.y) * 0.004f)
-                        // you can drag at most about one photo away, so a swipe never runs past the next one
-                        val lo = (physics.startPage - 1.15f) * step
-                        val hi = (physics.startPage + 1.15f) * step
-                        physics.target = (physics.target - amount.y / unitPx).coerceIn(lo, hi)
-                        physics.poke()
-                    },
-                    onDragEnd = {
-                        val vy = tracker.calculateVelocity().y
-                        physics.dragging = false
-                        val nearest = (physics.target / step).roundToInt()
-                        var page = nearest.coerceIn(physics.startPage - 1, physics.startPage + 1)
-                        // a quick flick always goes to the next / previous photo
-                        if (abs(vy) > 450f) page = physics.startPage + if (vy < 0f) 1 else -1
-                        physics.target = page * step          // stop exactly on that photo
-                        physics.poke()
-                    },
-                    onDragCancel = {
-                        physics.dragging = false
-                        physics.target = (physics.target / step).roundToInt() * step
-                        physics.poke()
-                    }
-                )
-            }
-    ) {
-        if (n > 0 && unitPx > 0f) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                visible.forEach { i ->
-                    key(i) {
-                        SliderSlide(
-                            user = slides[i],
-                            index = i,
-                            step = step,
-                            loop = loop,
-                            unitPx = unitPx,
-                            wPx = cardW,
-                            hPx = cardH,
-                            scrollPos = scrollPos,
-                            distortion = distortion
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-// ---------------- ONE 3:4 PHOTO ----------------
-@Composable
-private fun SliderSlide(
-    user: SnapUser,
-    index: Int,
-    step: Float,
-    loop: Float,
-    unitPx: Float,
-    wPx: Float,
-    hPx: Float,
-    scrollPos: State<Float>,
-    distortion: State<Float>
-) {
-    val context = LocalContext.current
-    val density = LocalDensity.current
-    val request = remember(user.uid, user.imageName) { sliderImageRequest(context, user) }
-    val shape = RoundedCornerShape(24.dp)
-
-    Box(
-        modifier = Modifier
-            .size(with(density) { wPx.toDp() }, with(density) { hPx.toDp() })
-            // the photo nearest to the centre is always drawn on top
-            .layout { measurable, constraints ->
-                val placeable = measurable.measure(constraints)
-                layout(placeable.width, placeable.height) {
-                    val pos = sliderPos(index, step, scrollPos.value, loop)
-                    placeable.place(0, 0, zIndex = -abs(pos))
-                }
-            }
-            .graphicsLayer {
-                val pos = sliderPos(index, step, scrollPos.value, loop)
-                translationY = -pos * unitPx
-            }
-            .drawWithContent {
-                val strength = SLIDER_DISTORTION * distortion.value
-                if (abs(strength) < 0.004f) {
-                    drawContent()
-                } else {
-                    // bend the photo in thin strips (same look as the vertex bend in Three.js)
-                    val pos = sliderPos(index, step, scrollPos.value, loop)
-                    val total = size.height
-                    val strips = 28
-                    val stripLen = total / strips
-                    val crossEff = size.width / unitPx * 0.18f
-                    for (k in 0 until strips) {
-                        val a = k * stripLen
-                        val b = a + stripLen
-                        val centerLocal = a + stripLen / 2f - total / 2f
-                        val worldAlong = -pos + centerLocal / unitPx
-                        val d = sqrt(crossEff * crossEff + worldAlong * worldAlong)
-                        val falloff = max(0f, 1f - d / 2f)
-                        val bend = sin(falloff * PI.toFloat() / 2f).pow(1.5f)
-                        val z = bend * strength
-                        val s = SLIDER_CAM_Z / (SLIDER_CAM_Z - z).coerceAtLeast(0.8f)
-                        val shift = worldAlong * (s - 1f) * unitPx
-                        val pivot = Offset(size.width / 2f, a + stripLen / 2f)
-                        withTransform({
-                            translate(left = 0f, top = shift)
-                            scale(s, s, pivot)
-                        }) {
-                            // 2px overlap between strips so no thin lines flicker between them
-                            clipRect(left = 0f, top = a - 2f, right = size.width, bottom = b + 2f) {
-                                this@drawWithContent.drawContent()
-                            }
-                        }
-                    }
-                }
-            }
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .clip(shape)
-        ) {
-            AsyncImage(
-                model = request,
-                contentDescription = null,
-                modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop,     // 3:4 photo, no stretching
-                filterQuality = FilterQuality.High,   // sharpest scaling
-                error = painterResource(R.drawable.logo)
-            )
-        }
-    }
-}
-
-// =====================================================================================
-//  APPLE-STYLE MOTION HELPERS (top bar)
-// =====================================================================================
-
-/** Shrinks a little while the finger is down and springs back with a tiny bounce. */
-@Composable
-private fun rememberApplePress(source: MutableInteractionSource, pressedScale: Float = 0.90f): State<Float> {
-    val pressed by source.collectIsPressedAsState()
-    return animateFloatAsState(
-        targetValue = if (pressed) pressedScale else 1f,
-        animationSpec = spring(dampingRatio = 0.55f, stiffness = 500f),
-        label = "apple_press"
-    )
-}
-
-/** Fades in and slides down with a soft spring (use a different delay for each item). */
-@Composable
-private fun rememberAppleEntrance(delayMs: Long): State<Float> {
-    val progress = remember { Animatable(0f) }
-    LaunchedEffect(Unit) {
-        delay(delayMs)
-        progress.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = 260f))
-    }
-    return progress.asState()
 }
