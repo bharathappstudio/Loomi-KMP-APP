@@ -106,7 +106,7 @@ import com.google.firebase.database.*
 import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
-import com.echo.loomi.ui.theme.InterFontFamily
+import com.echo.loomi.ui.theme.provider as msgFontProvider
 import java.io.ByteArrayOutputStream
 import java.io.File
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -303,6 +303,16 @@ class MessageActivity : ComponentActivity() {
 //  APP FONT  (one font for the whole chat: Inter from Type.kt, never the system font)
 // =====================================================================================
 
+/** The chat font: Plus Jakarta Sans (modern, rounded). It comes from Google Fonts, so it is never the system font. */
+private val MsgGoogleFont = androidx.compose.ui.text.googlefonts.GoogleFont("Plus Jakarta Sans")
+
+internal val MsgFontFamily = FontFamily(
+    androidx.compose.ui.text.googlefonts.Font(googleFont = MsgGoogleFont, fontProvider = msgFontProvider, weight = FontWeight.Normal),
+    androidx.compose.ui.text.googlefonts.Font(googleFont = MsgGoogleFont, fontProvider = msgFontProvider, weight = FontWeight.Medium),
+    androidx.compose.ui.text.googlefonts.Font(googleFont = MsgGoogleFont, fontProvider = msgFontProvider, weight = FontWeight.SemiBold),
+    androidx.compose.ui.text.googlefonts.Font(googleFont = MsgGoogleFont, fontProvider = msgFontProvider, weight = FontWeight.Bold)
+)
+
 private fun Typography.msgWithFont(f: FontFamily): Typography = copy(
     displayLarge = displayLarge.copy(fontFamily = f),
     displayMedium = displayMedium.copy(fontFamily = f),
@@ -325,13 +335,13 @@ private fun Typography.msgWithFont(f: FontFamily): Typography = copy(
 @Composable
 private fun MsgFontScope(content: @Composable () -> Unit) {
     val base = MaterialTheme.typography
-    val typo = remember(base) { base.msgWithFont(InterFontFamily) }
+    val typo = remember(base) { base.msgWithFont(MsgFontFamily) }
     MaterialTheme(
         colorScheme = MaterialTheme.colorScheme,
         shapes = MaterialTheme.shapes,
         typography = typo
     ) {
-        ProvideTextStyle(TextStyle(fontFamily = InterFontFamily), content)
+        ProvideTextStyle(TextStyle(fontFamily = MsgFontFamily), content)
     }
 }
 
@@ -616,9 +626,11 @@ fun parseMarkdown(text: String): AnnotatedString {
 private const val MSG_GROUP_GAP_MS = 5 * 60 * 1000L
 private const val MSG_EDIT_WINDOW_MS = 15 * 60 * 1000L
 private const val MSG_PAGE_SIZE = 40
+
+/** Messages whose text animation already played in this app session (so it never plays twice). */
+private val msgAnimatedOnce = HashSet<String>()
 private const val MSG_CLOUD_TTL_MS = 24 * 3600 * 1000L   // cloud copy lives 24 hours, the phone copy stays
 private const val MSG_DARK_BLACK = 0.5f   // dark mode: bubble colours with 50% black on top
-private val MsgQuickReactions = listOf("❤️", "😂", "😮", "😢", "🙏", "👍")
 private val MsgGreen = Color(0xFF34C759)
 private val MsgRed = Color(0xFFFF3B30)
 
@@ -648,14 +660,13 @@ internal data class MsgExtra(
 internal class MsgTheme(
     val id: String,
     val name: String,
-    val accent: Color,          // buttons, highlights
-    val sent: Color,            // your bubbles (solid colour, white text)
-    val tint: Color,            // soft colour for the input bar
+    val accent: Color,          // primary container: your bubble, buttons
+    val sent: Color,            // your bubbles (light colour, dark text)
+    val tint: Color,            // secondary container: input bar, chips
+    val tertiary: Color,        // tertiary container: third colour of the theme
     val background: Color,      // wallpaper top
     val background2: Color,     // wallpaper bottom
-    val onSent: Color = Color.White,
-    val hearts: Boolean = false,
-    val dynamic: Boolean = false
+    val onSent: Color = Color(0xFF1D1B20)
 )
 
 private fun msgMix(a: Color, b: Color, t: Float): Color = Color(
@@ -665,41 +676,37 @@ private fun msgMix(a: Color, b: Color, t: Float): Color = Color(
     alpha = 1f
 )
 
-private val MsgGoogleBlue = Color(0xFF4285F4)
-private val MsgGoogleRed = Color(0xFFEA4335)
-private val MsgGoogleYellow = Color(0xFFFBBC04)
-private val MsgGoogleGreen = Color(0xFF34A853)
-
 /**
- * One theme = 3 soft colours made from a Google colour:
- *   50% colour  (your bubble, buttons)   -> accent / sent
- *   light tint  (input bar, chips)       -> tint
- *   very light  (chat wallpaper)         -> background
- * Only light colours, text on them is dark.
+ * Material 3 light theme with 3 colours (like the Material theme builder):
+ *   primary container   -> your bubble + buttons
+ *   secondary container -> input bar + chips
+ *   tertiary container  -> soft third colour of the wallpaper
+ * Everything is light, text on the colours is dark.
  */
-private fun msgGoogleTheme(id: String, name: String, base: Color, hearts: Boolean = false): MsgTheme {
-    val half = msgMix(base, Color.White, 0.5f)
+private fun msgM3Theme(id: String, name: String, primary: Long, secondary: Long, tertiary: Long): MsgTheme {
+    val p = Color(primary)
+    val s = Color(secondary)
+    val t = Color(tertiary)
     return MsgTheme(
         id = id,
         name = name,
-        accent = half,
-        sent = half,
-        tint = msgMix(base, Color.White, 0.78f),
-        background = msgMix(base, Color.White, 0.94f),
-        background2 = msgMix(base, Color.White, 0.87f),
-        onSent = Color(0xFF1B1B1F),
-        hearts = hearts
+        accent = p,
+        sent = p,
+        tint = s,
+        tertiary = t,
+        background = msgMix(s, Color.White, 0.62f),
+        background2 = msgMix(t, Color.White, 0.55f)
     )
 }
 
 // the ids are kept from the old themes, so chats that already saved a theme still open fine
 private val MsgStaticThemes = listOf(
-    msgGoogleTheme("loomi", "Blue", MsgGoogleBlue),
-    msgGoogleTheme("sky", "Green", MsgGoogleGreen),
-    msgGoogleTheme("love", "Red", MsgGoogleRed, hearts = true),
-    msgGoogleTheme("sunset", "Yellow", MsgGoogleYellow),
-    msgGoogleTheme("lavender", "Aqua", msgMix(MsgGoogleBlue, MsgGoogleGreen, 0.5f)),
-    msgGoogleTheme("mint", "Peach", msgMix(MsgGoogleRed, MsgGoogleYellow, 0.5f))
+    msgM3Theme("loomi", "Lavender", 0xFFEADDFF, 0xFFE8DEF8, 0xFFFFD8E4),
+    msgM3Theme("sky", "Ocean", 0xFFD6E3FF, 0xFFD7E3F8, 0xFFFBD7FC),
+    msgM3Theme("mint", "Forest", 0xFFC1EFC4, 0xFFD3E8D2, 0xFFBCEBF0),
+    msgM3Theme("sunset", "Sunrise", 0xFFFFDF9E, 0xFFF5E0B8, 0xFFD9EDC0),
+    msgM3Theme("love", "Coral", 0xFFFFDAD5, 0xFFFFDCC8, 0xFFF4E4A6),
+    msgM3Theme("lavender", "Teal", 0xFFB4ECEA, 0xFFCCE8E7, 0xFFD1E4FF)
 )
 
 @Composable
@@ -722,7 +729,6 @@ internal class MsgPalette(
     val muted: Color,
     val hairline: Color,
     val card: Color,          // light card on the bar (reply preview, search field)
-    val hearts: Boolean,
     val isDark: Boolean
 )
 
@@ -731,10 +737,10 @@ private fun msgPalette(theme: MsgTheme, isDark: Boolean): MsgPalette {
     if (!isDark) {
         return MsgPalette(
             accent = theme.accent,
-            accentDeep = msgMix(theme.accent, Color.Black, 0.45f),
+            accentDeep = msgMix(theme.accent, Color.Black, 0.60f),
             sent = theme.sent,
             onSent = theme.onSent,
-            received = Color.White.copy(alpha = 0.85f),
+            received = Color.White.copy(alpha = 0.92f),
             onBubble = textDark,
             background = theme.background,
             background2 = theme.background2,
@@ -744,7 +750,6 @@ private fun msgPalette(theme: MsgTheme, isDark: Boolean): MsgPalette {
             muted = Color.Black.copy(alpha = 0.45f),
             hairline = Color.Black.copy(alpha = 0.08f),
             card = Color.White.copy(alpha = 0.6f),
-            hearts = theme.hearts,
             isDark = false
         )
     }
@@ -765,53 +770,14 @@ private fun msgPalette(theme: MsgTheme, isDark: Boolean): MsgPalette {
         muted = Color.White.copy(alpha = 0.55f),
         hairline = Color.White.copy(alpha = 0.12f),
         card = Color.White.copy(alpha = 0.08f),
-        hearts = theme.hearts,
         isDark = true
     )
 }
 
-private fun msgHeartPath(cx: Float, cy: Float, w: Float): Path {
-    val h = w * 0.92f
-    val x0 = cx - w / 2f
-    val y0 = cy - h / 2f
-    fun px(v: Float) = x0 + v * w
-    fun py(v: Float) = y0 + v * h
-    return Path().apply {
-        moveTo(px(0.5f), py(1f))
-        cubicTo(px(0.18f), py(0.78f), px(0f), py(0.58f), px(0f), py(0.33f))
-        cubicTo(px(0f), py(0.12f), px(0.14f), py(0f), px(0.27f), py(0f))
-        cubicTo(px(0.40f), py(0f), px(0.5f), py(0.10f), px(0.5f), py(0.28f))
-        cubicTo(px(0.5f), py(0.10f), px(0.60f), py(0f), px(0.73f), py(0f))
-        cubicTo(px(0.86f), py(0f), px(1f), py(0.12f), px(1f), py(0.33f))
-        cubicTo(px(1f), py(0.58f), px(0.82f), py(0.78f), px(0.5f), py(1f))
-        close()
-    }
-}
-
-/** Chat wallpaper: soft gradient, plus big see-through hearts for the Love theme. */
+/** Chat wallpaper: a soft Material 3 gradient (no pictures). */
 private fun Modifier.msgWallpaper(p: MsgPalette): Modifier = this.drawWithCache {
     val brush = Brush.verticalGradient(listOf(p.background, p.background2))
-    val hearts = ArrayList<Path>()
-    if (p.hearts) {
-        val w = size.width
-        val h = size.height
-        hearts.add(msgHeartPath(w * 0.20f, h * 0.20f, w * 0.62f))
-        hearts.add(msgHeartPath(w * 0.88f, h * 0.14f, w * 0.38f))
-        hearts.add(msgHeartPath(w * 0.08f, h * 0.52f, w * 0.50f))
-        hearts.add(msgHeartPath(w * 0.92f, h * 0.56f, w * 0.55f))
-        hearts.add(msgHeartPath(w * 0.30f, h * 0.88f, w * 0.60f))
-        hearts.add(msgHeartPath(w * 0.78f, h * 0.92f, w * 0.34f))
-    }
-    val fill = Color.White.copy(alpha = if (p.isDark) 0.05f else 0.26f)
-    val edge = Color.White.copy(alpha = if (p.isDark) 0.10f else 0.50f)
-    val strokeWidth = 2.dp.toPx()
-    onDrawBehind {
-        drawRect(brush)
-        for (path in hearts) {
-            drawPath(path, fill)
-            drawPath(path, edge, style = Stroke(width = strokeWidth))
-        }
-    }
+    onDrawBehind { drawRect(brush) }
 }
 
 private class MsgBoundsHolder {
@@ -1149,7 +1115,10 @@ fun MessageScreen(
         prefs.edit().remove("loomi_cache_$chatId").apply()   // old 24h cache, replaced by the phone database
         val savedMessages = withContext(Dispatchers.IO) { localStore.loadNewest(chatId, MSG_PAGE_SIZE * 2) }
         val savedExtras = withContext(Dispatchers.IO) { localStore.loadExtras(chatId) }
-        savedMessages.forEach { knownIds.add(it.id) }
+        savedMessages.forEach {
+            knownIds.add(it.id)
+            msgAnimatedOnce.add(chatId + ":" + it.id)
+        }
         val have = messagesList.map { it.id }.toHashSet()
         val merged = (messagesList.toList() + savedMessages.filter { it.id !in have }).sortedBy { it.timestamp }
         messagesList.clear()
@@ -1306,6 +1275,7 @@ fun MessageScreen(
                 if (snapshot.key == "messageExtras") return
                 val msg = snapshot.getValue(ChatMessage::class.java) ?: return
                 val isNew = knownIds.add(msg.id)
+                val firstTime = msgAnimatedOnce.add(chatId + ":" + msg.id)
                 val existing = messagesList.indexOfFirst { it.id == msg.id }
                 if (existing >= 0) {
                     if (messagesList[existing] != msg) messagesList[existing] = msg
@@ -1318,7 +1288,9 @@ fun MessageScreen(
                     }
                     messagesList.add(at, msg)
                     // only messages that arrive after the first load animate
-                    if (isNew && initialDone && !msg.message.startsWith("img:")) pendingAnimIds.add(msg.id)
+                    // only a message that is sent / arrives right now plays the text animation (once)
+                    val live = Math.abs(System.currentTimeMillis() - msg.timestamp) < 60_000L
+                    if (isNew && firstTime && live && initialDone && !msg.message.startsWith("img:")) pendingAnimIds.add(msg.id)
                 }
                 // keep a copy on this phone; the cloud copy is deleted after 24 hours
                 val expired = System.currentTimeMillis() - msg.timestamp > MSG_CLOUD_TTL_MS
@@ -1435,7 +1407,10 @@ fun MessageScreen(
                     val older = withContext(Dispatchers.IO) { localStore.loadOlder(chatId, oldest, MSG_PAGE_SIZE) }
                     val have = messagesList.map { it.id }.toHashSet()
                     val fresh = older.filter { it.id !in have }
-                    fresh.forEach { knownIds.add(it.id) }
+                    fresh.forEach {
+                        knownIds.add(it.id)
+                        msgAnimatedOnce.add(chatId + ":" + it.id)
+                    }
                     if (fresh.isNotEmpty()) messagesList.addAll(0, fresh)
                     if (older.size < MSG_PAGE_SIZE) localHasMore = false
                     loadingMore = false
@@ -1452,12 +1427,6 @@ fun MessageScreen(
             return
         }
         scope.launch { listState.animateScrollToItem(idx + if (isReceiverTyping) 1 else 0) }
-    }
-
-    fun toggleReaction(msgId: String, emoji: String) {
-        val ref = database.child("chats").child(chatId).child("messageExtras")
-            .child(msgId).child("reactions").child(currentUid)
-        if (extras[msgId]?.reactions?.get(currentUid) == emoji) ref.removeValue() else ref.setValue(emoji)
     }
 
     fun sendPayload(payload: String) {
@@ -1675,8 +1644,6 @@ fun MessageScreen(
                                             actionTarget = m
                                             actionBounds = r
                                         },
-                                        onDoubleTap = { toggleReaction(msg.id, "❤️") },
-                                        onReactionClick = { emoji -> toggleReaction(msg.id, emoji) },
                                         onQuoteClick = { id -> jumpTo(id) }
                                     )
                                 }
@@ -1784,7 +1751,7 @@ fun MessageScreen(
             )
         }
 
-        // ---- message menu: overlay like Instagram (reactions on top, small menu below) ----
+        // ---- message menu: small overlay menu (Reply, Edit, Copy, Delete) ----
         actionTarget?.let { target ->
             val isMine = target.senderId == currentUid
             val isImg = target.message.startsWith("img:")
@@ -1794,14 +1761,9 @@ fun MessageScreen(
                 bounds = actionBounds,
                 isMine = isMine,
                 timeText = formatMessageTime(target.timestamp),
-                myReaction = extras[target.id]?.reactions?.get(currentUid),
                 canCopy = !isImg,
                 canEdit = isMine && !isImg && System.currentTimeMillis() - target.timestamp <= MSG_EDIT_WINDOW_MS,
                 onDismiss = { actionTarget = null },
-                onReact = {
-                    toggleReaction(target.id, it)
-                    actionTarget = null
-                },
                 onReply = {
                     editing = null
                     replyTo = target
@@ -1893,14 +1855,15 @@ internal fun MessageTopBar(
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        color = Color.Transparent
+        color = pal.bar,
+        shape = RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp)
     ) {
         Column {
             Row(
                 modifier = Modifier
                     .statusBarsPadding()
                     .fillMaxWidth()
-                    .height(64.dp)
+                    .height(60.dp)
                     .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1924,22 +1887,22 @@ internal fun MessageTopBar(
                         .padding(horizontal = 6.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(modifier = Modifier.size(44.dp)) {
+                    Box(modifier = Modifier.size(40.dp)) {
                         MsgAvatarImage(
                             avatar = avatarData,
                             modifier = Modifier
                                 .align(Alignment.Center)
-                                .size(42.dp)
+                                .size(36.dp)
                                 .clip(CircleShape)
-                                .border(1.dp, pal.hairline, CircleShape)
+                                .border(2.dp, pal.accent, CircleShape)
                         )
                         if (isOnline) {
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.BottomEnd)
-                                    .size(13.dp)
+                                    .size(12.dp)
                                     .clip(CircleShape)
-                                    .background(pal.background)
+                                    .background(pal.bar)
                                     .padding(2.dp)
                                     .clip(CircleShape)
                                     .background(MsgGreen)
@@ -1952,8 +1915,9 @@ internal fun MessageTopBar(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = receiverName,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = (-0.2).sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             color = pal.onBar
@@ -1993,7 +1957,7 @@ internal fun MessageTopBar(
                                 1 -> OnlineStatus()
                                 2 -> Text(
                                     text = if (lastSeen > 0) "Last seen ${formatLastSeen(lastSeen)}" else "Offline",
-                                    fontSize = 12.sp,
+                                    fontSize = 11.sp,
                                     color = pal.muted,
                                     fontWeight = FontWeight.Medium,
                                     modifier = Modifier.height(16.dp)
@@ -2037,20 +2001,20 @@ internal fun MessageTopBar(
 
 @Composable
 private fun OnlineStatus() {
+    val green = msgMix(MsgGreen, Color.Black, 0.30f)
     Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(2.dp)
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(MsgGreen.copy(alpha = 0.16f))
+            .padding(start = 1.dp, end = 8.dp, top = 1.dp, bottom = 1.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
         OnlinePulseDot(MsgGreen)
-        SoftHeading(
+        Text(
             text = "Online",
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Medium,
-            color = MsgGreen,
-            rise = 6.dp,
-            duration = 0.6f,
-            stagger = 0.04f,
-            startDelay = 0.05f
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = green
         )
     }
 }
@@ -2125,7 +2089,7 @@ private fun MsgSearchBar(
                         value = query,
                         onValueChange = onQueryChange,
                         singleLine = true,
-                        textStyle = TextStyle(color = textColor, fontSize = 15.sp, fontFamily = InterFontFamily),
+                        textStyle = TextStyle(color = textColor, fontSize = 15.sp, fontFamily = MsgFontFamily),
                         cursorBrush = SolidColor(palette.accent),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -2393,7 +2357,7 @@ private fun ChatInputBar(
                         .padding(vertical = 10.dp)
                         .focusRequester(focusRequester)
                         .onFocusChanged { if (it.isFocused) showEmoji = false },
-                    textStyle = TextStyle(color = palette.onBar, fontSize = 16.sp, fontFamily = InterFontFamily),
+                    textStyle = TextStyle(color = palette.onBar, fontSize = 16.sp, fontFamily = MsgFontFamily),
                     cursorBrush = SolidColor(palette.accent),
                     maxLines = 5,
                     // keyboard Enter = send
@@ -2534,8 +2498,6 @@ internal fun ChatBubble(
     myUid: String = "",
     onReply: (ChatMessage) -> Unit = {},
     onLongPress: (ChatMessage, Rect) -> Unit = { _, _ -> },
-    onDoubleTap: () -> Unit = {},
-    onReactionClick: (String) -> Unit = {},
     onQuoteClick: (String) -> Unit = {}
 ) {
     val isDark = isSystemInDarkTheme()
@@ -2561,7 +2523,6 @@ internal fun ChatBubble(
     val msgState by rememberUpdatedState(msg)
     val onReplyState by rememberUpdatedState(onReply)
     val onLongPressState by rememberUpdatedState(onLongPress)
-    val onDoubleTapState by rememberUpdatedState(onDoubleTap)
     val onImageClickState by rememberUpdatedState(onImageClick)
     val boundsHolder = remember { MsgBoundsHolder() }   // where this message is on screen (for the menu)
 
@@ -2580,13 +2541,26 @@ internal fun ChatBubble(
         LaunchedEffect(msg.id) { enter.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = 420f)) }
     }
 
+    // Their messages: the time is hidden. Tap the message = the time shows for 3 seconds, then hides.
+    // Your own messages always show the time.
+    var timeTap by remember(msg.id) { mutableStateOf(0) }
+    var timeShown by remember(msg.id) { mutableStateOf(false) }
+    LaunchedEffect(timeTap) {
+        if (timeTap > 0) {
+            timeShown = true
+            delay(3000)
+            timeShown = false
+        }
+    }
+
     val gestureModifier = Modifier.msgGestures(
         key = msg.id,
-        onDoubleTap = { onDoubleTapState() },
+        onDoubleTap = null,
         onLongPress = {
             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
             onLongPressState(msgState, boundsHolder.rect)
-        }
+        },
+        onTap = { if (!isMe) timeTap++ }
     )
     // photos: single tap opens the picture right away (no double-tap wait), long press = menu
     val imageGestureModifier = Modifier.msgGestures(
@@ -2683,8 +2657,7 @@ internal fun ChatBubble(
             ) {
                 val hasQuote = extra != null && extra.replyText.isNotBlank()
 
-                val hasReactions = extra != null && extra.reactions.isNotEmpty()
-                Box(modifier = Modifier.padding(bottom = if (hasReactions) 12.dp else 0.dp)) {
+                Box {
                     Column(
                         horizontalAlignment = if (isMe) Alignment.End else Alignment.Start,
                         modifier = Modifier.onGloballyPositioned { boundsHolder.rect = it.boundsInRoot() }
@@ -2737,36 +2710,32 @@ internal fun ChatBubble(
                                 SoftHeading(
                                     text = plain,
                                     fontSize = 15.sp,
+                                    fontWeight = FontWeight.Medium,
                                     color = textColor,
-                                    fontFamily = InterFontFamily,
-                                    stagger = 0.025f
+                                    fontFamily = MsgFontFamily,
+                                    stagger = 0.025f,
+                                    animate = animate      // only a message that was just sent / received
                                 )
                             }
                         }
                     }
-
-                    // small like bubble on the corner of the message
-                    if (extra != null && hasReactions) {
-                        MsgReactionPill(
-                            reactions = extra.reactions,
-                            myUid = myUid,
-                            pal = pal,
-                            onClick = onReactionClick,
-                            modifier = Modifier
-                                .align(if (isMe) Alignment.BottomStart else Alignment.BottomEnd)
-                                .offset(x = if (isMe) (-4).dp else 4.dp, y = 12.dp)
-                        )
-                    }
                 }
 
                 val edited = extra?.edited == true
-                if (lastInGroup || edited) {
+                // my messages (and photos): time always. Their text messages: only after a tap, 3 seconds.
+                val timeAlways = isMe || isImage
+                val showTimeRow = if (timeAlways) (lastInGroup || edited) else timeShown
+                AnimatedVisibility(
+                    visible = showTimeRow,
+                    enter = fadeIn(tween(160)) + expandVertically(spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow)),
+                    exit = fadeOut(tween(200)) + shrinkVertically(tween(220))
+                ) {
                     Row(
                         modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 3.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        if (lastInGroup) {
+                        if (!timeAlways || lastInGroup) {
                             Text(
                                 text = formatMessageTime(msg.timestamp),
                                 fontSize = 10.sp,
@@ -2870,41 +2839,6 @@ private fun MsgImageBubble(
     }
 }
 
-/** The small "like" bubble that sits on the corner of a message (double tap = heart). */
-@Composable
-private fun MsgReactionPill(
-    reactions: Map<String, String>,
-    myUid: String,
-    pal: MsgPalette,
-    modifier: Modifier = Modifier,
-    onClick: (String) -> Unit
-) {
-    val top = remember(reactions) {
-        reactions.values.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.take(3)
-    }
-    val mine = reactions.containsKey(myUid)
-    Row(
-        modifier = modifier
-            .clip(CircleShape)
-            .background(pal.surface)
-            .border(1.dp, if (mine) pal.accent else pal.hairline, CircleShape)
-            .clickable { onClick(reactions[myUid] ?: "❤️") }
-            .padding(horizontal = 6.dp, vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        top.forEach { entry -> Text(text = entry.key, fontSize = 12.sp) }
-        if (reactions.size > 1) {
-            Text(
-                text = reactions.size.toString(),
-                fontSize = 10.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = pal.onBar.copy(alpha = 0.8f),
-                modifier = Modifier.padding(start = 3.dp)
-            )
-        }
-    }
-}
-
 // ------------------------------------------------------------------------------------
 //  Sheets
 // ------------------------------------------------------------------------------------
@@ -2918,7 +2852,7 @@ private class MsgAction(
 
 /**
  * Long press menu (Instagram style overlay): the message stays clear, the screen gets a soft wash,
- * emoji reactions sit above the message and a small menu (Reply, Edit, Copy, Delete) below it.
+ * a small menu (Reply, Edit, Copy, Delete) sits below the message.
  */
 @Composable
 private fun MsgActionOverlay(
@@ -2926,11 +2860,9 @@ private fun MsgActionOverlay(
     bounds: Rect,
     isMine: Boolean,
     timeText: String,
-    myReaction: String?,
     canCopy: Boolean,
     canEdit: Boolean,
     onDismiss: () -> Unit,
-    onReact: (String) -> Unit,
     onReply: () -> Unit,
     onEdit: () -> Unit,
     onCopy: () -> Unit,
@@ -2969,36 +2901,6 @@ private fun MsgActionOverlay(
         Layout(
             modifier = Modifier.fillMaxSize(),
             content = {
-                // emoji reactions
-                Row(
-                    modifier = Modifier
-                        .graphicsLayer {
-                            alpha = progress.value
-                            scaleX = 0.9f + 0.1f * progress.value
-                            scaleY = 0.9f + 0.1f * progress.value
-                        }
-                        .clip(CircleShape)
-                        .background(palette.surface)
-                        .border(0.5.dp, palette.hairline, CircleShape)
-                        .pointerInput(Unit) { detectTapGestures { } }
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    MsgQuickReactions.forEach { emoji ->
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(CircleShape)
-                                .background(if (myReaction == emoji) palette.accent.copy(alpha = 0.25f) else Color.Transparent)
-                                .clickable { onReact(emoji) },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(text = emoji, fontSize = 24.sp)
-                        }
-                    }
-                }
-
                 // menu card
                 Column(
                     modifier = Modifier
@@ -3030,21 +2932,19 @@ private fun MsgActionOverlay(
             val gap = 10.dp.roundToPx()
             val maxW = constraints.maxWidth
             val maxH = constraints.maxHeight
-            val pill = measurables[0].measure(Constraints(maxWidth = (maxW - 2 * margin).coerceAtLeast(0)))
-            val card = measurables[1].measure(
+            val card = measurables[0].measure(
                 Constraints(maxWidth = minOf((maxW - 2 * margin).coerceAtLeast(0), 260.dp.roundToPx()))
             )
             layout(maxW, maxH) {
                 val minY = topInset + margin
                 val maxBottom = maxH - bottomInset - margin
-                val pillX = if (isMine) maxW - margin - pill.width else margin
-                var pillY = bounds.top.toInt() - gap - pill.height
-                if (pillY < minY) pillY = minY
                 var cardY = bounds.bottom.toInt() + gap
-                if (cardY < pillY + pill.height + gap) cardY = pillY + pill.height + gap
-                if (cardY + card.height > maxBottom) cardY = maxBottom - card.height
+                if (cardY + card.height > maxBottom) {
+                    // no room below the message: put the menu above it
+                    cardY = (bounds.top.toInt() - gap - card.height).coerceAtLeast(minY)
+                    if (cardY + card.height > maxBottom) cardY = maxBottom - card.height
+                }
                 val cardX = if (isMine) maxW - margin - card.width else margin + 36.dp.roundToPx()
-                pill.place(pillX.coerceAtLeast(margin), pillY)
                 card.place(cardX.coerceIn(margin, (maxW - margin - card.width).coerceAtLeast(margin)), cardY)
             }
         }
@@ -3141,7 +3041,7 @@ private fun MsgThemeSheet(
                                     modifier = Modifier
                                         .weight(1f)
                                         .fillMaxHeight()
-                                        .background(t.background)
+                                        .background(t.tertiary)
                                 )
                             }
                             if (selected) {
