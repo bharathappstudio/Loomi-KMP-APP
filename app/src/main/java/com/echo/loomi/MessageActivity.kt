@@ -634,6 +634,9 @@ private const val MSG_GROUP_GAP_MS = 5 * 60 * 1000L
 private const val MSG_EDIT_WINDOW_MS = 15 * 60 * 1000L
 private const val MSG_PAGE_SIZE = 40
 
+/** Text animation of a message that was just sent / received. Try Typewriter, Shimmer or Gradient too. */
+private val MSG_TEXT_ANIMATION = ModernTextType.Reveal
+
 /** Messages whose text animation already played in this app session (so it never plays twice). */
 private val msgAnimatedOnce = HashSet<String>()
 private const val MSG_CLOUD_TTL_MS = 24 * 3600 * 1000L   // cloud copy lives 24 hours, the phone copy stays
@@ -1941,11 +1944,13 @@ internal fun MessageTopBar(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    Text(
+                                    ModernText(
                                         text = "typing",
+                                        animation = ModernTextType.Shimmer,
                                         fontSize = 12.sp,
                                         color = pal.accentDeep,
-                                        fontWeight = FontWeight.Medium
+                                        fontWeight = FontWeight.Medium,
+                                        fontFamily = MsgFontFamily
                                     )
                                     MonoLoader(
                                         animation = MonoLoaderType.Pulse,
@@ -2686,13 +2691,13 @@ internal fun ChatBubble(
                                         onClick = { onQuoteClick(extra.replyToId) }
                                     )
                                 }
-                                SoftHeading(
+                                ModernText(
                                     text = plain,
+                                    animation = MSG_TEXT_ANIMATION,
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.Medium,
                                     color = textColor,
                                     fontFamily = MsgFontFamily,
-                                    stagger = 0.025f,
                                     animate = animate      // only a message that was just sent / received
                                 )
                             }
