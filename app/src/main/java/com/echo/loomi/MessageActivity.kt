@@ -55,6 +55,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -1079,6 +1085,13 @@ fun MessageScreen(
     var editing by remember { mutableStateOf<ChatMessage?>(null) }
     var actionTarget by remember { mutableStateOf<ChatMessage?>(null) }
     var actionBounds by remember { mutableStateOf(Rect.Zero) }
+    // long press menu: the chat behind it is BLURRED (not dimmed); the pressed message is kept sharp
+    val pressedLayer = rememberGraphicsLayer()
+    val menuBlur by animateDpAsState(
+        targetValue = if (actionTarget != null) 18.dp else 0.dp,
+        animationSpec = tween(260),
+        label = "menuBlur"
+    )
     var deleteTarget by remember { mutableStateOf<ChatMessage?>(null) }
     var showThemeSheet by remember { mutableStateOf(false) }
     var searchMode by remember { mutableStateOf(false) }
@@ -1541,6 +1554,7 @@ fun MessageScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .imePadding()
+                .blur(menuBlur)
         ) {
             if (searchMode) {
                 MsgSearchBar(
@@ -1635,6 +1649,7 @@ fun MessageScreen(
                                         avatar = avatar,
                                         palette = palette,
                                         highlight = searchMode && matches.getOrNull(searchPos) == msg.id,
+                                        captureLayer = if (actionTarget?.id == msg.id) pressedLayer else null,
                                         myUid = currentUid,
                                         onReply = {
                                             editing = null
@@ -1762,6 +1777,7 @@ fun MessageScreen(
                 isMine = isMine,
                 timeText = formatMessageTime(target.timestamp),
                 canCopy = !isImg,
+                pressedLayer = pressedLayer,
                 canEdit = isMine && !isImg && System.currentTimeMillis() - target.timestamp <= MSG_EDIT_WINDOW_MS,
                 onDismiss = { actionTarget = null },
                 onReply = {
@@ -1855,8 +1871,7 @@ internal fun MessageTopBar(
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        color = pal.bar,
-        shape = RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp)
+        color = Color.Transparent
     ) {
         Column {
             Row(
@@ -1887,35 +1902,19 @@ internal fun MessageTopBar(
                         .padding(horizontal = 6.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(modifier = Modifier.size(40.dp)) {
-                        MsgAvatarImage(
-                            avatar = avatarData,
-                            modifier = Modifier
-                                .align(Alignment.Center)
-                                .size(36.dp)
-                                .clip(CircleShape)
-                                .border(2.dp, pal.accent, CircleShape)
-                        )
-                        if (isOnline) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .size(12.dp)
-                                    .clip(CircleShape)
-                                    .background(pal.bar)
-                                    .padding(2.dp)
-                                    .clip(CircleShape)
-                                    .background(MsgGreen)
-                            )
-                        }
-                    }
+                    MsgAvatarImage(
+                        avatar = avatarData,
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                    )
 
                     Spacer(Modifier.width(10.dp))
 
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = receiverName,
-                            fontSize = 15.sp,
+                            fontSize = 16.sp,
                             fontWeight = FontWeight.SemiBold,
                             letterSpacing = (-0.2).sp,
                             maxLines = 1,
@@ -2001,51 +2000,14 @@ internal fun MessageTopBar(
 
 @Composable
 private fun OnlineStatus() {
-    val green = msgMix(MsgGreen, Color.Black, 0.30f)
-    Row(
-        modifier = Modifier
-            .clip(CircleShape)
-            .background(MsgGreen.copy(alpha = 0.16f))
-            .padding(start = 1.dp, end = 8.dp, top = 1.dp, bottom = 1.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        OnlinePulseDot(MsgGreen)
-        Text(
-            text = "Online",
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = green
-        )
-    }
-}
-
-@Composable
-private fun OnlinePulseDot(color: Color) {
-    val transition = rememberInfiniteTransition(label = "onlinePulse")
-    val ring by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(1600, easing = FastOutSlowInEasing), RepeatMode.Restart),
-        label = "ring"
+    // just the word "Online" in green, nothing around it
+    Text(
+        text = "Online",
+        fontSize = 12.sp,
+        fontWeight = FontWeight.Medium,
+        color = msgMix(MsgGreen, Color.Black, 0.25f),
+        modifier = Modifier.height(16.dp)
     )
-    Box(modifier = Modifier.size(16.dp), contentAlignment = Alignment.Center) {
-        Box(
-            modifier = Modifier
-                .size(7.dp)
-                .graphicsLayer {
-                    val sc = 1f + 1.2f * ring
-                    scaleX = sc
-                    scaleY = sc
-                    alpha = (1f - ring) * 0.55f
-                }
-                .background(color, CircleShape)
-        )
-        Box(
-            modifier = Modifier
-                .size(7.dp)
-                .background(color, CircleShape)
-        )
-    }
 }
 
 @Composable
@@ -2270,10 +2232,11 @@ private fun ChatInputBar(
     Column(modifier = modifier.animateContentSize(tween(180))) {
         Column(
             modifier = Modifier
-                .padding(horizontal = 10.dp)
+                .padding(horizontal = 12.dp)
                 .fillMaxWidth()
                 .clip(shape)
-                .background(palette.bar)
+                .background(palette.surface)
+                .border(0.5.dp, palette.hairline, shape)
         ) {
             // reply / edit preview card
             if (contextTitle != null) {
@@ -2333,7 +2296,7 @@ private fun ChatInputBar(
                 // camera circle
                 Box(
                     modifier = Modifier
-                        .size(46.dp)
+                        .size(40.dp)
                         .clip(CircleShape)
                         .background(palette.accent)
                         .clickable { onCameraClick() },
@@ -2342,7 +2305,7 @@ private fun ChatInputBar(
                     Icon(
                         painter = painterResource(R.drawable.camera),
                         contentDescription = "Camera",
-                        modifier = Modifier.size(24.dp),
+                        modifier = Modifier.size(21.dp),
                         tint = palette.onSent
                     )
                 }
@@ -2370,7 +2333,7 @@ private fun ChatInputBar(
                         Box(contentAlignment = Alignment.CenterStart) {
                             if (text.isEmpty()) {
                                 Text(
-                                    text = "Message…",
+                                    text = "Message",
                                     color = palette.muted,
                                     fontSize = 16.sp
                                 )
@@ -2380,12 +2343,12 @@ private fun ChatInputBar(
                     }
                 )
 
-                IconButton(onClick = onGalleryClick, modifier = Modifier.size(42.dp)) {
+                IconButton(onClick = onGalleryClick, modifier = Modifier.size(38.dp)) {
                     Icon(
                         painter = painterResource(R.drawable.image),
                         contentDescription = "Gallery",
-                        tint = palette.onBar.copy(alpha = 0.85f),
-                        modifier = Modifier.size(24.dp)
+                        tint = palette.onBar.copy(alpha = 0.6f),
+                        modifier = Modifier.size(22.dp)
                     )
                 }
 
@@ -2394,21 +2357,26 @@ private fun ChatInputBar(
                         showEmoji = !showEmoji
                         if (showEmoji) focusManager.clearFocus()
                     },
-                    modifier = Modifier.size(42.dp)
+                    modifier = Modifier.size(38.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.EmojiEmotions,
                         contentDescription = "Emoji",
-                        tint = if (showEmoji) palette.accent else palette.onBar.copy(alpha = 0.85f),
-                        modifier = Modifier.size(25.dp)
+                        tint = if (showEmoji) palette.accentDeep else palette.onBar.copy(alpha = 0.6f),
+                        modifier = Modifier.size(23.dp)
                     )
                 }
 
-                if (hasText) {
-                    Spacer(Modifier.width(2.dp))
+                // send button pops in only when there is text
+                AnimatedVisibility(
+                    visible = hasText,
+                    enter = scaleIn(spring(dampingRatio = 0.6f, stiffness = 500f)) + fadeIn(tween(120)),
+                    exit = scaleOut(tween(120)) + fadeOut(tween(120))
+                ) {
                     Box(
                         modifier = Modifier
-                            .size(42.dp)
+                            .padding(start = 2.dp)
+                            .size(40.dp)
                             .clip(CircleShape)
                             .background(palette.accent)
                             .clickable { onSend() },
@@ -2418,7 +2386,7 @@ private fun ChatInputBar(
                             painter = painterResource(R.drawable.send),
                             contentDescription = "Send",
                             tint = palette.onSent,
-                            modifier = Modifier.size(21.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
@@ -2433,7 +2401,8 @@ private fun ChatInputBar(
                     .fillMaxWidth()
                     .height(210.dp)
                     .clip(RoundedCornerShape(24.dp))
-                    .background(palette.bar),
+                    .background(palette.surface)
+                    .border(0.5.dp, palette.hairline, RoundedCornerShape(24.dp)),
                 contentPadding = PaddingValues(8.dp)
             ) {
                 items(count = MsgEmojiList.size) { i ->
@@ -2495,6 +2464,7 @@ internal fun ChatBubble(
     avatar: MsgAvatar? = null,
     palette: MsgPalette? = null,
     highlight: Boolean = false,
+    captureLayer: GraphicsLayer? = null,
     myUid: String = "",
     onReply: (ChatMessage) -> Unit = {},
     onLongPress: (ChatMessage, Rect) -> Unit = { _, _ -> },
@@ -2660,7 +2630,15 @@ internal fun ChatBubble(
                 Box {
                     Column(
                         horizontalAlignment = if (isMe) Alignment.End else Alignment.Start,
-                        modifier = Modifier.onGloballyPositioned { boundsHolder.rect = it.boundsInRoot() }
+                        modifier = Modifier
+                            .onGloballyPositioned { boundsHolder.rect = it.boundsInRoot() }
+                            .then(
+                                if (captureLayer != null) Modifier.drawWithContent {
+                                    // keep a sharp copy of the pressed message for the blur overlay
+                                    captureLayer.record { this@drawWithContent.drawContent() }
+                                    drawLayer(captureLayer)
+                                } else Modifier
+                            )
                     ) {
                         if (isImage) {
                             if (hasQuote) {
@@ -2844,15 +2822,14 @@ private fun MsgImageBubble(
 // ------------------------------------------------------------------------------------
 
 private class MsgAction(
-    val icon: ImageVector,
     val label: String,
     val tint: Color,
     val onClick: () -> Unit
 )
 
 /**
- * Long press menu (Instagram style overlay): the message stays clear, the screen gets a soft wash,
- * a small menu (Reply, Edit, Copy, Delete) sits below the message.
+ * Long press menu: the chat behind it is BLURRED (no dimming), the pressed message stays sharp,
+ * and a small text-only menu (Reply, Edit, Copy, Delete) opens next to it.
  */
 @Composable
 private fun MsgActionOverlay(
@@ -2862,6 +2839,7 @@ private fun MsgActionOverlay(
     timeText: String,
     canCopy: Boolean,
     canEdit: Boolean,
+    pressedLayer: GraphicsLayer,
     onDismiss: () -> Unit,
     onReply: () -> Unit,
     onEdit: () -> Unit,
@@ -2873,57 +2851,67 @@ private fun MsgActionOverlay(
     val bottomInset = WindowInsets.navigationBars.getBottom(density)
     val progress = remember { Animatable(0f) }
     LaunchedEffect(Unit) { progress.animateTo(1f, spring(dampingRatio = 0.8f, stiffness = 500f)) }
-    val wash = if (palette.isDark) Color.Black.copy(alpha = 0.5f) else Color.White.copy(alpha = 0.5f)
-    val holeRadius = with(density) { 20.dp.toPx() }
-    val cardShape = RoundedCornerShape(26.dp)
+    val cardShape = RoundedCornerShape(22.dp)
     val actions = buildList {
-        add(MsgAction(Icons.AutoMirrored.Rounded.Reply, "Reply", palette.onBar, onReply))
-        if (canEdit) add(MsgAction(Icons.Rounded.Edit, "Edit", palette.onBar, onEdit))
-        if (canCopy) add(MsgAction(Icons.Rounded.ContentCopy, "Copy", palette.onBar, onCopy))
-        add(MsgAction(Icons.Rounded.DeleteOutline, "Delete", MsgRed, onDelete))
+        add(MsgAction("Reply", palette.onBar, onReply))
+        if (canEdit) add(MsgAction("Edit", palette.onBar, onEdit))
+        if (canCopy) add(MsgAction("Copy", palette.onBar, onCopy))
+        add(MsgAction("Delete", MsgRed, onDelete))
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // soft wash over the chat, the pressed message stays clear. Tap = close.
-        Canvas(
+        // tap anywhere = close
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .pointerInput(Unit) { detectTapGestures { onDismiss() } }
-        ) {
-            val hole = Path().apply {
-                addRoundRect(RoundRect(bounds, CornerRadius(holeRadius, holeRadius)))
-            }
-            clipPath(hole, clipOp = ClipOp.Difference) {
-                drawRect(wash.copy(alpha = wash.alpha * progress.value))
-            }
-        }
+                .drawBehind {
+                    // only phones older than Android 12 cannot blur: they get a very light veil
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+                        drawRect(Color.Black.copy(alpha = 0.16f * progress.value))
+                    }
+                    // the pressed message stays sharp on top of the blurred chat
+                    translate(left = bounds.left, top = bounds.top) { drawLayer(pressedLayer) }
+                }
+        )
 
         Layout(
             modifier = Modifier.fillMaxSize(),
             content = {
-                // menu card
                 Column(
                     modifier = Modifier
                         .graphicsLayer {
                             alpha = progress.value
-                            scaleX = 0.9f + 0.1f * progress.value
-                            scaleY = 0.9f + 0.1f * progress.value
+                            scaleX = 0.92f + 0.08f * progress.value
+                            scaleY = 0.92f + 0.08f * progress.value
+                            transformOrigin = TransformOrigin(if (isMine) 1f else 0f, 0f)
                         }
-                        .widthIn(min = 230.dp)
+                        .widthIn(min = 200.dp)
+                        .shadow(
+                            elevation = 20.dp,
+                            shape = cardShape,
+                            ambientColor = Color.Black.copy(alpha = 0.12f),
+                            spotColor = Color.Black.copy(alpha = 0.20f)
+                        )
                         .clip(cardShape)
                         .background(palette.surface)
                         .border(0.5.dp, palette.hairline, cardShape)
                         .pointerInput(Unit) { detectTapGestures { } }
-                        .padding(vertical = 8.dp)
+                        .padding(vertical = 6.dp)
                 ) {
                     Text(
                         text = timeText,
-                        fontSize = 13.sp,
+                        fontSize = 12.sp,
                         color = palette.muted,
                         modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)
                     )
-                    actions.forEach { action ->
-                        MsgActionRow(action.icon, action.label, action.tint, action.onClick)
+                    actions.forEachIndexed { i, action ->
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            thickness = 0.5.dp,
+                            color = palette.hairline
+                        )
+                        MsgActionRow(action.label, action.tint, action.onClick)
                     }
                 }
             }
@@ -2952,18 +2940,17 @@ private fun MsgActionOverlay(
 }
 
 @Composable
-private fun MsgActionRow(icon: ImageVector, label: String, tint: Color, onClick: () -> Unit) {
-    Row(
+private fun MsgActionRow(label: String, tint: Color, onClick: () -> Unit) {
+    Text(
+        text = label,
+        color = tint,
+        fontSize = 16.sp,
+        fontWeight = FontWeight.Medium,
         modifier = Modifier
             .fillMaxWidth()
             .clickable { onClick() }
-            .padding(horizontal = 22.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(imageVector = icon, contentDescription = null, tint = tint, modifier = Modifier.size(24.dp))
-        Spacer(Modifier.width(18.dp))
-        Text(text = label, color = tint, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-    }
+            .padding(horizontal = 22.dp, vertical = 14.dp)
+    )
 }
 
 /** Tap the top bar: only chat theme choices (saved in the chat, both people get the same theme). */
