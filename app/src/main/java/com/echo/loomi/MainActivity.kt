@@ -62,6 +62,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.ColorFilter
@@ -367,14 +368,10 @@ fun formatLastSeen(lastSeen: Long): String {
     }
 }
 
-// ---- Snapchat-style palette ----
-val SnapYellow = Color(0xFFFFFC00)
-val SnapYellowDeep = Color(0xFFFFE000)
+// ---- Monochrome Snap-layout palette (pure black & white, no accent colour) ----
 val SnapBlack = Color(0xFF0C0C0C)
-val SnapBlue = Color(0xFF0FADFF)   // new chat / unread
-val SnapRed = Color(0xFFFF4267)   // new snap
-val SnapPurple = Color(0xFFB769FF)   // voice / extra status
 val SnapGreyIcon = Color(0xFFB0B0B0)
+val ModernFont = FontFamily.SansSerif
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -803,7 +800,7 @@ fun MainContent(
                                             if (isDark) Color(0xFF1C1C1C) else Color(0xFFF2F2F2),
                                             CircleShape
                                         )
-                                        .border(2.dp, SnapYellow, CircleShape)
+                                        .border(2.dp, if (isDark) Color.White else Color.Black, CircleShape)
                                         .combinedClickable(
                                             onClick = {
                                                 context.startActivity(
@@ -900,7 +897,7 @@ fun MainContent(
                                         contentDescription = "Logo",
                                         modifier = Modifier.height(30.dp),
                                         contentScale = ContentScale.Fit,
-                                        colorFilter = ColorFilter.tint(SnapYellow)
+                                        colorFilter = ColorFilter.tint(if (isDark) Color.White else Color.Black)
                                     )
                                 }
 
@@ -918,14 +915,14 @@ fun MainContent(
                                             )
                                         },
                                         modifier = Modifier.size(35.dp).clip(CircleShape).background(
-                                            SnapYellow, CircleShape
+                                            if (isDark) Color.White else Color.Black, CircleShape
                                         )
                                     ) {
                                         Icon(
                                             painter = painterResource(id = R.drawable.setting_4),
                                             contentDescription = "Settings",
                                             modifier = Modifier.size(20.dp),
-                                            tint = Color.Black
+                                            tint = if (isDark) Color.Black else Color.White
                                         )
                                     }
                                 }
@@ -949,7 +946,7 @@ fun MainContent(
                                         )
                                         .border(
                                             1.5.dp,
-                                            SnapYellow,
+                                            if (isDark) Color.White else Color.Black,
                                             RoundedCornerShape(600.dp)
                                         )
                                         .padding(horizontal = 8.dp),
@@ -1063,11 +1060,17 @@ fun MainContent(
                                                                     .align(Alignment.BottomEnd)
                                                                     .size(22.dp)
                                                                     .clip(CircleShape)
-                                                                    .background(SnapYellow)
+                                                                    .background(if (isDark) Color.White else Color.Black)
                                                                     .border(2.dp, if (isDark) SnapBlack else Color.White, CircleShape),
                                                                 contentAlignment = Alignment.Center
                                                             ) {
-                                                                Text("+", color = Color.Black, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                                                Text(
+                                                                    "+",
+                                                                    color = if (isDark) Color.Black else Color.White,
+                                                                    fontSize = 15.sp,
+                                                                    fontWeight = FontWeight.Bold,
+                                                                    fontFamily = ModernFont
+                                                                )
                                                             }
                                                         }
                                                         Spacer(modifier = Modifier.height(4.dp))
@@ -1075,6 +1078,7 @@ fun MainContent(
                                                             text = "My Story",
                                                             fontSize = 11.sp,
                                                             fontWeight = FontWeight.Medium,
+                                                            fontFamily = ModernFont,
                                                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
                                                         )
                                                     }
@@ -1092,7 +1096,7 @@ fun MainContent(
                                                                 .clip(CircleShape)
                                                                 .border(
                                                                     2.5.dp,
-                                                                    SnapYellow,
+                                                                    if (isDark) Color.White else Color.Black,
                                                                     CircleShape
                                                                 )
                                                                 .padding(3.dp)
@@ -1133,6 +1137,7 @@ fun MainContent(
                                                                 .firstOrNull() ?: "",
                                                             fontSize = 11.sp,
                                                             fontWeight = FontWeight.Medium,
+                                                            fontFamily = ModernFont,
                                                             color = MaterialTheme.colorScheme.onSurface.copy(
                                                                 alpha = 0.7f
                                                             )
@@ -1328,7 +1333,7 @@ fun SnapChatItem(user: SnapUser, onClick: () -> Unit, onLongClick: () -> Unit, i
             val y = size.height - strokeWidth / 2
             drawLine(color = if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f), start = Offset(0f, y), end = Offset(size.width, y), strokeWidth = strokeWidth)
         }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        val statusColor = if (user.status == "Online") SnapYellow
+        val statusColor = if (user.status == "Online") (if (isDark) Color.White else Color.Black)
         else if (isDark) Color.White.copy(alpha = 0.15f)
         else Color.Black.copy(alpha = 0.1f)
 
@@ -1369,7 +1374,9 @@ fun SnapChatItem(user: SnapUser, onClick: () -> Unit, onLongClick: () -> Unit, i
             Text(
                 text = user.name,
                 fontSize = 16.sp,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.SemiBold,
+                fontFamily = ModernFont,
+                letterSpacing = 0.1.sp,
                 color = if (isDark) Color.White else Color.Black
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1382,19 +1389,20 @@ fun SnapChatItem(user: SnapUser, onClick: () -> Unit, onLongClick: () -> Unit, i
                     user.status == "Online" -> "Online"
                     else -> "Last seen ${formatLastSeen(user.lastSeen)}"
                 }
-                // Snapchat-style status chip: filled = new, outline-ish fade = already seen
-                val chipColor = if (user.status == "Online") SnapBlue else SnapGreyIcon
+                // Monochrome status dot: solid = online/new, faint outline = idle
+                val dotColor = if (user.status == "Online") (if (isDark) Color.White else Color.Black) else SnapGreyIcon.copy(alpha = 0.5f)
                 Box(
                     modifier = Modifier
-                        .size(10.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(chipColor),
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(dotColor),
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
                     text = statusText,
                     color = if (isDark) Color.White.copy(alpha = 0.55f) else Color.Black.copy(alpha = 0.5f),
                     fontSize = 13.sp,
+                    fontFamily = ModernFont,
                     maxLines = 1,
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                 )
@@ -1404,7 +1412,7 @@ fun SnapChatItem(user: SnapUser, onClick: () -> Unit, onLongClick: () -> Unit, i
             painter = painterResource(id = R.drawable.heart),
             contentDescription = null,
             modifier = Modifier.size(24.dp).padding(end = 4.dp),
-            tint = if (user.isPinned) SnapRed else (if (isDark) Color.White.copy(alpha = 0.3f) else Color.Black.copy(alpha = 0.25f))
+            tint = if (user.isPinned) (if (isDark) Color.White else Color.Black) else (if (isDark) Color.White.copy(alpha = 0.3f) else Color.Black.copy(alpha = 0.25f))
         )
     }
 }
@@ -1447,10 +1455,37 @@ fun FloatingBottomNavBar(
 }
 
 // =====================================================================================
-//  SNAPCHAT-STYLE BOTTOM NAV
-//  Flat dark bar, two side icons, and a big yellow circular camera button that floats
-//  above the bar — the classic Snapchat layout.
+//  SNAPCHAT-STYLE BOTTOM NAV — pure black & white, 4 flat icons in one row
+//  (no floating button, no colour accent — Camera is just one of the four)
 // =====================================================================================
+@Composable
+private fun SnapNavIcon(
+    iconRes: Int,
+    label: String,
+    tint: Color,
+    size: Dp = 25.dp,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .size(56.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            painter = painterResource(iconRes),
+            contentDescription = label,
+            tint = tint,
+            modifier = Modifier.size(size)
+        )
+    }
+}
+
 @Composable
 fun SnapchatBottomNavBar(
     onCameraClick: () -> Unit,
@@ -1462,68 +1497,28 @@ fun SnapchatBottomNavBar(
 ) {
     val barColor = if (isDark) SnapBlack else Color.White
     val iconColor = if (isDark) Color.White else Color.Black
+    val topLine = if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.08f)
 
-    Box(
+    Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(76.dp),
-        contentAlignment = Alignment.BottomCenter
+            .background(barColor)
+            .drawBehind {
+                drawLine(
+                    color = topLine,
+                    start = Offset(0f, 0f),
+                    end = Offset(size.width, 0f),
+                    strokeWidth = 1.dp.toPx()
+                )
+            }
+            .padding(vertical = 10.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(62.dp)
-                .background(barColor)
-                .padding(horizontal = 24.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(onClick = onSearchClick, modifier = Modifier.size(44.dp)) {
-                Icon(
-                    painter = painterResource(R.drawable.search),
-                    contentDescription = "Search",
-                    tint = iconColor,
-                    modifier = Modifier.size(24.dp)
-                )
-            }
-            IconButton(onClick = onStoryClick, modifier = Modifier.size(44.dp)) {
-                Icon(
-                    painter = painterResource(R.drawable.heart),
-                    contentDescription = "Stories",
-                    tint = iconColor,
-                    modifier = Modifier.size(26.dp)
-                )
-            }
-            Spacer(modifier = Modifier.size(64.dp)) // room for the floating camera button
-            IconButton(onClick = onShortsClick, modifier = Modifier.size(44.dp)) {
-                Icon(
-                    painter = painterResource(R.drawable.video),
-                    contentDescription = "Shorts",
-                    tint = iconColor,
-                    modifier = Modifier.size(26.dp)
-                )
-            }
-            Spacer(modifier = Modifier.size(44.dp)) // balances the search icon on the other side
-        }
-
-        // Floating yellow camera button, sitting proud of the bar
-        Box(
-            modifier = Modifier
-                .padding(bottom = 18.dp)
-                .size(64.dp)
-                .clip(CircleShape)
-                .background(Brush.verticalGradient(listOf(SnapYellow, SnapYellowDeep)))
-                .border(3.dp, if (isDark) SnapBlack else Color.White, CircleShape)
-                .clickable { onCameraClick() },
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                painter = painterResource(R.drawable.camera),
-                contentDescription = "Camera",
-                tint = Color.Black,
-                modifier = Modifier.size(28.dp)
-            )
-        }
+        SnapNavIcon(R.drawable.search, "Search", iconColor, onClick = onSearchClick)
+        SnapNavIcon(R.drawable.camera, "Camera", iconColor, size = 27.dp, onClick = onCameraClick)
+        SnapNavIcon(R.drawable.video, "Shorts", iconColor, onClick = onShortsClick)
+        SnapNavIcon(R.drawable.heart, "Stories", iconColor, onClick = onStoryClick)
     }
 }
 
