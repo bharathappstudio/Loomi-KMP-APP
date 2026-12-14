@@ -46,6 +46,7 @@ import com.google.firebase.database.ValueEventListener
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -389,6 +390,51 @@ private fun appContainer(isDark: Boolean) = if (isDark) AppContainerDark else Ap
 private fun appInk(isDark: Boolean) = if (isDark) AppInkDark else AppInk
 @Composable
 private fun appSurface(isDark: Boolean) = if (isDark) AppSurfaceDark else AppSurface
+
+// ---- Liquid-glass helpers: translucent "frosted" surfaces + a soft blurred-blob backdrop ----
+@Composable
+private fun glassFill(isDark: Boolean) =
+    if (isDark) Color(0xFF26262B).copy(alpha = 0.55f) else Color.White.copy(alpha = 0.55f)
+
+@Composable
+private fun glassEdge(isDark: Boolean) =
+    if (isDark) Color.White.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.65f)
+
+@Composable
+private fun LiquidGlassBackdrop(isDark: Boolean) {
+    val accent = appAccent(isDark)
+    val tint = appContainer(isDark)
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(appSurface(isDark))
+    ) {
+        Box(
+            modifier = Modifier
+                .size(260.dp)
+                .align(Alignment.TopStart)
+                .offset(x = (-70).dp, y = (-50).dp)
+                .blur(95.dp)
+                .background(accent.copy(alpha = 0.30f), CircleShape)
+        )
+        Box(
+            modifier = Modifier
+                .size(230.dp)
+                .align(Alignment.TopEnd)
+                .offset(x = 70.dp, y = 130.dp)
+                .blur(95.dp)
+                .background(tint.copy(alpha = 0.9f), CircleShape)
+        )
+        Box(
+            modifier = Modifier
+                .size(300.dp)
+                .align(Alignment.BottomCenter)
+                .offset(y = 90.dp)
+                .blur(100.dp)
+                .background(accent.copy(alpha = 0.18f), CircleShape)
+        )
+    }
+}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -787,6 +833,7 @@ fun MainContent(
         }
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
+            LiquidGlassBackdrop(isDark)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -794,24 +841,33 @@ fun MainContent(
             ) {
                 Scaffold(
                     modifier = Modifier.fillMaxSize(),
-                    containerColor = appSurface(isDark),
+                    containerColor = Color.Transparent,
                     topBar = {
+                        val topBarEdgeColor = glassEdge(isDark)
                         Column(
                             modifier = Modifier
                                 .statusBarsPadding()
                                 .fillMaxWidth()
-                                .background(appSurface(isDark))
+                                .background(glassFill(isDark))
+                                .drawBehind {
+                                    val sw = 1.dp.toPx()
+                                    drawLine(
+                                        color = topBarEdgeColor,
+                                        start = Offset(0f, size.height - sw / 2),
+                                        end = Offset(size.width, size.height - sw / 2),
+                                        strokeWidth = sw
+                                    )
+                                }
                         ) {
-                            Box(
+                            Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                                contentAlignment = Alignment.Center
+                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(50.dp)
-                                        .align(Alignment.CenterStart)
+                                        .size(46.dp)
                                         .clip(CircleShape)
                                         .background(
                                             appContainer(isDark),
@@ -898,50 +954,52 @@ fun MainContent(
                                     }
                                 }
 
-                                Box(
-                                    modifier = Modifier.align(Alignment.Center)
+                                Spacer(modifier = Modifier.width(14.dp))
+
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
                                         .clickable {
-                                            context.startActivity(
-                                                Intent(
-                                                    context,
-                                                    Setting::class.java
-                                                )
-                                            )
+                                            context.startActivity(Intent(context, Setting::class.java))
                                         }
                                 ) {
-                                    Image(
-                                        painter = painterResource(id = R.drawable.logo),
-                                        contentDescription = "Logo",
-                                        modifier = Modifier.height(30.dp),
-                                        contentScale = ContentScale.Fit,
-                                        colorFilter = ColorFilter.tint(appAccent(isDark))
+                                    Text(
+                                        text = "Loomi",
+                                        fontSize = 21.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        fontFamily = ModernFont,
+                                        letterSpacing = (-0.3).sp,
+                                        color = appInk(isDark)
+                                    )
+                                    Text(
+                                        text = if (isOffline) "Reconnecting…" else "Hey, $currentUserName",
+                                        fontSize = 12.5.sp,
+                                        fontFamily = ModernFont,
+                                        color = appInk(isDark).copy(alpha = 0.5f),
+                                        maxLines = 1,
+                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                                     )
                                 }
 
-                                Row(
-                                    modifier = Modifier.align(Alignment.CenterEnd),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    IconButton(
-                                        onClick = {
-                                            context.startActivity(
-                                                Intent(
-                                                    context,
-                                                    Setting::class.java
-                                                )
+                                IconButton(
+                                    onClick = {
+                                        context.startActivity(
+                                            Intent(
+                                                context,
+                                                Setting::class.java
                                             )
-                                        },
-                                        modifier = Modifier.size(35.dp).clip(CircleShape).background(
-                                            appContainer(isDark), CircleShape
                                         )
-                                    ) {
-                                        Icon(
-                                            painter = painterResource(id = R.drawable.setting_4),
-                                            contentDescription = "Settings",
-                                            modifier = Modifier.size(20.dp),
-                                            tint = appAccent(isDark)
-                                        )
-                                    }
+                                    },
+                                    modifier = Modifier.size(42.dp).clip(RoundedCornerShape(14.dp)).background(
+                                        appContainer(isDark), RoundedCornerShape(14.dp)
+                                    )
+                                ) {
+                                    Icon(
+                                        painter = painterResource(id = R.drawable.setting_4),
+                                        contentDescription = "Settings",
+                                        modifier = Modifier.size(20.dp),
+                                        tint = appAccent(isDark)
+                                    )
                                 }
                             }
 
@@ -956,14 +1014,10 @@ fun MainContent(
                                         .padding(horizontal = 14.dp, vertical = 8.dp)
                                         .height(54.dp)
                                         .clip(RoundedCornerShape(60.dp))
-                                        .background(
-                                            MaterialTheme.colorScheme.surfaceVariant.copy(
-                                                alpha = 0.5f
-                                            )
-                                        )
+                                        .background(glassFill(isDark))
                                         .border(
-                                            1.5.dp,
-                                            appAccent(isDark),
+                                            1.dp,
+                                            glassEdge(isDark),
                                             RoundedCornerShape(600.dp)
                                         )
                                         .padding(horizontal = 8.dp),
@@ -1123,7 +1177,12 @@ fun MainContent(
                                                     ) {
                                                         Box(
                                                             modifier = Modifier
-                                                                .size(68.dp)
+                                                                .size(74.dp)
+                                                                .graphicsLayer {
+                                                                    shadowElevation = 10.dp.toPx()
+                                                                    shape = CircleShape
+                                                                    clip = false
+                                                                }
                                                                 .clip(CircleShape)
                                                                 .border(
                                                                     2.5.dp,
@@ -1357,13 +1416,13 @@ fun SnapChatItem(user: SnapUser, onClick: () -> Unit, onLongClick: () -> Unit, i
             scaleY = scale.value
             rotationZ = rotation.value
         }
+        .padding(horizontal = 12.dp, vertical = 5.dp)
+        .shadow(elevation = 6.dp, shape = RoundedCornerShape(22.dp), ambientColor = Color.Black.copy(alpha = 0.08f), spotColor = Color.Black.copy(alpha = 0.10f))
+        .clip(RoundedCornerShape(22.dp))
+        .background(glassFill(isDark))
+        .border(1.dp, glassEdge(isDark), RoundedCornerShape(22.dp))
         .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-        .background(appSurface(isDark))
-        .drawBehind {
-            val strokeWidth = 1.dp.toPx()
-            val y = size.height - strokeWidth / 2
-            drawLine(color = if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f), start = Offset(0f, y), end = Offset(size.width, y), strokeWidth = strokeWidth)
-        }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        .padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
         val statusColor = if (user.status == "Online") appAccent(isDark)
         else if (isDark) Color.White.copy(alpha = 0.15f)
         else Color.Black.copy(alpha = 0.1f)
@@ -1526,14 +1585,19 @@ fun SnapchatBottomNavBar(
     isDark: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val barColor = appSurface(isDark)
     val iconColor = appInk(isDark)
+    val fill = glassFill(isDark)
+    val edge = glassEdge(isDark)
 
-    // No divider line above the bar — kept flat and clean per request.
+    // Floating liquid-glass pill — not edge-to-edge, sits above the content with its own shadow.
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .background(barColor)
+            .padding(horizontal = 28.dp, bottom = 14.dp)
+            .shadow(elevation = 14.dp, shape = RoundedCornerShape(30.dp), ambientColor = Color.Black.copy(alpha = 0.12f), spotColor = Color.Black.copy(alpha = 0.16f))
+            .clip(RoundedCornerShape(30.dp))
+            .background(fill)
+            .border(1.dp, edge, RoundedCornerShape(30.dp))
             .padding(vertical = 10.dp),
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically
