@@ -46,7 +46,6 @@ import com.google.firebase.database.ValueEventListener
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -63,7 +62,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.ColorFilter
@@ -366,73 +364,6 @@ fun formatLastSeen(lastSeen: Long): String {
         minutes < 60 -> "${minutes}m ago"
         hours < 24 -> "${hours}h ago"
         else -> "${days}d ago"
-    }
-}
-
-// ---- Single-theme, 3-tone Material-style palette (light, modern messaging app look) ----
-val AppPrimary = Color(0xFF3D5AFE)        // tone 1: the one accent colour, used everywhere
-val AppPrimaryDark = Color(0xFF8DA2FF)    //         same accent, lightened for dark backgrounds
-val AppContainer = Color(0xFFE8ECFF)      // tone 2: soft tint of the accent, for chips/badges/bg
-val AppContainerDark = Color(0xFF23264A)  //         same tint, deepened for dark mode
-val AppSurface = Color(0xFFFFFFFF)        // tone 3: the neutral surface (light mode)
-val AppSurfaceDark = Color(0xFF17171B)    //         the neutral surface (dark mode) — not pure black
-val AppInk = Color(0xFF1B1B1F)            // near-black text/icons on the light surface
-val AppInkDark = Color(0xFFF2F2F5)        // near-white text/icons on the dark surface
-val SnapBlack = AppSurfaceDark
-val SnapGreyIcon = Color(0xFFB0B0B0)
-val ModernFont = FontFamily.SansSerif
-
-@Composable
-private fun appAccent(isDark: Boolean) = if (isDark) AppPrimaryDark else AppPrimary
-@Composable
-private fun appContainer(isDark: Boolean) = if (isDark) AppContainerDark else AppContainer
-@Composable
-private fun appInk(isDark: Boolean) = if (isDark) AppInkDark else AppInk
-@Composable
-private fun appSurface(isDark: Boolean) = if (isDark) AppSurfaceDark else AppSurface
-
-// ---- Liquid-glass helpers: translucent "frosted" surfaces + a soft blurred-blob backdrop ----
-@Composable
-private fun glassFill(isDark: Boolean) =
-    if (isDark) Color(0xFF26262B).copy(alpha = 0.55f) else Color.White.copy(alpha = 0.55f)
-
-@Composable
-private fun glassEdge(isDark: Boolean) =
-    if (isDark) Color.White.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.65f)
-
-@Composable
-private fun LiquidGlassBackdrop(isDark: Boolean) {
-    val accent = appAccent(isDark)
-    val tint = appContainer(isDark)
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(appSurface(isDark))
-    ) {
-        Box(
-            modifier = Modifier
-                .size(260.dp)
-                .align(Alignment.TopStart)
-                .offset(x = (-70).dp, y = (-50).dp)
-                .blur(95.dp)
-                .background(accent.copy(alpha = 0.30f), CircleShape)
-        )
-        Box(
-            modifier = Modifier
-                .size(230.dp)
-                .align(Alignment.TopEnd)
-                .offset(x = 70.dp, y = 130.dp)
-                .blur(95.dp)
-                .background(tint.copy(alpha = 0.9f), CircleShape)
-        )
-        Box(
-            modifier = Modifier
-                .size(300.dp)
-                .align(Alignment.BottomCenter)
-                .offset(y = 90.dp)
-                .blur(100.dp)
-                .background(accent.copy(alpha = 0.18f), CircleShape)
-        )
     }
 }
 
@@ -833,7 +764,6 @@ fun MainContent(
         }
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            LiquidGlassBackdrop(isDark)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -841,39 +771,29 @@ fun MainContent(
             ) {
                 Scaffold(
                     modifier = Modifier.fillMaxSize(),
-                    containerColor = Color.Transparent,
+                    containerColor = MaterialTheme.colorScheme.background,
                     topBar = {
-                        val topBarEdgeColor = glassEdge(isDark)
                         Column(
                             modifier = Modifier
                                 .statusBarsPadding()
                                 .fillMaxWidth()
-                                .background(glassFill(isDark))
-                                .drawBehind {
-                                    val sw = 1.dp.toPx()
-                                    drawLine(
-                                        color = topBarEdgeColor,
-                                        start = Offset(0f, size.height - sw / 2),
-                                        end = Offset(size.width, size.height - sw / 2),
-                                        strokeWidth = sw
-                                    )
-                                }
+                                .background(Color.Transparent)
                         ) {
-                            Row(
+                            Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                                contentAlignment = Alignment.Center
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(46.dp)
+                                        .size(50.dp)
+                                        .align(Alignment.CenterStart)
                                         .clip(CircleShape)
                                         .background(
-                                            appContainer(isDark),
+                                            if (isDark) Color.White else Color(0xFFFFFCDC),
                                             CircleShape
                                         )
-                                        .border(2.dp, appAccent(isDark), CircleShape)
                                         .combinedClickable(
                                             onClick = {
                                                 context.startActivity(
@@ -954,52 +874,52 @@ fun MainContent(
                                     }
                                 }
 
-                                Spacer(modifier = Modifier.width(14.dp))
-
-                                Column(
-                                    modifier = Modifier
-                                        .weight(1f)
+                                Box(
+                                    modifier = Modifier.align(Alignment.Center)
                                         .clickable {
-                                            context.startActivity(Intent(context, Setting::class.java))
+                                            context.startActivity(
+                                                Intent(
+                                                    context,
+                                                    Setting::class.java
+                                                )
+                                            )
                                         }
                                 ) {
-                                    Text(
-                                        text = "Loomi",
-                                        fontSize = 21.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        fontFamily = ModernFont,
-                                        letterSpacing = (-0.3).sp,
-                                        color = appInk(isDark)
-                                    )
-                                    Text(
-                                        text = if (isOffline) "Reconnecting…" else "Hey, $currentUserName",
-                                        fontSize = 12.5.sp,
-                                        fontFamily = ModernFont,
-                                        color = appInk(isDark).copy(alpha = 0.5f),
-                                        maxLines = 1,
-                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                    Image(
+                                        painter = painterResource(id = R.drawable.logo),
+                                        contentDescription = "Logo",
+                                        modifier = Modifier.height(30.dp),
+                                        contentScale = ContentScale.Fit,
+                                        colorFilter = ColorFilter.tint(if (isDark) Color.White else MaterialTheme.colorScheme.onSurface)
                                     )
                                 }
 
-                                IconButton(
-                                    onClick = {
-                                        context.startActivity(
-                                            Intent(
-                                                context,
-                                                Setting::class.java
-                                            )
-                                        )
-                                    },
-                                    modifier = Modifier.size(42.dp).clip(RoundedCornerShape(14.dp)).background(
-                                        appContainer(isDark), RoundedCornerShape(14.dp)
-                                    )
+                                Row(
+                                    modifier = Modifier.align(Alignment.CenterEnd),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(
-                                        painter = painterResource(id = R.drawable.setting_4),
-                                        contentDescription = "Settings",
-                                        modifier = Modifier.size(20.dp),
-                                        tint = appAccent(isDark)
-                                    )
+                                    IconButton(
+                                        onClick = {
+                                            context.startActivity(
+                                                Intent(
+                                                    context,
+                                                    Setting::class.java
+                                                )
+                                            )
+                                        },
+                                        modifier = Modifier.size(35.dp).clip(CircleShape).background(
+                                            if (isDark) Color.White else Color(0xFFFFECB3).copy(
+                                                alpha = 0.5f
+                                            ), CircleShape
+                                        )
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(id = R.drawable.setting_4),
+                                            contentDescription = "Settings",
+                                            modifier = Modifier.size(20.dp),
+                                            tint = Color.Black
+                                        )
+                                    }
                                 }
                             }
 
@@ -1014,10 +934,14 @@ fun MainContent(
                                         .padding(horizontal = 14.dp, vertical = 8.dp)
                                         .height(54.dp)
                                         .clip(RoundedCornerShape(60.dp))
-                                        .background(glassFill(isDark))
+                                        .background(
+                                            MaterialTheme.colorScheme.surfaceVariant.copy(
+                                                alpha = 0.5f
+                                            )
+                                        )
                                         .border(
                                             1.dp,
-                                            glassEdge(isDark),
+                                            if (isDark) Color.White else Color.Black,
                                             RoundedCornerShape(600.dp)
                                         )
                                         .padding(horizontal = 8.dp),
@@ -1104,70 +1028,6 @@ fun MainContent(
                                                 contentPadding = PaddingValues(horizontal = 16.dp),
                                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                                             ) {
-                                                item {
-                                                    Column(
-                                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                                        modifier = Modifier.clickable { onCameraClick() }
-                                                    ) {
-                                                        Box(
-                                                            modifier = Modifier.size(68.dp),
-                                                            contentAlignment = Alignment.Center
-                                                        ) {
-                                                            val myImageRequest = remember(currentUserImage) {
-                                                                buildProfileImageRequest(context, currentUserImage, 150)
-                                                            }
-                                                            AsyncImage(
-                                                                model = myImageRequest,
-                                                                contentDescription = null,
-                                                                modifier = Modifier
-                                                                    .size(60.dp)
-                                                                    .clip(CircleShape)
-                                                                    .border(2.dp, appContainer(isDark), CircleShape),
-                                                                contentScale = ContentScale.Crop,
-                                                                error = painterResource(R.drawable.logo)
-                                                            )
-                                                            // "Add to my story" badge — drawn on a Canvas so the plus
-                                                            // is pixel-centred (Text baseline metrics used to throw it off)
-                                                            Box(
-                                                                modifier = Modifier
-                                                                    .align(Alignment.BottomEnd)
-                                                                    .size(22.dp)
-                                                                    .clip(CircleShape)
-                                                                    .background(appAccent(isDark))
-                                                                    .border(2.dp, appSurface(isDark), CircleShape)
-                                                            ) {
-                                                                Canvas(modifier = Modifier.matchParentSize()) {
-                                                                    val armHalf = size.minDimension * 0.26f
-                                                                    val cx = size.width / 2f
-                                                                    val cy = size.height / 2f
-                                                                    val sw = size.minDimension * 0.12f
-                                                                    drawLine(
-                                                                        color = Color.White,
-                                                                        start = Offset(cx - armHalf, cy),
-                                                                        end = Offset(cx + armHalf, cy),
-                                                                        strokeWidth = sw,
-                                                                        cap = StrokeCap.Round
-                                                                    )
-                                                                    drawLine(
-                                                                        color = Color.White,
-                                                                        start = Offset(cx, cy - armHalf),
-                                                                        end = Offset(cx, cy + armHalf),
-                                                                        strokeWidth = sw,
-                                                                        cap = StrokeCap.Round
-                                                                    )
-                                                                }
-                                                            }
-                                                        }
-                                                        Spacer(modifier = Modifier.height(4.dp))
-                                                        Text(
-                                                            text = "My Story",
-                                                            fontSize = 11.sp,
-                                                            fontWeight = FontWeight.Medium,
-                                                            fontFamily = ModernFont,
-                                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
-                                                        )
-                                                    }
-                                                }
                                                 items(storiesList, key = { it.id }) { story ->
                                                     Column(
                                                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1177,16 +1037,11 @@ fun MainContent(
                                                     ) {
                                                         Box(
                                                             modifier = Modifier
-                                                                .size(74.dp)
-                                                                .graphicsLayer {
-                                                                    shadowElevation = 10.dp.toPx()
-                                                                    shape = CircleShape
-                                                                    clip = false
-                                                                }
+                                                                .size(68.dp)
                                                                 .clip(CircleShape)
                                                                 .border(
-                                                                    2.5.dp,
-                                                                    appAccent(isDark),
+                                                                    2.dp,
+                                                                    Color(0xFF81C995),
                                                                     CircleShape
                                                                 )
                                                                 .padding(3.dp)
@@ -1227,7 +1082,6 @@ fun MainContent(
                                                                 .firstOrNull() ?: "",
                                                             fontSize = 11.sp,
                                                             fontWeight = FontWeight.Medium,
-                                                            fontFamily = ModernFont,
                                                             color = MaterialTheme.colorScheme.onSurface.copy(
                                                                 alpha = 0.7f
                                                             )
@@ -1304,23 +1158,40 @@ fun MainContent(
                 )
 
                 val context = LocalContext.current
+                val navPrefs = remember { context.getSharedPreferences("echo_prefs", android.content.Context.MODE_PRIVATE) }
+                val modernNavbarEnabled = navPrefs.getBoolean("modern_navbar", true)
 
-                SnapchatBottomNavBar(
-                    onCameraClick = onCameraClick,
-                    onSearchClick = {
-                        isSearchVisible = !isSearchVisible
-                        if (isSearchVisible) isStoriesVisible = false
-                    },
-                    onShortsClick = onShortsClick,
-                    onStoryClick = {
-                        isStoriesVisible = !isStoriesVisible
-                        if (isStoriesVisible) isSearchVisible = false
-                    },
-                    isDark = isDark,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .navigationBarsPadding()
-                )
+                if (modernNavbarEnabled) {
+                    GlassFolderNavBar(
+                        items = navItems,
+                        expanded = isNavOpen,
+                        onExpandedChange = { isNavOpen = it },
+                        userName = currentUserName,
+                        folderWidth = 140.dp,
+                        spread = 1.1f,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .padding(bottom = 8.dp)
+                    )
+                } else {
+                    FloatingBottomNavBar(
+                        onCameraClick = onCameraClick,
+                        onSearchClick = {
+                            isSearchVisible = !isSearchVisible
+                            if (isSearchVisible) isStoriesVisible = false
+                        },
+                        onShortsClick = onShortsClick,
+                        onStoryClick = {
+                            isStoriesVisible = !isStoriesVisible
+                            if (isStoriesVisible) isSearchVisible = false
+                        },
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .padding(bottom = 16.dp)
+                    )
+                }
             }
 
             if (selectedStoryForSheet != null && isStoryReadyToShow) {
@@ -1416,18 +1287,17 @@ fun SnapChatItem(user: SnapUser, onClick: () -> Unit, onLongClick: () -> Unit, i
             scaleY = scale.value
             rotationZ = rotation.value
         }
-        .padding(horizontal = 12.dp, vertical = 5.dp)
-        .shadow(elevation = 6.dp, shape = RoundedCornerShape(22.dp), ambientColor = Color.Black.copy(alpha = 0.08f), spotColor = Color.Black.copy(alpha = 0.10f))
-        .clip(RoundedCornerShape(22.dp))
-        .background(glassFill(isDark))
-        .border(1.dp, glassEdge(isDark), RoundedCornerShape(22.dp))
         .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-        .padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        val statusColor = if (user.status == "Online") appAccent(isDark)
-        else if (isDark) Color.White.copy(alpha = 0.15f)
-        else Color.Black.copy(alpha = 0.1f)
+        .drawBehind {
+            val strokeWidth = 1.dp.toPx()
+            val y = size.height - strokeWidth / 2
+            drawLine(color = if (isDark) Color.White.copy(alpha = 0.15f) else Color.Gray.copy(alpha = 0.1f), start = Offset(0f, y), end = Offset(size.width, y), strokeWidth = strokeWidth)
+        }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        val statusColor = if (user.status == "Online") Color(0xFFA5D6A7)
+        else if (isDark) Color.White.copy(alpha = 0.2f)
+        else Color(0xFFFFD54F).copy(alpha = 0.5f)
 
-        Box(modifier = Modifier.size(50.dp).border(width = 2.5.dp, color = statusColor, shape = CircleShape).background(MaterialTheme.colorScheme.surface, CircleShape), contentAlignment = Alignment.Center) {
+        Box(modifier = Modifier.size(50.dp).border(width = 2.dp, color = statusColor, shape = CircleShape).background(MaterialTheme.colorScheme.surface, CircleShape), contentAlignment = Alignment.Center) {
             val context = LocalContext.current
             val imageRequest = remember(user.imageName) {
                 val data: Any = if (user.imageName.startsWith("data:image")) {
@@ -1461,14 +1331,7 @@ fun SnapChatItem(user: SnapUser, onClick: () -> Unit, onLongClick: () -> Unit, i
         }
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = user.name,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.SemiBold,
-                fontFamily = ModernFont,
-                letterSpacing = 0.1.sp,
-                color = appInk(isDark)
-            )
+            Text(text = user.name, fontSize = 17.sp, fontWeight = FontWeight.Normal, color = MaterialTheme.colorScheme.onSurface)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val displayMsg = remember(user.lastMessage) {
                     if (user.lastMessage.startsWith("img:")) "Sent an image"
@@ -1479,30 +1342,15 @@ fun SnapChatItem(user: SnapUser, onClick: () -> Unit, onLongClick: () -> Unit, i
                     user.status == "Online" -> "Online"
                     else -> "Last seen ${formatLastSeen(user.lastSeen)}"
                 }
-                // Status dot: filled accent = online/new, faint grey = idle
-                val dotColor = if (user.status == "Online") appAccent(isDark) else SnapGreyIcon.copy(alpha = 0.5f)
-                Box(
-                    modifier = Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(dotColor),
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = statusText,
-                    color = if (isDark) Color.White.copy(alpha = 0.55f) else Color.Black.copy(alpha = 0.5f),
-                    fontSize = 13.sp,
-                    fontFamily = ModernFont,
-                    maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                )
+                Text(text = "➤", color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f), fontSize = 11.sp, modifier = Modifier.padding(end = 4.dp))
+                Text(text = statusText, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f), fontSize = 13.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             }
         }
         Icon(
             painter = painterResource(id = R.drawable.heart),
             contentDescription = null,
-            modifier = Modifier.size(24.dp).padding(end = 4.dp),
-            tint = if (user.isPinned) appAccent(isDark) else (if (isDark) Color.White.copy(alpha = 0.3f) else Color.Black.copy(alpha = 0.25f))
+            modifier = Modifier.size(28.dp).padding(end = 4.dp),
+            tint = if (user.isPinned) Color.Red else (if (isDark) Color.White.copy(alpha = 0.6f) else Color.Black.copy(alpha = 0.4f))
         )
     }
 }
@@ -1541,71 +1389,6 @@ fun FloatingBottomNavBar(
                 Icon(painterResource(R.drawable.heart), null, tint = iconColor, modifier = Modifier.size(20.dp))
             }
         }
-    }
-}
-
-// =====================================================================================
-//  SNAPCHAT-STYLE BOTTOM NAV — pure black & white, 4 flat icons in one row
-//  (no floating button, no colour accent — Camera is just one of the four)
-// =====================================================================================
-@Composable
-private fun SnapNavIcon(
-    iconRes: Int,
-    label: String,
-    tint: Color,
-    size: Dp = 25.dp,
-    onClick: () -> Unit
-) {
-    Box(
-        modifier = Modifier
-            .size(56.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(
-            painter = painterResource(iconRes),
-            contentDescription = label,
-            tint = tint,
-            modifier = Modifier.size(size)
-        )
-    }
-}
-
-@Composable
-fun SnapchatBottomNavBar(
-    onCameraClick: () -> Unit,
-    onSearchClick: () -> Unit,
-    onShortsClick: () -> Unit,
-    onStoryClick: () -> Unit,
-    isDark: Boolean,
-    modifier: Modifier = Modifier
-) {
-    val iconColor = appInk(isDark)
-    val fill = glassFill(isDark)
-    val edge = glassEdge(isDark)
-
-    // Floating liquid-glass pill — not edge-to-edge, sits above the content with its own shadow.
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(start = 28.dp, end = 28.dp, bottom = 14.dp)
-            .shadow(elevation = 14.dp, shape = RoundedCornerShape(30.dp), ambientColor = Color.Black.copy(alpha = 0.12f), spotColor = Color.Black.copy(alpha = 0.16f))
-            .clip(RoundedCornerShape(30.dp))
-            .background(fill)
-            .border(1.dp, edge, RoundedCornerShape(30.dp))
-            .padding(vertical = 10.dp),
-        horizontalArrangement = Arrangement.SpaceEvenly,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        SnapNavIcon(R.drawable.camera, "Camera", iconColor, size = 27.dp, onClick = onCameraClick)
-        SnapNavIcon(R.drawable.search, "Search", iconColor, onClick = onSearchClick)
-        SnapNavIcon(R.drawable.heart, "Like", iconColor, onClick = onStoryClick)
-        SnapNavIcon(R.drawable.video, "Story", iconColor, onClick = onShortsClick)
     }
 }
 
