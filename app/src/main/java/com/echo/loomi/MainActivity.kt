@@ -451,6 +451,11 @@ fun MainContent(
     // Glass Folder nav: true while the finger is holding the folder
     var isNavOpen by remember { mutableStateOf(false) }
 
+    // Liquid glass: the list is the "backdrop", the glass (nav bar, buttons) looks through it
+    val backdrop = rememberLiquidBackdrop()
+    val glassStyle = rememberLiquidGlassStyle(isDark)
+    val glassSmall = remember(glassStyle) { glassStyle.compact() }
+
     val isKeyboardVisible = WindowInsets.isImeVisible
     var wasKeyboardOpened by remember { mutableStateOf(false) }
 
@@ -789,11 +794,8 @@ fun MainContent(
                                     modifier = Modifier
                                         .size(50.dp)
                                         .align(Alignment.CenterStart)
+                                        .liquidGlass(CircleShape, glassStyle)
                                         .clip(CircleShape)
-                                        .background(
-                                            if (isDark) Color.White else Color(0xFFFFFCDC),
-                                            CircleShape
-                                        )
                                         .combinedClickable(
                                             onClick = {
                                                 context.startActivity(
@@ -907,17 +909,13 @@ fun MainContent(
                                                 )
                                             )
                                         },
-                                        modifier = Modifier.size(35.dp).clip(CircleShape).background(
-                                            if (isDark) Color.White else Color(0xFFFFECB3).copy(
-                                                alpha = 0.5f
-                                            ), CircleShape
-                                        )
+                                        modifier = Modifier.size(38.dp).liquidGlass(CircleShape, glassSmall).clip(CircleShape)
                                     ) {
                                         Icon(
                                             painter = painterResource(id = R.drawable.setting_4),
                                             contentDescription = "Settings",
                                             modifier = Modifier.size(20.dp),
-                                            tint = Color.Black
+                                            tint = glassStyle.onGlass
                                         )
                                     }
                                 }
@@ -933,17 +931,8 @@ fun MainContent(
                                         .fillMaxWidth()
                                         .padding(horizontal = 14.dp, vertical = 8.dp)
                                         .height(54.dp)
+                                        .liquidGlass(RoundedCornerShape(60.dp), glassStyle)
                                         .clip(RoundedCornerShape(60.dp))
-                                        .background(
-                                            MaterialTheme.colorScheme.surfaceVariant.copy(
-                                                alpha = 0.5f
-                                            )
-                                        )
-                                        .border(
-                                            1.dp,
-                                            if (isDark) Color.White else Color.Black,
-                                            RoundedCornerShape(600.dp)
-                                        )
                                         .padding(horizontal = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
@@ -1007,7 +996,7 @@ fun MainContent(
                         }
                     }
                 ) { padding ->
-                    Box(modifier = Modifier.padding(padding).fillMaxSize()) {
+                    Box(modifier = Modifier.padding(padding).fillMaxSize().liquidBackdropSource(backdrop)) {
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(bottom = 120.dp)
@@ -1164,6 +1153,7 @@ fun MainContent(
                 if (modernNavbarEnabled) {
                     GlassFolderNavBar(
                         items = navItems,
+                        backdrop = backdrop,
                         expanded = isNavOpen,
                         onExpandedChange = { isNavOpen = it },
                         userName = currentUserName,
@@ -1176,6 +1166,7 @@ fun MainContent(
                     )
                 } else {
                     FloatingBottomNavBar(
+                        backdrop = backdrop,
                         onCameraClick = onCameraClick,
                         onSearchClick = {
                             isSearchVisible = !isSearchVisible
@@ -1365,29 +1356,37 @@ fun FloatingBottomNavBar(
     onSearchClick: () -> Unit,
     onShortsClick: () -> Unit,
     onStoryClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    backdrop: LiquidBackdrop? = null
 ) {
     val isDark = isSystemInDarkTheme()
-    val bgColor = if (isDark) Color(0xFF1A1A1A) else Color(0xFFFFF2D9)
-    val iconColor = if (isDark) Color.White else Color.Black
+    val style = rememberLiquidGlassStyle(isDark)
+    val iconColor = style.onGlass
 
-    Box(modifier = modifier.zIndex(1f).padding(horizontal = 40.dp).height(50.dp).clip(RoundedCornerShape(30.dp)).background(bgColor).border(width = 2.dp, color = Color.White.copy(alpha = 0.2f), shape = RoundedCornerShape(30.dp))) {
-        Row(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onCameraClick, modifier = Modifier.size(36.dp)) { Icon(painterResource(R.drawable.camera), null, tint = iconColor, modifier = Modifier.size(20.dp)) }
-            Spacer(modifier = Modifier.width(16.dp))
-            IconButton(onClick = onSearchClick, modifier = Modifier.size(36.dp)) { Icon(painterResource(R.drawable.search), null, tint = iconColor, modifier = Modifier.size(20.dp)) }
-            Spacer(modifier = Modifier.width(16.dp))
-            IconButton(onClick = onShortsClick, modifier = Modifier.size(36.dp)) { Icon(painterResource(R.drawable.video), null, tint = iconColor, modifier = Modifier.size(20.dp)) }
-            Spacer(modifier = Modifier.width(16.dp))
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .clickable { onStoryClick() },
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(painterResource(R.drawable.heart), null, tint = iconColor, modifier = Modifier.size(20.dp))
-            }
+    Row(
+        modifier = modifier
+            .zIndex(1f)
+            .padding(horizontal = 40.dp)
+            .height(54.dp)
+            .liquidGlass(RoundedCornerShape(30.dp), style, backdrop)
+            .padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        IconButton(onClick = onCameraClick, modifier = Modifier.size(36.dp)) { Icon(painterResource(R.drawable.camera), null, tint = iconColor, modifier = Modifier.size(20.dp)) }
+        Spacer(modifier = Modifier.width(16.dp))
+        IconButton(onClick = onSearchClick, modifier = Modifier.size(36.dp)) { Icon(painterResource(R.drawable.search), null, tint = iconColor, modifier = Modifier.size(20.dp)) }
+        Spacer(modifier = Modifier.width(16.dp))
+        IconButton(onClick = onShortsClick, modifier = Modifier.size(36.dp)) { Icon(painterResource(R.drawable.video), null, tint = iconColor, modifier = Modifier.size(20.dp)) }
+        Spacer(modifier = Modifier.width(16.dp))
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .clickable { onStoryClick() },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(painterResource(R.drawable.heart), null, tint = iconColor, modifier = Modifier.size(20.dp))
         }
     }
 }
@@ -1434,9 +1433,9 @@ private val DarkFolderPalette = FolderPalette(
     cardBottom = Color.White.copy(alpha = 0.66f),
     borderStart = Color.White,
     borderEnd = Color.White.copy(alpha = 0.30f),
-    text = Color(0xFF15151A),
-    muted = Color(0xFF15151A).copy(alpha = 0.55f),
-    button = Color(0xFF15151A),
+        text = Color.White,
+    muted = Color.White.copy(alpha = 0.62f),
+    button = Color.White,
     icon = Color.White
 )
 
@@ -1580,7 +1579,8 @@ fun GlassFolderNavBar(
     userName: String = "",
     mode: FolderMode = FolderMode.FAN,
     folderWidth: Dp = 200.dp,
-    spread: Float = 1.1f
+    spread: Float = 1.1f,
+    backdrop: LiquidBackdrop? = null
 ) {
     val n = items.size
     if (n == 0) return
@@ -1589,6 +1589,20 @@ fun GlassFolderNavBar(
     val pal = if (isDark) DarkFolderPalette else LightFolderPalette
     val dens = LocalDensity.current.density
     val haptic = LocalHapticFeedback.current
+
+    // liquid glass styles: the dock, the little plus button and one tinted style per card
+    val style = rememberLiquidGlassStyle(isDark)
+    val plusStyle = remember(style) { style.compact().copy(tint = style.onGlass.copy(alpha = 0.16f), frostTint = style.onGlass.copy(alpha = 0.22f), shadow = 0.dp) }
+    val cardStyles = remember(style, items) {
+        items.map {
+            style.compact().copy(
+                tint = it.colors.last().copy(alpha = 0.42f),
+                frostTint = it.colors.last().copy(alpha = 0.70f),
+                shadow = 0.dp,
+                onGlass = style.onGlass
+            )
+        }
+    }
 
     // always use the newest lambdas / items inside the long-running gesture coroutine
     val currentItems by rememberUpdatedState(items)
@@ -1734,31 +1748,25 @@ fun GlassFolderNavBar(
                                 scaleY = sc
                                 alpha = (p * 3.5f).coerceIn(0f, 1f)
                             }
-                            .clip(cardShape)
-                            .background(Brush.verticalGradient(listOf(pal.cardTop, pal.cardBottom)))
-                            .background(
-                                Brush.linearGradient(
-                                    item.colors.map { it.copy(alpha = FOLDER_CARD_TINT_ALPHA) }
-                                )
-                            )
-                            .drawBehind {
-                                // light green selection fade-in
-                                drawRect(
-                                    color = FolderSelectedGreen,
-                                    alpha = sel.value.coerceIn(0f, 1f)
-                                )
-                            }
-                            .border(
-                                1.dp,
-                                Brush.linearGradient(listOf(pal.borderStart, pal.borderEnd)),
-                                cardShape
-                            ),
+                            .liquidGlass(cardShape, cardStyles[index], backdrop),
                         contentAlignment = Alignment.Center
                     ) {
+                        // light green selection fade-in (under the glass rim light)
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .clip(cardShape)
+                                .drawBehind {
+                                    drawRect(
+                                        color = FolderSelectedGreen,
+                                        alpha = sel.value.coerceIn(0f, 1f)
+                                    )
+                                }
+                        )
                         Icon(
                             painter = painterResource(id = item.iconRes),
                             contentDescription = item.label,
-                            tint = Color(0xFF222228),
+                            tint = style.onGlass,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -1835,9 +1843,7 @@ fun GlassFolderNavBar(
                         scaleY = 1f - 0.075f * f
                         scaleX = 1f - 0.03f * f.coerceIn(0f, 1f)   // dock "presses in" while held
                     }
-                    .clip(flapShape)
-                    .background(pal.glass)
-                    .border(0.5.dp, pal.glassBorder, flapShape)
+                    .liquidGlass(flapShape, style, backdrop)
             ) {
                 Row(
                     modifier = Modifier
@@ -1871,12 +1877,12 @@ fun GlassFolderNavBar(
 
                     Box(
                         modifier = Modifier
-                            .size(24.dp)
-                            .clip(CircleShape)
-                            .background(pal.button),
+                            .size(26.dp)
+                            .liquidGlass(CircleShape, plusStyle)
+                            .clip(CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
-                        val iconColor = pal.icon
+                        val iconColor = style.onGlass
                         Canvas(
                             modifier = Modifier
                                 .size(11.dp)
@@ -1997,6 +2003,7 @@ fun UserActionOverlay(
     )
     val danger = Color(0xFFE5484D)
     val cardShape = RoundedCornerShape(28.dp)
+    val overlayStyle = remember(isDark) { liquidGlassStyle(isDark).copy(shadow = 0.dp) }
     val imageRequest = remember(user.imageName) { buildProfileImageRequest(context, user.imageName, 200) }
 
     Box(
@@ -2026,9 +2033,8 @@ fun UserActionOverlay(
                     shape = cardShape
                     clip = false
                 }
+                .liquidGlass(cardShape, overlayStyle)
                 .clip(cardShape)
-                .background(cardColor)
-                .border(1.dp, borderBrush, cardShape)
                 .pointerInput(Unit) { detectTapGestures { } }   // taps on the card must not close it
                 .padding(top = 22.dp, bottom = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally

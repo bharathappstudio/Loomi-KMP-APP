@@ -151,8 +151,13 @@ fun CameraScreen(isActive: Boolean, onBack: () -> Unit) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(text = "Camera permission is required", color = if (isDark) Color.White else Color.Black)
                     Spacer(modifier = Modifier.height(16.dp))
-                    Button(onClick = { launcher.launch(Manifest.permission.CAMERA) }) {
-                        Text("Grant Permission")
+                    LiquidGlassButton(
+                        onClick = { launcher.launch(Manifest.permission.CAMERA) },
+                        modifier = Modifier.height(48.dp).widthIn(min = 180.dp),
+                        shape = RoundedCornerShape(24.dp),
+                        style = rememberLiquidGlassStyle(isDark)
+                    ) {
+                        Text("Grant Permission", color = rememberLiquidGlassStyle(isDark).onGlass, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -164,6 +169,19 @@ fun CameraScreen(isActive: Boolean, onBack: () -> Unit) {
 @Composable
 fun CameraView(isActive: Boolean, onBack: () -> Unit, onImageCaptured: (Uri) -> Unit, currentUserImageAsset: String) {
     val isDark = isSystemInDarkTheme()
+
+    // liquid glass (the camera screen sits on a flat colour, so this is frosted glass)
+    val glassStyle = rememberLiquidGlassStyle(isDark)
+    val glassSmall = remember(glassStyle) { glassStyle.compact() }
+    val shutterRing = remember(glassStyle) {
+        glassStyle.copy(tint = Color(0xFFFFE082).copy(alpha = 0.30f), frostTint = Color(0xFFFFE082).copy(alpha = 0.45f), shadow = 0.dp)
+    }
+    val shutterDisc = remember(glassStyle) {
+        glassStyle.compact().copy(tint = Color(0xFFA5D6A7).copy(alpha = 0.85f), frostTint = Color(0xFFA5D6A7).copy(alpha = 0.92f), shadow = 0.dp)
+    }
+    val shutterDiscReady = remember(glassStyle) {
+        glassStyle.compact().copy(tint = Color(0xFF81C995).copy(alpha = 0.90f), frostTint = Color(0xFF81C995).copy(alpha = 0.95f), shadow = 0.dp)
+    }
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val cameraExecutor: ExecutorService = remember { Executors.newSingleThreadExecutor() }
@@ -359,18 +377,19 @@ fun CameraView(isActive: Boolean, onBack: () -> Unit, onImageCaptured: (Uri) -> 
         // --- END CENTERED OVERLAY GROUP ---
 
         // Top Controls (Close and Flash)
-        IconButton(
+        LiquidGlassButton(
             onClick = onBack,
             modifier = Modifier
                 .statusBarsPadding()
                 .padding(16.dp)
                 .align(Alignment.TopStart)
-                .background(if (isDark) Color.White.copy(0.15f) else Color.Gray.copy(alpha = 0.1f), CircleShape)
+                .size(44.dp),
+            style = glassSmall
         ) {
-            Icon(painterResource(R.drawable.arrow_left), contentDescription = "Close", tint = if (isDark) Color.White else Color.Black, modifier = Modifier.size(20.dp))
+            Icon(painterResource(R.drawable.arrow_left), contentDescription = "Close", tint = glassStyle.onGlass, modifier = Modifier.size(20.dp))
         }
 
-        IconButton(
+        LiquidGlassButton(
             onClick = {
                 flashMode = when (flashMode) {
                     ImageCapture.FLASH_MODE_OFF -> ImageCapture.FLASH_MODE_ON
@@ -381,12 +400,13 @@ fun CameraView(isActive: Boolean, onBack: () -> Unit, onImageCaptured: (Uri) -> 
                 .statusBarsPadding()
                 .padding(16.dp)
                 .align(Alignment.TopEnd)
-                .background(if (isDark) Color.White.copy(0.15f) else Color.Gray.copy(alpha = 0.1f), CircleShape)
+                .size(44.dp),
+            style = glassSmall
         ) {
             Icon(
                 painterResource(R.drawable.flass),
                 contentDescription = "Flash",
-                tint = if (isDark) Color.White else Color.Black,
+                tint = glassStyle.onGlass,
                 modifier = Modifier.size(20.dp)
             )
         }
@@ -514,23 +534,23 @@ fun CameraView(isActive: Boolean, onBack: () -> Unit, onImageCaptured: (Uri) -> 
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(
+                LiquidGlassButton(
                     onClick = { galleryLauncher.launch("image/*") },
-                    modifier = Modifier.size(50.dp).background(if (isDark) Color.White.copy(0.15f) else Color.Gray.copy(alpha = 0.1f), CircleShape)
+                    modifier = Modifier.size(52.dp),
+                    style = glassSmall
                 ) {
-                    Icon(painterResource(R.drawable.image), contentDescription = "Gallery", tint = if (isDark) Color.White else Color.Black, modifier = Modifier.size(20.dp))
+                    Icon(painterResource(R.drawable.image), contentDescription = "Gallery", tint = glassStyle.onGlass, modifier = Modifier.size(20.dp))
                 }
 
                 // Capture/Upload button
                 Box(
                     modifier = Modifier
                         .size(85.dp)
+                        .liquidGlass(CircleShape, shutterRing)
                         .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.1f))
-                        .border(2.dp, Color(0xFFFFE082), CircleShape)
-                        .padding(4.dp)
+                        .padding(7.dp)
+                        .liquidGlass(CircleShape, if (selectedPreviewUri != null) shutterDiscReady else shutterDisc)
                         .clip(CircleShape)
-                        .background(if (selectedPreviewUri != null) Color(0xFF81C995) else Color(0xFFA5D6A7))
                         .clickable(enabled = !isUploading) {
                             scope.launch {
                                 isUploading = true
@@ -580,7 +600,7 @@ fun CameraView(isActive: Boolean, onBack: () -> Unit, onImageCaptured: (Uri) -> 
                     }
                 }
 
-                IconButton(
+                LiquidGlassButton(
                     onClick = {
                         lensFacing = if (lensFacing == CameraSelector.LENS_FACING_BACK) {
                             CameraSelector.LENS_FACING_FRONT
@@ -588,9 +608,10 @@ fun CameraView(isActive: Boolean, onBack: () -> Unit, onImageCaptured: (Uri) -> 
                             CameraSelector.LENS_FACING_BACK
                         }
                     },
-                    modifier = Modifier.size(50.dp).background(if (isDark) Color.White.copy(0.15f) else Color.Gray.copy(alpha = 0.1f), CircleShape)
+                    modifier = Modifier.size(52.dp),
+                    style = glassSmall
                 ) {
-                    Icon(painterResource(R.drawable.camera), contentDescription = "Flip", tint = if (isDark) Color.White else Color.Black, modifier = Modifier.size(20.dp))
+                    Icon(painterResource(R.drawable.camera), contentDescription = "Flip", tint = glassStyle.onGlass, modifier = Modifier.size(20.dp))
                 }
             }
         }
@@ -636,28 +657,28 @@ fun CameraView(isActive: Boolean, onBack: () -> Unit, onImageCaptured: (Uri) -> 
                 TextField(
                     value = musicSearchQuery,
                     onValueChange = { musicSearchQuery = it },
-                    placeholder = { Text("Search for Song ...", color = Color.Black.copy(0.4f)) },
+                    placeholder = { Text("Search for Song ...", color = glassStyle.onGlass.copy(0.45f)) },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(56.dp)
-                        .border(1.dp, Color.Black, RoundedCornerShape(28.dp))
+                        .liquidGlass(RoundedCornerShape(28.dp), glassStyle)
                         .clip(RoundedCornerShape(28.dp)),
                     leadingIcon = { 
                         if (isSearching) {
-                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = Color.Black)
+                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = glassStyle.onGlass)
                         } else {
-                            Icon(painterResource(R.drawable.search), null, modifier = Modifier.size(20.dp), tint = Color.Black)
+                            Icon(painterResource(R.drawable.search), null, modifier = Modifier.size(20.dp), tint = glassStyle.onGlass)
                         }
                     },
                     colors = TextFieldDefaults.colors(
-                        focusedContainerColor = Color.White,
-                        unfocusedContainerColor = Color.White,
-                        disabledContainerColor = Color.White,
+                        focusedContainerColor = Color.Transparent,
+                        unfocusedContainerColor = Color.Transparent,
+                        disabledContainerColor = Color.Transparent,
                         focusedIndicatorColor = Color.Transparent,
                         unfocusedIndicatorColor = Color.Transparent,
-                        cursorColor = Color.Black,
-                        focusedTextColor = Color.Black,
-                        unfocusedTextColor = Color.Black
+                        cursorColor = glassStyle.onGlass,
+                        focusedTextColor = glassStyle.onGlass,
+                        unfocusedTextColor = glassStyle.onGlass
                     ),
                     singleLine = true
                 )
