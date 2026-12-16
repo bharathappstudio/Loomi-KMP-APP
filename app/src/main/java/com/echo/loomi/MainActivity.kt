@@ -1215,7 +1215,8 @@ fun MainContent(
                     ) {
                         StoryCrate(
                             stories = storiesList,
-                            sleeveSize = 220.dp
+                            sleeveSize = 220.dp,
+                            backdrop = backdrop
                         )
                     }
                 }

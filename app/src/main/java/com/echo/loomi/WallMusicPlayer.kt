@@ -21,6 +21,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.Arrangement
@@ -37,6 +38,8 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -61,6 +64,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -70,6 +75,10 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.isSpecified
+import androidx.compose.ui.graphics.lerp
+
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -119,6 +128,8 @@ import kotlin.math.abs
  *
  *  Put this file in:  app/src/main/java/com/echo/loomi/StoryCrate.kt
  *  Use:               StoryBottomSheet(stories = storiesList, onDismiss = { ... })
+ *  Liquid glass:      needs LiquidGlass.kt. Pass backdrop = <your LiquidBackdrop> to StoryCrate
+ *                     when it is drawn inside the same window (real blur of what is behind).
  * ---------------------------------------------------------------------------------------
  */
 
@@ -423,7 +434,11 @@ private fun rememberStoryBitmap(story: Story): ImageBitmap? {
     return state.value
 }
 
-/** Story bottom sheet: transparent scrim (no screen dim), sitting at the bottom of the screen. */
+/**
+ * Story bottom sheet: transparent scrim (no screen dim), the sheet itself is a frosted liquid glass panel.
+ * (A bottom sheet lives in its own window, so it cannot look through to the screen behind it.
+ *  For real blur use StoryCrate(backdrop = ...) inside your screen, like MainContent does.)
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StoryBottomSheet(
@@ -435,37 +450,50 @@ fun StoryBottomSheet(
     val byHeight = ((config.screenHeightDp - 350) / 1.42f).toInt()
     val sleeve = minOf(220, byWidth, byHeight).coerceAtLeast(160).dp
 
+    val glass = rememberLiquidGlassStyle(isSystemInDarkTheme())
+    val sheetShape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
+    val panelGlass = remember(glass) { glass.copy(shadow = 0.dp) }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(),
-        containerColor = Color(0xFFFFF6DE),
+        shape = sheetShape,
+        containerColor = Color.Transparent,
+        tonalElevation = 0.dp,
         scrimColor = Color.Transparent, // No screen dimming/blur
-        dragHandle = {
+        dragHandle = null
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .liquidGlass(sheetShape, panelGlass)
+                .clip(sheetShape),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
             Box(
                 modifier = Modifier
                     .padding(top = 10.dp, bottom = 4.dp)
                     .width(36.dp)
                     .height(4.dp)
                     .clip(CircleShape)
-                    .background(Color.Gray.copy(alpha = 0.4f))
+                    .background(glass.onGlass.copy(alpha = 0.30f))
             )
-        }
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 4.dp, bottom = 28.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            if (stories.isEmpty()) {
-                Text(
-                    text = "No stories yet",
-                    color = Color(0xFF6A6A66),
-                    fontSize = 15.sp,
-                    modifier = Modifier.padding(vertical = 40.dp)
-                )
-            } else {
-                StoryCrate(stories = stories, sleeveSize = sleeve)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp, bottom = 28.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                if (stories.isEmpty()) {
+                    Text(
+                        text = "No stories yet",
+                        color = glass.onGlass.copy(alpha = 0.62f),
+                        fontSize = 15.sp,
+                        modifier = Modifier.padding(vertical = 40.dp)
+                    )
+                } else {
+                    StoryCrate(stories = stories, sleeveSize = sleeve)
+                }
             }
         }
     }
@@ -479,16 +507,45 @@ fun StoryCrate(
     fan: Float = 1f,
     radius: Dp = 22.dp,
     spin: Float = 3.2f,
-    cardColor: Color = Color.White,
-    titleColor: Color = Color(0xFF111111),
-    metaColor: Color = Color(0xFF6A6A66),
-    buttonColor: Color = Color.White
+        // Color.Unspecified = use the liquid glass colours (pass a colour to override)
+    cardColor: Color = Color.Unspecified,
+    titleColor: Color = Color.Unspecified,
+    metaColor: Color = Color.Unspecified,
+    buttonColor: Color = Color.Unspecified,
+    backdrop: LiquidBackdrop? = null
 ) {
     val n = stories.size
     val density = LocalDensity.current
     val sizePx = with(density) { sleeveSize.toPx() }
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
+
+    // ---- liquid glass ----
+    val isDark = isSystemInDarkTheme()
+    val glass = rememberLiquidGlassStyle(isDark)
+    val titleC = if (titleColor.isSpecified) titleColor else glass.onGlass
+    val metaC = if (metaColor.isSpecified) metaColor else glass.onGlass.copy(alpha = 0.62f)
+    // sleeves are stacked, so they stay fairly dense: you must not read the card behind
+    val sleeveGlass = remember(glass, cardColor, isDark) {
+        val base = when {
+            cardColor.isSpecified -> cardColor
+            isDark -> Color(0xFF1C1C22)
+            else -> Color(0xFFFDFDFF)
+        }
+        glass.copy(
+            tint = base.copy(alpha = 0.80f),
+            frostTint = base.copy(alpha = 0.86f),
+            shadow = 16.dp,
+            shadowColor = Color.Black.copy(alpha = 0.20f)
+        )
+    }
+    val buttonGlass = remember(glass, buttonColor) {
+        val c = glass.compact()
+        if (buttonColor.isSpecified) c.copy(tint = buttonColor.copy(alpha = 0.55f)) else c
+    }
+    val thumbGlass = remember(glass) {
+        glass.compact().copy(tint = Color.Transparent, frostTint = Color.Transparent, shadow = 0.dp, sheen = 0.20f)
+    }
 
     // order of the stack, top = first. Works with user ids, so it survives live Firebase updates.
     val uids = stories.map { it.uid }
@@ -624,9 +681,10 @@ fun StoryCrate(
                         dragX = dragOf(story.uid),
                         playing = topPlaying,
                         canShuffle = n >= 2,
-                        cardColor = cardColor,
-                        titleColor = titleColor,
-                        metaColor = metaColor,
+                        glass = sleeveGlass,
+                        backdrop = backdrop,
+                        titleColor = titleC,
+                        metaColor = metaC,
                         onSwipe = { side -> goNext(side) },
                         onTap = { topUrl?.let { engine.toggle(it) } }
                     )
@@ -641,16 +699,19 @@ fun StoryCrate(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(18.dp)
             ) {
-                CrateArrow(forward = false, color = titleColor, background = buttonColor) { goPrev() }
+                CrateArrow(forward = false, color = titleC, glass = buttonGlass, backdrop = backdrop) { goPrev() }
                 Text(
                     text = "$position / $n",
-                    color = metaColor,
+                    color = titleC,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Medium,
                     textAlign = TextAlign.Center,
-                    modifier = Modifier.width(52.dp)
+                    modifier = Modifier
+                        .widthIn(min = 52.dp)
+                        .liquidGlass(CircleShape, buttonGlass, backdrop)
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
                 )
-                CrateArrow(forward = true, color = titleColor, background = buttonColor) { goNext(-1f) }
+                CrateArrow(forward = true, color = titleC, glass = buttonGlass, backdrop = backdrop) { goNext(-1f) }
             }
 
             LazyRow(
@@ -661,7 +722,7 @@ fun StoryCrate(
                 horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)
             ) {
                 items(stories, key = { it.uid }) { s ->
-                    CrateThumb(story = s, active = s.uid == topUid, accent = titleColor) { jumpTo(s.uid) }
+                    CrateThumb(story = s, active = s.uid == topUid, accent = titleC, glass = thumbGlass, backdrop = backdrop) { jumpTo(s.uid) }
                 }
             }
         }
@@ -683,7 +744,8 @@ private fun CrateSleeve(
     dragX: Animatable<Float, AnimationVector1D>,
     playing: Boolean,
     canShuffle: Boolean,
-    cardColor: Color,
+        glass: LiquidGlassStyle,
+    backdrop: LiquidBackdrop?,
     titleColor: Color,
     metaColor: Color,
     onSwipe: (Float) -> Unit,
@@ -744,6 +806,13 @@ private fun CrateSleeve(
     val meta = listOf(timeAgo, songTitle).filter { it.isNotEmpty() }.joinToString(" \u00B7 ")
     val labelColor = CrateLabelColors[colorIndex % CrateLabelColors.size]
     val cardShape = RoundedCornerShape(radius)
+    // every sleeve gets a tiny hint of its own label colour
+    val sleeveStyle = remember(glass, labelColor) {
+        glass.copy(
+            tint = lerp(glass.tint, labelColor.copy(alpha = glass.tint.alpha), 0.10f),
+            frostTint = lerp(glass.frostTint, labelColor.copy(alpha = glass.frostTint.alpha), 0.10f)
+        )
+    }
 
     Box(
         modifier = modifier
@@ -813,6 +882,12 @@ private fun CrateSleeve(
                     .align(Alignment.TopCenter)
                     .offset(y = sleeveSize * 0.04f)
                     .graphicsLayer { translationY = vinylY.value }
+                    .drawWithContent {
+                        // the sleeve is glass now (not solid), so the record may only show
+                        // ABOVE the sleeve's top edge - it tucks 3dp under it
+                        val bottom = 3.dp.toPx() - (sleeveSize * 0.04f).toPx() - vinylY.value
+                        clipRect(bottom = bottom) { this@drawWithContent.drawContent() }
+                    }
             )
         }
 
@@ -820,14 +895,8 @@ private fun CrateSleeve(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .shadow(
-                    elevation = 16.dp,
-                    shape = cardShape,
-                    ambientColor = Color.Black.copy(alpha = 0.10f),
-                    spotColor = Color.Black.copy(alpha = 0.16f)
-                )
+                .liquidGlass(cardShape, sleeveStyle, backdrop)
                 .clip(cardShape)
-                .background(cardColor)
                 .padding(12.dp),
             horizontalAlignment = Alignment.Start
         ) {
@@ -984,22 +1053,16 @@ private fun CrateVinyl(
 private fun CrateArrow(
     forward: Boolean,
     color: Color,
-    background: Color,
+    glass: LiquidGlassStyle,
+    backdrop: LiquidBackdrop?,
     onClick: () -> Unit
 ) {
-    Box(
-        modifier = Modifier
-            .size(44.dp)
-            .shadow(
-                elevation = 4.dp,
-                shape = CircleShape,
-                ambientColor = Color.Black.copy(alpha = 0.10f),
-                spotColor = Color.Black.copy(alpha = 0.14f)
-            )
-            .clip(CircleShape)
-            .background(background)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
+    LiquidGlassButton(
+        onClick = onClick,
+        modifier = Modifier.size(46.dp),
+        style = glass,
+        backdrop = backdrop,
+        haptic = false // the shuffle already gives its own haptic
     ) {
         Canvas(modifier = Modifier.size(14.dp)) {
             val w = size.width
@@ -1016,8 +1079,10 @@ private fun CrateArrow(
 @Composable
 private fun CrateThumb(
     story: Story,
-    active: Boolean,
+        active: Boolean,
     accent: Color,
+    glass: LiquidGlassStyle,
+    backdrop: LiquidBackdrop?,
     onClick: () -> Unit
 ) {
     val bitmap = rememberStoryBitmap(story)
@@ -1032,8 +1097,8 @@ private fun CrateThumb(
                 scaleY = scale
                 alpha = if (active) 1f else 0.7f
             }
+            .liquidGlass(shape, glass, backdrop)
             .clip(shape)
-            .background(Color(0xFFE9E3D3))
             .then(if (active) Modifier.border(2.dp, accent, shape) else Modifier)
             .clickable(onClick = onClick)
     ) {
