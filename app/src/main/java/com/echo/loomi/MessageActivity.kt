@@ -88,7 +88,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -230,7 +229,7 @@ class MessageActivity : ComponentActivity() {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .blur(blurValue)
+                            .then(if (blurValue > 0.dp) Modifier.blur(blurValue) else Modifier)
                     ) {
                         MessageScreen(
                             receiverUid = receiverUid,
@@ -792,7 +791,13 @@ private fun Modifier.msgWallpaper(p: MsgPalette): Modifier = this.drawWithCache 
 }
 
 private class MsgBoundsHolder {
-    var rect: Rect = Rect.Zero
+    // only the coordinates are stored while scrolling; the bounds are computed when the menu opens
+    var coords: androidx.compose.ui.layout.LayoutCoordinates? = null
+    val rect: Rect
+        get() {
+            val c = coords
+            return if (c != null && c.isAttached) c.boundsInRoot() else Rect.Zero
+        }
 }
 
 internal sealed class MsgRow {
@@ -1091,14 +1096,14 @@ fun MessageScreen(
     var actionTarget by remember { mutableStateOf<ChatMessage?>(null) }
     var actionBounds by remember { mutableStateOf(Rect.Zero) }
     // long press menu: the chat behind it is BLURRED (not dimmed); the pressed message is kept sharp
+    var showThemeSheet by remember { mutableStateOf(false) }
     val pressedLayer = rememberGraphicsLayer()
     val menuBlur by animateDpAsState(
-        targetValue = if (actionTarget != null) 18.dp else 0.dp,
+        targetValue = if (actionTarget != null || showThemeSheet) 18.dp else 0.dp,
         animationSpec = tween(260),
         label = "menuBlur"
     )
     var deleteTarget by remember { mutableStateOf<ChatMessage?>(null) }
-    var showThemeSheet by remember { mutableStateOf(false) }
     var searchMode by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var searchPos by remember { mutableStateOf(0) }
@@ -1121,6 +1126,7 @@ fun MessageScreen(
     val focusRequester = remember { FocusRequester() }
     val plainCache = remember { HashMap<String, String>() }
     val knownIds = remember { HashSet<String>() }
+    val deletedIds = remember(chatId) { HashSet<String>() }   // messages deleted for everyone
     val pendingAnimIds = remember { HashSet<String>() }
 
     val themes = rememberMsgThemes()
@@ -1132,6 +1138,7 @@ fun MessageScreen(
     LaunchedEffect(chatId) {
         prefs.edit().remove("loomi_cache_$chatId").apply()   // old 24h cache, replaced by the phone database
         val savedMessages = withContext(Dispatchers.IO) { localStore.loadNewest(chatId, MSG_PAGE_SIZE * 2) }
+            .filter { it.id !in deletedIds }
         val savedExtras = withContext(Dispatchers.IO) { localStore.loadExtras(chatId) }
         savedMessages.forEach {
             knownIds.add(it.id)
@@ -1243,9 +1250,20 @@ fun MessageScreen(
     DisposableEffect(chatId) {
         val off = database.child("chats").child(chatId).child("messageExtras").listen { snap ->
             val map = HashMap<String, MsgExtra>()
+            // messages the other user deleted for everyone: wipe them from this phone too
+            for (d in snap.child("__deleted").children) {
+                val id = d.key ?: continue
+                if (deletedIds.add(id)) {
+                    messagesList.removeAll { it.id == id }
+                    MsgImageCache.remove(id)
+                    localStore.deleteAsync(chatId, id)
+                    localStore.deleteExtraAsync(chatId, id)
+                    localExtras.remove(id)
+                }
+            }
             for (child in snap.children) {
                 val key = child.key ?: continue
-                if (key == "__theme") continue
+                if (key == "__theme" || key == "__deleted") continue
                 val reacts = HashMap<String, String>()
                 for (r in child.child("reactions").children) {
                     val uid = r.key ?: continue
@@ -1292,6 +1310,7 @@ fun MessageScreen(
             override fun onChildAdded(snapshot: DataSnapshot, previousChildName: String?) {
                 if (snapshot.key == "messageExtras") return
                 val msg = snapshot.getValue(ChatMessage::class.java) ?: return
+                if (msg.id in deletedIds) return
                 val isNew = knownIds.add(msg.id)
                 val firstTime = msgAnimatedOnce.add(chatId + ":" + msg.id)
                 val existing = messagesList.indexOfFirst { it.id == msg.id }
@@ -1414,7 +1433,7 @@ fun MessageScreen(
             val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
             lastVisible to info.totalItemsCount
         }.distinctUntilChanged().collect { (lastVisible, total) ->
-            if (total > 0 && lastVisible >= total - 4 && loaded && !loadingMore) {
+            if (total > 0 && lastVisible >= total - 15 && loaded && !loadingMore) {
                 if (hasMore) {
                     loadingMore = true
                     limit += MSG_PAGE_SIZE
@@ -1424,7 +1443,7 @@ fun MessageScreen(
                     val oldest = messagesList.firstOrNull()?.timestamp ?: Long.MAX_VALUE
                     val older = withContext(Dispatchers.IO) { localStore.loadOlder(chatId, oldest, MSG_PAGE_SIZE) }
                     val have = messagesList.map { it.id }.toHashSet()
-                    val fresh = older.filter { it.id !in have }
+                    val fresh = older.filter { it.id !in have && it.id !in deletedIds }
                     fresh.forEach {
                         knownIds.add(it.id)
                         msgAnimatedOnce.add(chatId + ":" + it.id)
@@ -1493,12 +1512,24 @@ fun MessageScreen(
     }
 
     fun deleteForEveryone(msg: ChatMessage) {
-        database.child("chats").child(chatId).child(msg.id).removeValue()
-        database.child("chats").child(chatId).child("messageExtras").child(msg.id).removeValue()
+        val chatRef = database.child("chats").child(chatId)
+        deletedIds.add(msg.id)
+        // marker in the cloud: the other phone sees it (even when the cloud copy is already gone after 24h)
+        // and wipes its own copy of the message, photo and reply / reaction data
+        chatRef.child("messageExtras").child("__deleted").child(msg.id).setValue(System.currentTimeMillis())
+        chatRef.child(msg.id).removeValue()
+        chatRef.child("messageExtras").child(msg.id).removeValue()
         messagesList.removeAll { it.id == msg.id }
+        MsgImageCache.remove(msg.id)
         localStore.deleteAsync(chatId, msg.id)
         localExtras.remove(msg.id)
         localStore.deleteExtraAsync(chatId, msg.id)
+        extras = extras - msg.id
+        if (replyTo?.id == msg.id) replyTo = null
+        if (editing?.id == msg.id) {
+            editing = null
+            input = ""
+        }
     }
 
     suspend fun encodeAndSendImage(bitmap: Bitmap) {
@@ -1549,13 +1580,6 @@ fun MessageScreen(
     }
     BackHandler(enabled = actionTarget != null) { actionTarget = null }
 
-    // ---- liquid glass: the message list is the backdrop, the bars look through it ----
-    val backdrop = rememberLiquidBackdrop()
-    val glass = rememberLiquidGlassStyle(palette.isDark, palette.accent)
-    val glassSmall = remember(glass) { glass.compact() }
-    var inputBarHeightPx by remember { mutableIntStateOf(0) }
-    val inputBarHeight = with(LocalDensity.current) { inputBarHeightPx.toDp() }
-
     // ---- UI ----
     Box(
         modifier = Modifier
@@ -1566,7 +1590,7 @@ fun MessageScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .imePadding()
-                .blur(menuBlur)
+                .then(if (menuBlur > 0.dp) Modifier.blur(menuBlur) else Modifier)
         ) {
             if (searchMode) {
                 MsgSearchBar(
@@ -1606,8 +1630,6 @@ fun MessageScreen(
                     .fillMaxWidth()
                     .weight(1f)
             ) {
-              // everything that scrolls behind the glass input bar
-              Box(modifier = Modifier.fillMaxSize().liquidBackdropSource(backdrop)) {
                 if (loaded && localLoaded && messagesList.isEmpty() && !isReceiverTyping) {
                     Column(
                         modifier = Modifier.align(Alignment.Center),
@@ -1631,7 +1653,7 @@ fun MessageScreen(
                         state = listState,
                         reverseLayout = true,
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 8.dp + inputBarHeight)
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
                     ) {
                         if (isReceiverTyping) {
                             item(key = "typing_bubble", contentType = 4) {
@@ -1681,8 +1703,6 @@ fun MessageScreen(
                     }
                 }
 
-                } // end of backdrop host
-
                 // jump to the newest message
                 val jumpButtonProgress by animateFloatAsState(
                     targetValue = if (atBottom) 0f else 1f,
@@ -1693,7 +1713,7 @@ fun MessageScreen(
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .padding(start = 14.dp, top = 14.dp, end = 14.dp, bottom = 14.dp + inputBarHeight)
+                            .padding(14.dp)
                             .graphicsLayer {
                                 alpha = jumpButtonProgress
                                 scaleX = 0.6f + 0.4f * jumpButtonProgress
@@ -1701,21 +1721,24 @@ fun MessageScreen(
                             },
                         contentAlignment = Alignment.TopEnd
                     ) {
-                        LiquidGlassButton(
-                            onClick = {
-                                scope.launch {
-                                    if (listState.firstVisibleItemIndex > 30) listState.scrollToItem(0)
-                                    else listState.animateScrollToItem(0)
-                                }
-                            },
-                            modifier = Modifier.size(42.dp),
-                            style = glassSmall,
-                            backdrop = backdrop
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(CircleShape)
+                                .background(palette.surface)
+                                .border(0.5.dp, palette.hairline, CircleShape)
+                                .clickable {
+                                    scope.launch {
+                                        if (listState.firstVisibleItemIndex > 30) listState.scrollToItem(0)
+                                        else listState.animateScrollToItem(0)
+                                    }
+                                },
+                            contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.KeyboardArrowDown,
                                 contentDescription = "Newest message",
-                                tint = glass.onGlass
+                                tint = palette.onBar
                             )
                         }
                         if (unread > 0) {
@@ -1736,10 +1759,11 @@ fun MessageScreen(
                                 )
                             }
                         }
-                                        }
+                    }
                 }
+            }
 
-            // reply / edit preview + input (floats over the list = glass over the messages)
+            // reply / edit preview + input
             val rt = replyTo
             val ed = editing
             val contextTitle: String? = when {
@@ -1772,14 +1796,10 @@ fun MessageScreen(
                         replyTo = null
                     }
                 },
-                                backdrop = backdrop,
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .onSizeChanged { inputBarHeightPx = it.height }
                     .navigationBarsPadding()
                     .padding(top = 4.dp, bottom = 8.dp)
             )
-            }
         }
 
         // ---- message menu: small overlay menu (Reply, Edit, Copy, Delete) ----
@@ -1813,8 +1833,8 @@ fun MessageScreen(
                     actionTarget = null
                 },
                 onDelete = {
-                    // your own message: choose (everyone / only you). Their message: only you.
-                    if (isMine) deleteTarget = target else hideForMe(target.id)
+                    // delete = delete for everyone (your messages and theirs)
+                    deleteTarget = target
                     actionTarget = null
                 }
             )
@@ -1824,19 +1844,13 @@ fun MessageScreen(
             AlertDialog(
                 onDismissRequest = { deleteTarget = null },
                 title = { Text("Delete message?") },
-                text = {
-                    Column {
-                        TextButton(onClick = {
-                            deleteForEveryone(target)
-                            deleteTarget = null
-                        }) { Text("Delete for everyone", color = MsgRed) }
-                        TextButton(onClick = {
-                            hideForMe(target.id)
-                            deleteTarget = null
-                        }) { Text("Delete for you") }
-                    }
+                text = { Text("This deletes the message and all its data for everyone in this chat. It can't be undone.") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        deleteForEveryone(target)
+                        deleteTarget = null
+                    }) { Text("Delete", color = MsgRed) }
                 },
-                confirmButton = {},
                 dismissButton = {
                     TextButton(onClick = { deleteTarget = null }) { Text("Cancel") }
                 }
@@ -1884,8 +1898,6 @@ internal fun MessageTopBar(
     val avatarData = avatar ?: rememberMsgAvatar(receiverImage)
     val isOnline = status == "Online"
     val iconTint = pal.onBar.copy(alpha = 0.8f)
-    val glass = rememberLiquidGlassStyle(pal.isDark, pal.accent)
-    val glassSmall = remember(glass) { glass.compact() }
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -1900,15 +1912,14 @@ internal fun MessageTopBar(
                     .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                LiquidGlassButton(
+                IconButton(
                     onClick = onBack,
-                    modifier = Modifier.size(40.dp),
-                    style = glassSmall
+                    modifier = Modifier.size(40.dp)
                 ) {
                     Icon(
                         painter = painterResource(R.drawable.arrow_left),
                         contentDescription = "Back",
-                        tint = glass.onGlass
+                        tint = iconTint
                     )
                 }
 
@@ -1988,39 +1999,31 @@ internal fun MessageTopBar(
                     }
                 }
 
-                // one glass capsule that holds the three actions
-                Row(
-                    modifier = Modifier
-                        .liquidGlass(CircleShape, glassSmall)
-                        .padding(horizontal = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (onSearchClick != null) {
-                        IconButton(onClick = onSearchClick, modifier = Modifier.size(40.dp)) {
-                            Icon(
-                                imageVector = Icons.Rounded.Search,
-                                contentDescription = "Search in chat",
-                                tint = glass.onGlass,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                    }
-                    IconButton(onClick = onCallClick, modifier = Modifier.size(40.dp)) {
+                if (onSearchClick != null) {
+                    IconButton(onClick = onSearchClick) {
                         Icon(
-                            painter = painterResource(R.drawable.call),
-                            contentDescription = "Call",
-                            tint = glass.onGlass,
-                            modifier = Modifier.size(21.dp)
-                        )
-                    }
-                    IconButton(onClick = onVideoClick, modifier = Modifier.size(40.dp)) {
-                        Icon(
-                            painter = painterResource(R.drawable.video),
-                            contentDescription = "Video Call",
-                            tint = glass.onGlass,
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = "Search in chat",
+                            tint = iconTint,
                             modifier = Modifier.size(23.dp)
                         )
                     }
+                }
+                IconButton(onClick = onCallClick) {
+                    Icon(
+                        painter = painterResource(R.drawable.call),
+                        contentDescription = "Call",
+                        tint = iconTint,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                IconButton(onClick = onVideoClick) {
+                    Icon(
+                        painter = painterResource(R.drawable.video),
+                        contentDescription = "Video Call",
+                        tint = iconTint,
+                        modifier = Modifier.size(24.dp)
+                    )
                 }
             }
         }
@@ -2051,7 +2054,6 @@ private fun MsgSearchBar(
     palette: MsgPalette
 ) {
     val textColor = palette.onBar
-    val glass = rememberLiquidGlassStyle(palette.isDark, palette.accent)
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
 
@@ -2072,8 +2074,8 @@ private fun MsgSearchBar(
                     modifier = Modifier
                         .weight(1f)
                         .height(42.dp)
-                        .liquidGlass(RoundedCornerShape(21.dp), glass)
                         .clip(RoundedCornerShape(21.dp))
+                        .background(palette.card)
                         .padding(horizontal = 14.dp),
                     contentAlignment = Alignment.CenterStart
                 ) {
@@ -2127,7 +2129,6 @@ private fun MsgSearchBar(
 
 @Composable
 private fun MsgDateChip(label: String, palette: MsgPalette) {
-    val chip = rememberLiquidGlassStyle(palette.isDark).compact().copy(shadow = 0.dp)
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -2140,8 +2141,8 @@ private fun MsgDateChip(label: String, palette: MsgPalette) {
             fontWeight = FontWeight.SemiBold,
             color = palette.muted,
             modifier = Modifier
-                .liquidGlass(CircleShape, chip)
                 .clip(CircleShape)
+                .background(palette.bar)
                 .padding(horizontal = 12.dp, vertical = 4.dp)
         )
     }
@@ -2149,7 +2150,6 @@ private fun MsgDateChip(label: String, palette: MsgPalette) {
 
 @Composable
 private fun MsgSystemChip(text: String, palette: MsgPalette) {
-    val chip = rememberLiquidGlassStyle(palette.isDark).compact().copy(shadow = 0.dp)
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -2161,8 +2161,8 @@ private fun MsgSystemChip(text: String, palette: MsgPalette) {
             fontSize = 11.sp,
             color = palette.muted,
             modifier = Modifier
-                .liquidGlass(RoundedCornerShape(12.dp), chip)
                 .clip(RoundedCornerShape(12.dp))
+                .background(palette.bar)
                 .padding(horizontal = 12.dp, vertical = 5.dp)
         )
     }
@@ -2254,18 +2254,9 @@ private fun ChatInputBar(
     contextBody: String = "",
     contextIsEdit: Boolean = false,
     onClearContext: () -> Unit = {},
-    onEmojiPicked: (String) -> Unit = {},
-    backdrop: LiquidBackdrop? = null
+    onEmojiPicked: (String) -> Unit = {}
 ) {
     val shape = RoundedCornerShape(30.dp)
-    val glass = rememberLiquidGlassStyle(palette.isDark, palette.accent)
-    val accentGlass = remember(glass, palette.accent) {
-        glass.compact().copy(
-            tint = palette.accent.copy(alpha = 0.82f),
-            frostTint = palette.accent.copy(alpha = 0.92f),
-            shadow = 0.dp
-        )
-    }
     val focusManager = LocalFocusManager.current
     var showEmoji by remember { mutableStateOf(false) }
     val hasText = text.isNotBlank()
@@ -2275,8 +2266,9 @@ private fun ChatInputBar(
             modifier = Modifier
                 .padding(horizontal = 12.dp)
                 .fillMaxWidth()
-                .liquidGlass(shape, glass, backdrop)
                 .clip(shape)
+                .background(palette.surface)
+                .border(0.5.dp, palette.hairline, shape)
         ) {
             // reply / edit preview card
             if (contextTitle != null) {
@@ -2337,8 +2329,8 @@ private fun ChatInputBar(
                 Box(
                     modifier = Modifier
                         .size(40.dp)
-                        .liquidGlass(CircleShape, accentGlass)
                         .clip(CircleShape)
+                        .background(palette.accent)
                         .clickable { onCameraClick() },
                     contentAlignment = Alignment.Center
                 ) {
@@ -2417,8 +2409,8 @@ private fun ChatInputBar(
                         modifier = Modifier
                             .padding(start = 2.dp)
                             .size(40.dp)
-                            .liquidGlass(CircleShape, accentGlass)
                             .clip(CircleShape)
+                            .background(palette.accent)
                             .clickable { onSend() },
                         contentAlignment = Alignment.Center
                     ) {
@@ -2440,8 +2432,9 @@ private fun ChatInputBar(
                     .padding(horizontal = 10.dp, vertical = 8.dp)
                     .fillMaxWidth()
                     .height(210.dp)
-                    .liquidGlass(RoundedCornerShape(24.dp), glass, backdrop)
-                    .clip(RoundedCornerShape(24.dp)),
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(palette.surface)
+                    .border(0.5.dp, palette.hairline, RoundedCornerShape(24.dp)),
                 contentPadding = PaddingValues(8.dp)
             ) {
                 items(count = MsgEmojiList.size) { i ->
@@ -2670,7 +2663,7 @@ internal fun ChatBubble(
                     Column(
                         horizontalAlignment = if (isMe) Alignment.End else Alignment.Start,
                         modifier = Modifier
-                            .onGloballyPositioned { boundsHolder.rect = it.boundsInRoot() }
+                            .onGloballyPositioned { boundsHolder.coords = it }
                             .then(
                                 if (captureLayer != null) Modifier.drawWithContent {
                                     // keep a sharp copy of the pressed message for the blur overlay
@@ -2742,11 +2735,7 @@ internal fun ChatBubble(
                 // my messages (and photos): time always. Their text messages: only after a tap, 3 seconds.
                 val timeAlways = isMe || isImage
                 val showTimeRow = if (timeAlways) (lastInGroup || edited) else timeShown
-                AnimatedVisibility(
-                    visible = showTimeRow,
-                    enter = fadeIn(tween(160)) + expandVertically(spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow)),
-                    exit = fadeOut(tween(200)) + shrinkVertically(tween(220))
-                ) {
+                val timeRow: @Composable () -> Unit = {
                     Row(
                         modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 3.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -2762,6 +2751,18 @@ internal fun ChatBubble(
                         if (edited) {
                             Text(text = "edited", fontSize = 10.sp, color = mutedColor)
                         }
+                    }
+                }
+                if (timeAlways) {
+                    // always-visible time: no animation state per bubble (cheaper while scrolling)
+                    if (showTimeRow) timeRow()
+                } else {
+                    AnimatedVisibility(
+                        visible = showTimeRow,
+                        enter = fadeIn(tween(160)) + expandVertically(spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow)),
+                        exit = fadeOut(tween(200)) + shrinkVertically(tween(220))
+                    ) {
+                        timeRow()
                     }
                 }
             }
@@ -2847,7 +2848,7 @@ private fun MsgImageBubble(
     ) {
         if (current != null) {
             Image(
-                bitmap = current.asImageBitmap(),
+                bitmap = remember(current) { current.asImageBitmap() },
                 contentDescription = "Image message",
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop
@@ -2890,8 +2891,7 @@ private fun MsgActionOverlay(
     val bottomInset = WindowInsets.navigationBars.getBottom(density)
     val progress = remember { Animatable(0f) }
     LaunchedEffect(Unit) { progress.animateTo(1f, spring(dampingRatio = 0.8f, stiffness = 500f)) }
-    val cardShape = RoundedCornerShape(22.dp)
-    val menuGlass = remember(palette.isDark) { liquidGlassStyle(palette.isDark).copy(shadow = 0.dp) }
+    val cardShape = RoundedCornerShape(16.dp)
     val actions = buildList {
         add(MsgAction("Reply", palette.onBar, onReply))
         if (canEdit) add(MsgAction("Edit", palette.onBar, onEdit))
@@ -2926,27 +2926,28 @@ private fun MsgActionOverlay(
                             scaleY = 0.92f + 0.08f * progress.value
                             transformOrigin = TransformOrigin(if (isMine) 1f else 0f, 0f)
                         }
-                        .widthIn(min = 200.dp)
+                        .widthIn(min = 150.dp)
                         .shadow(
-                            elevation = 20.dp,
+                            elevation = 10.dp,
                             shape = cardShape,
                             ambientColor = Color.Black.copy(alpha = 0.12f),
                             spotColor = Color.Black.copy(alpha = 0.20f)
                         )
-                        .liquidGlass(cardShape, menuGlass)
                         .clip(cardShape)
+                        .background(palette.surface)
+                        .border(0.5.dp, palette.hairline, cardShape)
                         .pointerInput(Unit) { detectTapGestures { } }
-                        .padding(vertical = 6.dp)
+                        .padding(vertical = 3.dp)
                 ) {
                     Text(
                         text = timeText,
-                        fontSize = 12.sp,
+                        fontSize = 11.sp,
                         color = palette.muted,
-                        modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)
                     )
                     actions.forEachIndexed { i, action ->
                         HorizontalDivider(
-                            modifier = Modifier.padding(horizontal = 16.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp),
                             thickness = 0.5.dp,
                             color = palette.hairline
                         )
@@ -2960,7 +2961,7 @@ private fun MsgActionOverlay(
             val maxW = constraints.maxWidth
             val maxH = constraints.maxHeight
             val card = measurables[0].measure(
-                Constraints(maxWidth = minOf((maxW - 2 * margin).coerceAtLeast(0), 260.dp.roundToPx()))
+                Constraints(maxWidth = minOf((maxW - 2 * margin).coerceAtLeast(0), 180.dp.roundToPx()))
             )
             layout(maxW, maxH) {
                 val minY = topInset + margin
@@ -2983,12 +2984,12 @@ private fun MsgActionRow(label: String, tint: Color, onClick: () -> Unit) {
     Text(
         text = label,
         color = tint,
-        fontSize = 16.sp,
+        fontSize = 14.sp,
         fontWeight = FontWeight.Medium,
         modifier = Modifier
             .fillMaxWidth()
             .clickable { onClick() }
-            .padding(horizontal = 22.dp, vertical = 14.dp)
+            .padding(horizontal = 14.dp, vertical = 9.dp)
     )
 }
 
@@ -3003,7 +3004,6 @@ private fun MsgThemeSheet(
     onDismiss: () -> Unit
 ) {
     val cardShape = RoundedCornerShape(28.dp)
-    val menuGlass = remember(palette.isDark) { liquidGlassStyle(palette.isDark).copy(shadow = 0.dp) }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -3018,17 +3018,11 @@ private fun MsgThemeSheet(
                 .navigationBarsPadding()
                 .padding(bottom = 12.dp)
                 .fillMaxWidth()
-                .liquidGlass(cardShape, menuGlass)
                 .clip(cardShape)
+                .background(palette.surface)
+                .border(0.5.dp, palette.hairline, cardShape)
                 .padding(vertical = 18.dp)
         ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 22.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-
-            }
-            Spacer(Modifier.height(16.dp))
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 18.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp)
