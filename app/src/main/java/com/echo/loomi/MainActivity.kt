@@ -57,6 +57,7 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
@@ -1175,7 +1176,7 @@ fun MainContent(
                     }
                 }
 
-                // ---------- Bottom nav: Claude-app style, icon-only, pill highlight ----------
+                // ---------- Modern Floating Pill Bottom Nav Bar ----------
                 AppBottomNavBar(
                     onCameraClick = onCameraClick,
                     onSearchClick = {
@@ -1355,19 +1356,48 @@ fun SnapChatItem(user: SnapUser, onClick: () -> Unit, onLongClick: () -> Unit, i
 }
 
 // =====================================================================================
-//  NAV BAR — Rounded-rectangle active pill, crisp icon tinting, and equal-width columns.
+//  MODERN NAV BAR — Floating rounded dock with subtle elevation, hairline border,
+//  animated active pill indicator, smooth icon scale, and haptic feedback.
 // =====================================================================================
 @Composable
-private fun RowScope.NavBarIcon(
+private fun RowScope.ModernNavItem(
     iconRes: Int,
     contentDescription: String,
     selected: Boolean,
     isDark: Boolean,
     onClick: () -> Unit
 ) {
-    val activePillColor = if (isDark) Color(0xFF2A2A28) else Color(0xFFECECE9)
-    val selectedTint = if (isDark) Color.White else Color(0xFF1A1A19)
-    val unselectedTint = if (isDark) Color(0xFFA09F9A) else Color(0xFF6E6D68)
+    val haptic = LocalHapticFeedback.current
+
+    val pillColor by animateColorAsState(
+        targetValue = when {
+            selected && isDark -> Color(0xFFFFFFFF).copy(alpha = 0.14f)
+            selected && !isDark -> Color(0xFF1A1A19).copy(alpha = 0.08f)
+            else -> Color.Transparent
+        },
+        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+        label = "nav_pill_color"
+    )
+
+    val iconTint by animateColorAsState(
+        targetValue = when {
+            selected && isDark -> Color.White
+            selected && !isDark -> Color(0xFF111110)
+            !selected && isDark -> Color(0xFF9E9D99)
+            else -> Color(0xFF706F6A)
+        },
+        animationSpec = tween(durationMillis = 220),
+        label = "nav_icon_tint"
+    )
+
+    val iconScale by animateFloatAsState(
+        targetValue = if (selected) 1.08f else 1.0f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "nav_icon_scale"
+    )
 
     Box(
         modifier = Modifier
@@ -1376,23 +1406,31 @@ private fun RowScope.NavBarIcon(
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                onClick = onClick
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onClick()
+                }
             ),
         contentAlignment = Alignment.Center
     ) {
         Box(
             modifier = Modifier
-                .width(78.dp)
-                .height(46.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(if (selected) activePillColor else Color.Transparent),
+                .height(44.dp)
+                .fillMaxWidth(0.84f)
+                .clip(RoundedCornerShape(18.dp))
+                .background(pillColor),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 painter = painterResource(iconRes),
                 contentDescription = contentDescription,
-                tint = if (selected) selectedTint else unselectedTint,
-                modifier = Modifier.size(24.dp)
+                tint = iconTint,
+                modifier = Modifier
+                    .size(23.dp)
+                    .graphicsLayer {
+                        scaleX = iconScale
+                        scaleY = iconScale
+                    }
             )
         }
     }
@@ -1409,22 +1447,63 @@ fun AppBottomNavBar(
     modifier: Modifier = Modifier
 ) {
     val isDark = isSystemInDarkTheme()
-    val barColor = if (isDark) Color(0xFF141413) else Color(0xFFFAF9F7)
+    val dockShape = RoundedCornerShape(28.dp)
+    val dockBg = if (isDark) Color(0xFF1B1B1A).copy(alpha = 0.94f) else Color(0xFFFFFFFF).copy(alpha = 0.96f)
+    val dockBorder = if (isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.06f)
 
-    Row(
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .background(barColor)
             .navigationBarsPadding()
-            .height(64.dp)
-            .padding(horizontal = 12.dp),
-        horizontalArrangement = Arrangement.SpaceAround,
-        verticalAlignment = Alignment.CenterVertically
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+        contentAlignment = Alignment.Center
     ) {
-        NavBarIcon(R.drawable.camera, "Camera", selected = false, isDark = isDark, onClick = onCameraClick)
-        NavBarIcon(R.drawable.search, "Search", selected = isSearchActive, isDark = isDark, onClick = onSearchClick)
-        NavBarIcon(R.drawable.video, "Shorts", selected = false, isDark = isDark, onClick = onShortsClick)
-        NavBarIcon(R.drawable.heart, "Like", selected = isStoryActive, isDark = isDark, onClick = onStoryClick)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(62.dp)
+                .shadow(
+                    elevation = if (isDark) 14.dp else 10.dp,
+                    shape = dockShape,
+                    ambientColor = Color.Black.copy(alpha = if (isDark) 0.45f else 0.10f),
+                    spotColor = Color.Black.copy(alpha = if (isDark) 0.45f else 0.12f)
+                )
+                .clip(dockShape)
+                .background(dockBg)
+                .border(1.dp, dockBorder, dockShape)
+                .padding(horizontal = 6.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            ModernNavItem(
+                iconRes = R.drawable.camera,
+                contentDescription = "Camera",
+                selected = false,
+                isDark = isDark,
+                onClick = onCameraClick
+            )
+            ModernNavItem(
+                iconRes = R.drawable.search,
+                contentDescription = "Search",
+                selected = isSearchActive,
+                isDark = isDark,
+                onClick = onSearchClick
+            )
+            ModernNavItem(
+                iconRes = R.drawable.video,
+                contentDescription = "Shorts",
+                selected = false,
+                isDark = isDark,
+                onClick = onShortsClick
+            )
+            ModernNavItem(
+                iconRes = R.drawable.heart,
+                contentDescription = "Story",
+                selected = isStoryActive,
+                isDark = isDark,
+                onClick = onStoryClick
+            )
+        }
     }
 }
 
