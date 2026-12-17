@@ -1063,7 +1063,7 @@ fun MainContent(
                     Box(modifier = Modifier.padding(padding).fillMaxSize()) {
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(bottom = 120.dp)
+                            contentPadding = PaddingValues(bottom = 100.dp)
                         ) {
                             // Stories Row at the Top
                             item {
@@ -1176,7 +1176,7 @@ fun MainContent(
                     }
                 }
 
-                // ---------- Modern Floating Pill Bottom Nav Bar ----------
+                // ---------- Smaller Fixed Modern Bottom Nav Bar ----------
                 AppBottomNavBar(
                     onCameraClick = onCameraClick,
                     onSearchClick = {
@@ -1356,8 +1356,8 @@ fun SnapChatItem(user: SnapUser, onClick: () -> Unit, onLongClick: () -> Unit, i
 }
 
 // =====================================================================================
-//  MODERN NAV BAR — Floating rounded dock with subtle elevation, hairline border,
-//  animated active pill indicator, smooth icon scale, and haptic feedback.
+//  COMPACT MODERN NAV BAR — Smaller 50dp fixed-width pill dock centered at the bottom,
+//  with subtle shadow, hairline border, animated active pill, icon scale, and haptics.
 // =====================================================================================
 @Composable
 private fun RowScope.ModernNavItem(
@@ -1375,7 +1375,7 @@ private fun RowScope.ModernNavItem(
             selected && !isDark -> Color(0xFF1A1A19).copy(alpha = 0.08f)
             else -> Color.Transparent
         },
-        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
         label = "nav_pill_color"
     )
 
@@ -1386,7 +1386,7 @@ private fun RowScope.ModernNavItem(
             !selected && isDark -> Color(0xFF9E9D99)
             else -> Color(0xFF706F6A)
         },
-        animationSpec = tween(durationMillis = 220),
+        animationSpec = tween(durationMillis = 200),
         label = "nav_icon_tint"
     )
 
@@ -1415,9 +1415,9 @@ private fun RowScope.ModernNavItem(
     ) {
         Box(
             modifier = Modifier
-                .height(44.dp)
+                .height(36.dp)
                 .fillMaxWidth(0.84f)
-                .clip(RoundedCornerShape(18.dp))
+                .clip(RoundedCornerShape(14.dp))
                 .background(pillColor),
             contentAlignment = Alignment.Center
         ) {
@@ -1426,7 +1426,7 @@ private fun RowScope.ModernNavItem(
                 contentDescription = contentDescription,
                 tint = iconTint,
                 modifier = Modifier
-                    .size(23.dp)
+                    .size(20.dp)
                     .graphicsLayer {
                         scaleX = iconScale
                         scaleY = iconScale
@@ -1447,7 +1447,7 @@ fun AppBottomNavBar(
     modifier: Modifier = Modifier
 ) {
     val isDark = isSystemInDarkTheme()
-    val dockShape = RoundedCornerShape(28.dp)
+    val dockShape = RoundedCornerShape(25.dp)
     val dockBg = if (isDark) Color(0xFF1B1B1A).copy(alpha = 0.94f) else Color(0xFFFFFFFF).copy(alpha = 0.96f)
     val dockBorder = if (isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.06f)
 
@@ -1455,15 +1455,15 @@ fun AppBottomNavBar(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 20.dp, vertical = 12.dp),
+            .padding(bottom = 10.dp),
         contentAlignment = Alignment.Center
     ) {
         Row(
             modifier = Modifier
-                .fillMaxWidth()
-                .height(62.dp)
+                .width(268.dp)
+                .height(50.dp)
                 .shadow(
-                    elevation = if (isDark) 14.dp else 10.dp,
+                    elevation = if (isDark) 12.dp else 8.dp,
                     shape = dockShape,
                     ambientColor = Color.Black.copy(alpha = if (isDark) 0.45f else 0.10f),
                     spotColor = Color.Black.copy(alpha = if (isDark) 0.45f else 0.12f)
