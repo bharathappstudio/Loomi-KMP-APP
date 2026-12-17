@@ -1368,7 +1368,11 @@ private fun RowScope.NavBarIcon(
     onClick: () -> Unit
 ) {
     val pillColor = if (isDark) Color.White.copy(alpha = 0.12f) else Color(0xFFF0F0F0)
-    val iconColor = if (isDark) Color.White else Color(0xFF1C1C1C)
+    val boldColor = if (isDark) Color.White else Color(0xFF1C1C1C)
+    // No separate "filled" icon asset exists, so the selected/unselected contrast Claude's
+    // nav bar gets from filled-vs-outline icons is approximated here with tint weight:
+    // full-strength + bold stroke when selected, muted grey when not.
+    val iconColor = if (selected) boldColor else boldColor.copy(alpha = 0.45f)
     // weight(1f) gives every icon an equal-width column, so the 4 icons always sit at
     // exact 1/8, 3/8, 5/8, 7/8 of the bar — the same even grid Claude's own nav bar uses,
     // regardless of each icon's natural size.
