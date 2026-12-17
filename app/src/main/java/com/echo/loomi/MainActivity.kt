@@ -1360,7 +1360,7 @@ fun SnapChatItem(user: SnapUser, onClick: () -> Unit, onLongClick: () -> Unit, i
 //  Shorts just fire their action, so they flash the pill briefly and don't hold it.
 // =====================================================================================
 @Composable
-private fun NavBarIcon(
+private fun RowScope.NavBarIcon(
     iconRes: Int,
     contentDescription: String,
     selected: Boolean,
@@ -1369,26 +1369,35 @@ private fun NavBarIcon(
 ) {
     val pillColor = if (isDark) Color.White.copy(alpha = 0.12f) else Color(0xFFF0F0F0)
     val iconColor = if (isDark) Color.White else Color(0xFF1C1C1C)
+    // weight(1f) gives every icon an equal-width column, so the 4 icons always sit at
+    // exact 1/8, 3/8, 5/8, 7/8 of the bar — the same even grid Claude's own nav bar uses,
+    // regardless of each icon's natural size.
     Box(
         modifier = Modifier
-            .height(52.dp)
-            .widthIn(min = 68.dp)
-            .clip(RoundedCornerShape(26.dp))
-            .background(if (selected) pillColor else Color.Transparent)
+            .weight(1f)
+            .fillMaxHeight()
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = onClick
-            )
-            .padding(horizontal = 20.dp),
+            ),
         contentAlignment = Alignment.Center
     ) {
-        Icon(
-            painter = painterResource(iconRes),
-            contentDescription = contentDescription,
-            tint = iconColor,
-            modifier = Modifier.size(24.dp)
-        )
+        Box(
+            modifier = Modifier
+                .height(44.dp)
+                .widthIn(min = 56.dp)
+                .clip(RoundedCornerShape(50)) // 50% = always a full stadium/pill, any size
+                .background(if (selected) pillColor else Color.Transparent),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                painter = painterResource(iconRes),
+                contentDescription = contentDescription,
+                tint = iconColor,
+                modifier = Modifier.size(24.dp)
+            )
+        }
     }
 }
 
@@ -1406,10 +1415,10 @@ fun AppBottomNavBar(
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .height(64.dp)
             .background(if (isDark) Color(0xFF121212) else Color.White)
-            .navigationBarsPadding()
-            .padding(vertical = 10.dp),
-        horizontalArrangement = Arrangement.SpaceEvenly,
+            .navigationBarsPadding(),
+        horizontalArrangement = Arrangement.Start,
         verticalAlignment = Alignment.CenterVertically
     ) {
         NavBarIcon(R.drawable.camera, "Camera", selected = false, isDark = isDark, onClick = onCameraClick)
