@@ -1355,9 +1355,7 @@ fun SnapChatItem(user: SnapUser, onClick: () -> Unit, onLongClick: () -> Unit, i
 }
 
 // =====================================================================================
-//  NAV BAR — Claude app style: icon-only row, a soft grey pill highlights whichever
-//  icon is currently active (search panel open / stories panel open). Camera and
-//  Shorts just fire their action, so they flash the pill briefly and don't hold it.
+//  NAV BAR — Rounded-rectangle active pill, crisp icon tinting, and equal-width columns.
 // =====================================================================================
 @Composable
 private fun RowScope.NavBarIcon(
@@ -1367,15 +1365,10 @@ private fun RowScope.NavBarIcon(
     isDark: Boolean,
     onClick: () -> Unit
 ) {
-    val pillColor = if (isDark) Color.White.copy(alpha = 0.12f) else Color(0xFFF0F0F0)
-    val boldColor = if (isDark) Color.White else Color(0xFF1C1C1C)
-    // No separate "filled" icon asset exists, so the selected/unselected contrast Claude's
-    // nav bar gets from filled-vs-outline icons is approximated here with tint weight:
-    // full-strength + bold stroke when selected, muted grey when not.
-    val iconColor = if (selected) boldColor else boldColor.copy(alpha = 0.45f)
-    // weight(1f) gives every icon an equal-width column, so the 4 icons always sit at
-    // exact 1/8, 3/8, 5/8, 7/8 of the bar — the same even grid Claude's own nav bar uses,
-    // regardless of each icon's natural size.
+    val activePillColor = if (isDark) Color(0xFF2A2A28) else Color(0xFFECECE9)
+    val selectedTint = if (isDark) Color.White else Color(0xFF1A1A19)
+    val unselectedTint = if (isDark) Color(0xFFA09F9A) else Color(0xFF6E6D68)
+
     Box(
         modifier = Modifier
             .weight(1f)
@@ -1389,16 +1382,16 @@ private fun RowScope.NavBarIcon(
     ) {
         Box(
             modifier = Modifier
-                .height(44.dp)
-                .widthIn(min = 56.dp)
-                .clip(RoundedCornerShape(50)) // 50% = always a full stadium/pill, any size
-                .background(if (selected) pillColor else Color.Transparent),
+                .width(78.dp)
+                .height(46.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(if (selected) activePillColor else Color.Transparent),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 painter = painterResource(iconRes),
                 contentDescription = contentDescription,
-                tint = iconColor,
+                tint = if (selected) selectedTint else unselectedTint,
                 modifier = Modifier.size(24.dp)
             )
         }
@@ -1416,13 +1409,16 @@ fun AppBottomNavBar(
     modifier: Modifier = Modifier
 ) {
     val isDark = isSystemInDarkTheme()
+    val barColor = if (isDark) Color(0xFF141413) else Color(0xFFFAF9F7)
+
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .background(barColor)
+            .navigationBarsPadding()
             .height(64.dp)
-            .background(if (isDark) Color(0xFF121212) else Color.White)
-            .navigationBarsPadding(),
-        horizontalArrangement = Arrangement.Start,
+            .padding(horizontal = 12.dp),
+        horizontalArrangement = Arrangement.SpaceAround,
         verticalAlignment = Alignment.CenterVertically
     ) {
         NavBarIcon(R.drawable.camera, "Camera", selected = false, isDark = isDark, onClick = onCameraClick)
