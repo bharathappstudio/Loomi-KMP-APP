@@ -43,8 +43,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 
-// Kept only so other files that still use it keep compiling.
+// Kept so existing callers continue compiling.
 data class ShortVideo(
     val id: String,
     val title: String,
@@ -74,13 +75,15 @@ fun ShortsScreen(onBack: () -> Unit) {
 
     DisposableEffect(webViewRef) {
         onDispose {
-            webViewRef?.apply {
-                evaluateJavascript("pauseAll();", null)
-            }
+            webViewRef?.evaluateJavascript("pauseAll();", null)
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+    ) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
@@ -98,7 +101,7 @@ fun ShortsScreen(onBack: () -> Unit) {
                         ShortsBridge(
                             onNeedMore = {
                                 scope.launch {
-                                    val ids = ShortsRepo.nextBatch(appContext) ?: emptyList()
+                                    val ids = ShortsRepo.nextBatch(appContext).orEmpty()
                                     val payload = JSONArray(ids).toString()
                                     withContext(Dispatchers.Main) {
                                         webViewRef?.evaluateJavascript("addVideos($payload);", null)
@@ -189,7 +192,6 @@ private fun shortsHtml(initialIds: List<String>): String = """
 <head>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <link rel="preconnect" href="https://www.youtube.com">
-<link rel="preconnect" href="https://www.youtube-nocookie.com">
 <link rel="preconnect" href="https://i.ytimg.com">
 <link rel="preconnect" href="https://s.ytimg.com">
 <style>
@@ -210,7 +212,6 @@ html, body {
   background-position: center; background-repeat: no-repeat; background-size: cover;
   transition: opacity 140ms ease-out;
 }
-/* Overscan & clip top/bottom strips + captions/overlays */
 .box iframe {
   position: absolute; left: -2%; top: -84px; width: 104%; height: calc(100% + 168px);
   border: 0; pointer-events: none; opacity: 0; transition: opacity 140ms ease-out;
@@ -236,7 +237,7 @@ for (var q = 0; q < list.length; q++) seen[list[q]] = 1;
 var cur = 0, pos = 0, anim = null, asking = false, lastWatched = '', watchdog = null;
 var slots = [];
 var PV = {
-  autoplay: 1, mute: 1, controls: 0, loop: 0, rel: 0,
+  autoplay: 1, mute: 1, controls: 0, loop: 0, rel: 0, enablejsapi: 1,
   iv_load_policy: 3, cc_load_policy: 0, playsinline: 1, fs: 0, disablekb: 1,
   origin: '$SHORTS_DOMAIN', widget_referrer: '$SHORTS_DOMAIN'
 };
@@ -245,7 +246,7 @@ for (var n = 0; n < SLOTS; n++) {
   var el = document.getElementById('s' + n);
   slots.push({
     n: n, el: el, thumb: el.querySelector('.thumb'), player: null, ready: false,
-    created: '', idx: -1, vid: '', started: false, failed: false, seekedOnce: false
+    created: '', idx: -1, vid: '', started: false, failed: false
   });
 }
 
@@ -279,7 +280,6 @@ function assign(k) {
   s.vid = list[k];
   s.started = false;
   s.failed = false;
-  s.seekedOnce = false;
   if (k !== cur) s.el.classList.remove('show');
   s.el.style.display = 'block';
   setThumb(s, s.vid);
@@ -310,17 +310,9 @@ function onState(s, e) {
       s.el.classList.add('show');
       try { s.player.unMute(); s.player.setVolume(100); } catch (x) {}
     } else {
-      // Keep next/prev warm muted at frame 0 without hard-stopping so standby resume is instant
-      try {
-        s.player.mute();
-        if (!s.seekedOnce) { s.seekedOnce = true; }
-      } catch (x) {}
+      try { s.player.mute(); } catch (x) {}
     }
-  } else if (st === 5) { // CUED
-    if (s.idx === cur) {
-      try { s.player.mute(); s.player.playVideo(); } catch (x) {}
-    }
-  } else if (st === 3) { // BUFFERING
+  } else if (st === 5 || st === 3) { // CUED / BUFFERING
     if (s.idx === cur) {
       try { s.player.playVideo(); } catch (x) {}
     }
@@ -347,10 +339,9 @@ function kickWatchdog() {
   if (watchdog) clearTimeout(watchdog);
   watchdog = setTimeout(function() {
     var s = slots[cur % SLOTS];
-    if (!s || s.idx !== cur || !s.ready) return;
+    if (!s || s.idx !== cur || !s.ready || s.failed) return;
     try {
-      var st = s.player.getPlayerState();
-      if (st !== 1) {
+      if (s.player.getPlayerState() !== 1) {
         s.player.mute();
         s.player.playVideo();
         setTimeout(function() {
@@ -386,6 +377,7 @@ function activate() {
 }
 
 function pauseAll() {
+  if (watchdog) { clearTimeout(watchdog); watchdog = null; }
   for (var n = 0; n < SLOTS; n++) {
     var s = slots[n];
     if (!s.ready) continue;
@@ -497,20 +489,15 @@ if (list.length) { goTo(0); } else { ask(); }
 
 private object ShortsRepo {
     private const val EXCLUDE =
-        "+-lyric+-lyrical+-jukebox+-reaction+-status+-cover+-remix+-karaoke+-dance+-shorts+-reels"
+        " -lyric -lyrical -jukebox -reaction -status -cover -remix -karaoke -dance -shorts -reels -hindi -telugu -malayalam -kannada -english"
     private val queries = listOf(
-        "tamil+official+video+song",
-        "tamil+movie+official+video+song",
-        "tamil+new+official+video+song",
-        "tamil+hit+official+video+song",
-        "tamil+melody+official+video+song",
-        "tamil+kuthu+official+video+song",
-        "tamil+super+hit+video+songs+hd",
-        "tamil+official+video+song+2026",
-        "tamil+official+video+song+2025",
-        "tamil+official+video+song+2024",
-        "tamil+official+video+song+2023",
-        "tamil+official+video+song+2022"
+        "tamil official video song",
+        "tamil movie official video song",
+        "tamil melody official video song",
+        "tamil kuthu official video song",
+        "kollywood official video song",
+        "tamil official video song 2026",
+        "tamil official video song 2025"
     )
     private val orders = listOf("relevance", "viewCount", "date")
 
@@ -585,7 +572,8 @@ private object ShortsRepo {
             }
             pageToken = page.nextToken
             if (pageToken.isEmpty()) nextQuery()
-            val fresh = addToQueue(page.ids)
+            val tamilOnly = filterTamilVideos(page.ids)
+            val fresh = addToQueue(tamilOnly)
             if (fresh.isNotEmpty()) return fresh
         }
         return emptyList()
@@ -597,9 +585,10 @@ private class ApiPage(val ids: List<String>, val nextToken: String)
 private fun fetchPage(query: String, order: String, pageToken: String): ApiPage? {
     var connection: HttpURLConnection? = null
     return try {
-        val tokenParam = if (pageToken.isNotEmpty()) "&pageToken=$pageToken" else ""
+        val encodedQuery = URLEncoder.encode(query, "UTF-8")
+        val tokenParam = if (pageToken.isNotEmpty()) "&pageToken=${URLEncoder.encode(pageToken, "UTF-8")}" else ""
         val urlString = "https://www.googleapis.com/youtube/v3/search" +
-            "?part=snippet&q=$query&type=video&videoCategoryId=10" +
+            "?part=snippet&q=$encodedQuery&type=video&videoCategoryId=10" +
             "&videoEmbeddable=true&videoSyndicated=true&order=$order" +
             "&maxResults=50&relevanceLanguage=ta$tokenParam&key=$API_KEY"
 
@@ -626,6 +615,42 @@ private fun fetchPage(query: String, order: String, pageToken: String): ApiPage?
     } catch (e: Exception) {
         android.util.Log.e("ShortsAPI", "Failed to fetch shorts", e)
         null
+    } finally {
+        connection?.disconnect()
+    }
+}
+
+private fun filterTamilVideos(ids: List<String>): List<String> {
+    if (ids.isEmpty()) return emptyList()
+    var connection: HttpURLConnection? = null
+    return try {
+        val joined = ids.take(50).joinToString(",")
+        val urlString =
+            "https://www.googleapis.com/youtube/v3/videos?part=snippet&id=$joined&key=$API_KEY"
+        val conn = URL(urlString).openConnection() as HttpURLConnection
+        connection = conn
+        conn.connectTimeout = 5000
+        conn.readTimeout = 5000
+        if (conn.responseCode != 200) return ids
+
+        val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+        val items = json.optJSONArray("items") ?: return ids
+        val out = ArrayList<String>(items.length())
+        for (i in 0 until items.length()) {
+            val item = items.getJSONObject(i)
+            val id = item.optString("id")
+            val snippet = item.optJSONObject("snippet") ?: continue
+            val lang = snippet.optString("defaultAudioLanguage").lowercase()
+            val title = snippet.optString("title").lowercase()
+            val isNonTamilLang = lang.isNotEmpty() && !lang.startsWith("ta")
+            val hasTamilCue = lang.startsWith("ta") || "tamil" in title || "kollywood" in title
+            if (!isNonTamilLang && (hasTamilCue || lang.isEmpty())) {
+                out.add(id)
+            }
+        }
+        out
+    } catch (_: Exception) {
+        ids
     } finally {
         connection?.disconnect()
     }
