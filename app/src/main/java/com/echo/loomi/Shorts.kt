@@ -44,6 +44,10 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 
 // Kept so existing callers continue compiling.
 data class ShortVideo(
@@ -241,7 +245,7 @@ var MIN_SEC = $MIN_SECONDS, MAX_SEC = $MAX_SECONDS;
 var list = ${JSONArray(initialIds)};
 var seen = {};
 for (var q = 0; q < list.length; q++) seen[list[q]] = 1;
-var cur = 0, pos = 0, anim = null, asking = false, lastWatched = '', watchdog = null, retryMs = 3000;
+var cur = 0, pos = 0, anim = null, asking = false, lastWatched = '', watchdog = null, stuck = null, retryMs = 3000;
 var slots = [];
 var PV = {
   autoplay: 1, mute: 1, controls: 0, loop: 0, rel: 0, enablejsapi: 1,
@@ -369,6 +373,16 @@ function kickWatchdog() {
   }, 600);
 }
 
+// Safety net: if the current video has not started after 10 seconds, skip to the next one.
+function kickStuck() {
+  if (stuck) clearTimeout(stuck);
+  var t = cur, id = list[cur];
+  stuck = setTimeout(function () {
+    var s = slots[cur % SLOTS];
+    if (s && s.idx === t && s.vid === id && !s.started && !s.failed) { s.failed = true; advance(); }
+  }, 10000);
+}
+
 function activate() {
   for (var n = 0; n < SLOTS; n++) {
     var s = slots[n];
@@ -393,10 +407,12 @@ function activate() {
     }
   }
   kickWatchdog();
+  kickStuck();
 }
 
 function pauseAll() {
   if (watchdog) { clearTimeout(watchdog); watchdog = null; }
+  if (stuck) { clearTimeout(stuck); stuck = null; }
   for (var n = 0; n < SLOTS; n++) {
     var s = slots[n];
     if (!s.ready) continue;
@@ -511,29 +527,41 @@ if (list.length) { goTo(0); } else { ask(); }
 </html>
 """.trimIndent()
 
+// The minus words remove most unwanted results during the search itself.
+private const val EXCLUDE =
+    " -lyric -lyrical -jukebox -reaction -status -cover -remix -karaoke -shorts -reels -hindi -telugu -malayalam -kannada"
+
+private class Source(
+    val query: String = "",
+    val order: String = "relevance",
+    val recentDays: Int = 0,      // > 0: only videos uploaded in the last N days (trending / new)
+    val chart: Boolean = false    // true: YouTube's own "trending music" chart instead of a search
+)
+
+private class ApiPage(val ids: List<String>, val nextToken: String, val details: JSONArray? = null)
+
 private object ShortsRepo {
-    // The minus words already remove most unwanted results during the search itself.
-    private const val EXCLUDE =
-        " -lyric -lyrical -jukebox -reaction -status -cover -remix -karaoke -dance -shorts -reels -hindi -telugu -malayalam -kannada -english"
-    private val queries = listOf(
-        "tamil official video song",
-        "tamil movie official video song",
-        "tamil melody official video song",
-        "tamil kuthu official video song",
-        "kollywood official video song",
-        "tamil official music video",
-        "tamil official video song 2026",
-        "tamil official video song 2025"
+    // Rotates through these. First = YouTube's trending music chart (costs 1 quota unit, changes daily).
+    // Then: Tamil movie songs, trending, album / independent songs, new songs.
+    private val sources = listOf(
+        Source(chart = true),
+        Source("tamil movie video songs", order = "viewCount"),
+        Source("tamil trending video songs", order = "viewCount", recentDays = 60),
+        Source("tamil album song official video"),
+        Source("kollywood new movie video songs", order = "date"),
+        Source("tamil independent music video album song"),
+        Source("tamil hit video songs", order = "viewCount"),
+        Source("tamil melody video songs"),
+        Source("tamil kuthu video songs"),
+        Source("tamil official music video", order = "viewCount", recentDays = 365)
     )
-    private val orders = listOf("relevance", "viewCount", "date")
 
     private var prefs: SharedPreferences? = null
     private val watched = LinkedHashSet<String>()
     private val queue = LinkedHashSet<String>()
 
     private val fetchLock = Mutex()
-    private var queryIndex = queries.indices.random()
-    private var order = orders.random()
+    private var sourceIndex = 0
     private var pageToken = ""
 
     @Synchronized
@@ -583,13 +611,12 @@ private object ShortsRepo {
         return fresh
     }
 
-    private fun nextQuery() {
-        queryIndex++
+    private fun nextSource() {
+        sourceIndex++
         pageToken = ""
-        order = orders.random()
     }
 
-    /** New, checked videos. null = network/API error. Empty = nothing suitable found right now. */
+    /** New videos not seen before. null = network/API error. Empty = nothing suitable found right now. */
     suspend fun nextBatch(context: Context): List<String>? = fetchLock.withLock {
         withContext(Dispatchers.IO) { fetchNext(context) }
     }
@@ -597,17 +624,24 @@ private object ShortsRepo {
     private fun fetchNext(context: Context): List<String>? {
         ensure(context)
         for (attempt in 0 until 3) {
-            val page = fetchPage(queries[queryIndex % queries.size] + EXCLUDE, order, pageToken)
+            val source = sources[sourceIndex % sources.size]
+            val page = if (source.chart) fetchChart(pageToken) else fetchSearch(source, pageToken)
             if (page == null) {
-                nextQuery()
+                nextSource()
+                if (source.chart) continue   // chart not available: just use the next source
                 return null
             }
             pageToken = page.nextToken
-            if (pageToken.isEmpty()) nextQuery()
+            if (pageToken.isEmpty()) nextSource()
 
-            // Every video is checked with YouTube before it can be played.
-            // If the check itself fails, nothing unchecked is let through.
-            val good = filterMusicVideos(page.ids) ?: return null
+            val good: List<String> = if (page.details != null) {
+                // Trending chart is for all of India: keep ONLY clearly Tamil videos.
+                filterItems(page.details, strictTamil = true)
+            } else {
+                // Search was already Tamil + Music + embeddable. Check again; if the check cannot run,
+                // still play the search result so videos never stop.
+                filterMusicVideos(page.ids) ?: page.ids
+            }
             val fresh = addToQueue(good)
             if (fresh.isNotEmpty()) return fresh
         }
@@ -615,107 +649,119 @@ private object ShortsRepo {
     }
 }
 
-private class ApiPage(val ids: List<String>, val nextToken: String)
-
-private fun fetchPage(query: String, order: String, pageToken: String): ApiPage? {
+// ─────────────────────────────────────────────────────────────────────────────
+// Network
+// ─────────────────────────────────────────────────────────────────────────────
+private fun httpGet(urlString: String): String? {
     var connection: HttpURLConnection? = null
     return try {
-        val encodedQuery = URLEncoder.encode(query, "UTF-8")
-        val tokenParam = if (pageToken.isNotEmpty()) "&pageToken=${URLEncoder.encode(pageToken, "UTF-8")}" else ""
-        val urlString = "https://www.googleapis.com/youtube/v3/search" +
-            "?part=snippet&q=$encodedQuery&type=video&videoCategoryId=10" +
-            "&videoEmbeddable=true&videoSyndicated=true&order=$order" +
-            "&maxResults=50&relevanceLanguage=ta$tokenParam&key=$API_KEY"
-
         val conn = URL(urlString).openConnection() as HttpURLConnection
         connection = conn
         conn.requestMethod = "GET"
         conn.connectTimeout = 5000
         conn.readTimeout = 5000
-
         if (conn.responseCode != 200) {
             val error = conn.errorStream?.bufferedReader()?.use { it.readText() }
-            android.util.Log.e("ShortsAPI", "Error ${conn.responseCode}: $error")
-            return null
+            android.util.Log.e("ShortsAPI", "HTTP ${conn.responseCode}: $error")
+            null
+        } else {
+            conn.inputStream.bufferedReader().use { it.readText() }
         }
-
-        val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
-        val items = json.optJSONArray("items") ?: return null
-        val ids = ArrayList<String>()
-        for (i in 0 until items.length()) {
-            val id = items.getJSONObject(i).optJSONObject("id")?.optString("videoId").orEmpty()
-            if (id.isNotEmpty()) ids.add(id)
-        }
-        ApiPage(ids, json.optString("nextPageToken", ""))
     } catch (e: Exception) {
-        android.util.Log.e("ShortsAPI", "Failed to fetch songs", e)
+        android.util.Log.e("ShortsAPI", "Request failed", e)
         null
     } finally {
         connection?.disconnect()
     }
 }
 
+private fun daysAgoIso(days: Int): String {
+    val format = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US)
+    format.timeZone = TimeZone.getTimeZone("UTC")
+    return format.format(Date(System.currentTimeMillis() - days * 86_400_000L))
+}
+
+private fun fetchSearch(source: Source, pageToken: String): ApiPage? {
+    val q = URLEncoder.encode(source.query + EXCLUDE, "UTF-8")
+    val token = if (pageToken.isNotEmpty()) "&pageToken=" + URLEncoder.encode(pageToken, "UTF-8") else ""
+    val recent = if (source.recentDays > 0) {
+        "&publishedAfter=" + URLEncoder.encode(daysAgoIso(source.recentDays), "UTF-8")
+    } else ""
+    val body = httpGet(
+        "https://www.googleapis.com/youtube/v3/search" +
+            "?part=snippet&q=$q&type=video&videoCategoryId=10" +      // category 10 = Music
+            "&videoEmbeddable=true&videoSyndicated=true&order=${source.order}" +
+            "&maxResults=50&relevanceLanguage=ta$recent$token&key=$API_KEY"
+    ) ?: return null
+    val json = runCatching { JSONObject(body) }.getOrNull() ?: return null
+    val items = json.optJSONArray("items") ?: return null
+    val ids = ArrayList<String>()
+    for (i in 0 until items.length()) {
+        val id = items.optJSONObject(i)?.optJSONObject("id")?.optString("videoId").orEmpty()
+        if (id.isNotEmpty()) ids.add(id)
+    }
+    return ApiPage(ids, json.optString("nextPageToken", ""))
+}
+
+/** YouTube's trending music chart for India. Returns full video details, so no second request is needed. */
+private fun fetchChart(pageToken: String): ApiPage? {
+    val token = if (pageToken.isNotEmpty()) "&pageToken=" + URLEncoder.encode(pageToken, "UTF-8") else ""
+    val body = getVideos("&chart=mostPopular&videoCategoryId=10&regionCode=IN&maxResults=50$token", true)
+        ?: return null
+    val json = runCatching { JSONObject(body) }.getOrNull() ?: return null
+    val items = json.optJSONArray("items") ?: return null
+    val ids = ArrayList<String>()
+    for (i in 0 until items.length()) {
+        val id = items.optJSONObject(i)?.optString("id").orEmpty()
+        if (id.isNotEmpty()) ids.add(id)
+    }
+    return ApiPage(ids, json.optString("nextPageToken", ""), items)
+}
+
+private const val VIDEO_FIELDS =
+    "items(id,snippet(title,channelTitle,categoryId,defaultLanguage,defaultAudioLanguage,liveBroadcastContent,tags)," +
+        "contentDetails(duration),status(embeddable,privacyStatus))"
+
+/** videos.list with a small response. If YouTube rejects the "fields" part, it asks again without it. */
+private fun getVideos(params: String, withNext: Boolean): String? {
+    val base = "https://www.googleapis.com/youtube/v3/videos?part=snippet,contentDetails,status$params&key=$API_KEY"
+    val fields = if (withNext) "nextPageToken,$VIDEO_FIELDS" else VIDEO_FIELDS
+    return httpGet(base + "&fields=" + URLEncoder.encode(fields, "UTF-8")) ?: httpGet(base)
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
-// Music-video check. The search result is only a guess, so each video is looked up again
-// (1 quota unit for up to 50 videos) and kept ONLY if all of these are true:
-//   - YouTube category is Music
-//   - public, embeddable, not a live stream
-//   - length is a normal song (MIN_SECONDS..MAX_SECONDS)
-//   - title is not lyric / audio / jukebox / teaser / trailer / reaction / cover / remix / live / etc.
-//   - title says "video" or "official"
-//   - clearly Tamil: Tamil audio language, Tamil script, or "tamil"/"kollywood" in title, tags or channel
-//   - not marked as another language
+// Music-video check (every video is looked up again before it can play):
+//   - YouTube category is Music, public, embeddable, not a live stream
+//   - normal song length (MIN_SECONDS..MAX_SECONDS)
+//   - title is not lyric / audio / jukebox / teaser / trailer / reaction / cover / remix / live etc.
+//   - Tamil: from a Tamil search, kept unless it is clearly another language.
+//           from the India-wide trending chart, kept only with a clear Tamil sign
+//           (Tamil audio language, Tamil letters, or "tamil"/"kollywood" in title, tags or channel).
 // ─────────────────────────────────────────────────────────────────────────────
 private val BLOCKED_TITLE = Regex(
     "\\b(lyric|lyrics|lyrical|jukebox|reaction|cover|remix|mashup|karaoke|instrumental|status|shorts|reels|" +
         "teaser|trailer|promo|glimpse|making|behind the scenes|bts|audio|live|concert|unplugged|interview|" +
         "scene|scenes|comedy|full movie|review|bgm|ringtone|whatsapp|tutorial|dj)\\b"
 )
-private val VIDEO_WORDS = Regex("\\b(video|official)\\b")
-private val OTHER_LANGUAGE = Regex("\\b(telugu|hindi|malayalam|kannada|bengali|punjabi|marathi|bhojpuri|english|korean|spanish)\\b")
-
-private const val VIDEO_FIELDS =
-    "items(id,snippet(title,channelTitle,categoryId,defaultLanguage,defaultAudioLanguage,liveBroadcastContent,tags)," +
-        "contentDetails(duration),status(embeddable,privacyStatus))"
+private val OTHER_LANGUAGE = Regex("\\b(telugu|hindi|malayalam|kannada|bengali|punjabi|marathi|bhojpuri|korean|spanish)\\b")
 
 private fun filterMusicVideos(ids: List<String>): List<String>? {
     if (ids.isEmpty()) return emptyList()
-    val joined = ids.take(50).joinToString(",")
-    val body = fetchVideoDetails(joined, true) ?: fetchVideoDetails(joined, false) ?: return null
+    val body = getVideos("&id=" + ids.take(50).joinToString(","), false) ?: return null
     val items = runCatching { JSONObject(body).optJSONArray("items") }.getOrNull() ?: return null
+    return filterItems(items, strictTamil = false)
+}
+
+private fun filterItems(items: JSONArray, strictTamil: Boolean): List<String> {
     val out = ArrayList<String>()
     for (i in 0 until items.length()) {
         val item = items.optJSONObject(i) ?: continue
-        if (isTamilMusicVideo(item)) out.add(item.optString("id"))
+        if (isTamilMusicVideo(item, strictTamil)) out.add(item.optString("id"))
     }
     return out
 }
 
-private fun fetchVideoDetails(ids: String, useFields: Boolean): String? {
-    var connection: HttpURLConnection? = null
-    return try {
-        val fieldsParam = if (useFields) "&fields=" + URLEncoder.encode(VIDEO_FIELDS, "UTF-8") else ""
-        val urlString = "https://www.googleapis.com/youtube/v3/videos" +
-            "?part=snippet,contentDetails,status&id=$ids$fieldsParam&key=$API_KEY"
-        val conn = URL(urlString).openConnection() as HttpURLConnection
-        connection = conn
-        conn.connectTimeout = 5000
-        conn.readTimeout = 5000
-        if (conn.responseCode != 200) {
-            android.util.Log.e("ShortsAPI", "Video check failed: ${conn.responseCode}")
-            null
-        } else {
-            conn.inputStream.bufferedReader().use { it.readText() }
-        }
-    } catch (e: Exception) {
-        android.util.Log.e("ShortsAPI", "Video check error", e)
-        null
-    } finally {
-        connection?.disconnect()
-    }
-}
-
-private fun isTamilMusicVideo(item: JSONObject): Boolean {
+private fun isTamilMusicVideo(item: JSONObject, strictTamil: Boolean): Boolean {
     val status = item.optJSONObject("status")
     if (status != null) {
         if (!status.optBoolean("embeddable", true)) return false
@@ -733,29 +779,32 @@ private fun isTamilMusicVideo(item: JSONObject): Boolean {
 
     val title = snippet.optString("title").lowercase()
     if (BLOCKED_TITLE.containsMatchIn(title)) return false
-    if (!VIDEO_WORDS.containsMatchIn(title)) return false
 
     val channel = snippet.optString("channelTitle").lowercase()
     val audioLang = snippet.optString("defaultAudioLanguage").lowercase()
     val textLang = snippet.optString("defaultLanguage").lowercase()
     val tagText = snippet.optJSONArray("tags")?.toString().orEmpty().lowercase()
 
-    // Explicitly another language -> reject. (English / unknown labels are often wrong, so allowed.)
+    // Marked as another language -> reject. (English / unknown labels are often wrong, so they are allowed.)
     val neutral = audioLang.isEmpty() || audioLang.startsWith("en") ||
         audioLang == "und" || audioLang == "zxx" || audioLang == "mul"
     if (!audioLang.startsWith("ta") && !neutral) return false
 
     val tamilCue = audioLang.startsWith("ta") ||
         textLang.startsWith("ta") ||
-        title.any { it in '\u0B80'..'\u0BFF' } ||     // Tamil script
+        title.any { it in '\u0B80'..'\u0BFF' } ||     // Tamil letters
         "tamil" in title || "kollywood" in title ||
         "tamil" in channel ||
         "tamil" in tagText || "kollywood" in tagText
-    if (!tamilCue) return false
 
-    // Title names another language and never says Tamil -> reject.
-    if (OTHER_LANGUAGE.containsMatchIn(title) && "tamil" !in title && !audioLang.startsWith("ta")) return false
+    if (strictTamil && !tamilCue) return false
 
+    if (!tamilCue) {
+        // Tamil search result without a clear Tamil sign: drop it only if it clearly names another language.
+        if (OTHER_LANGUAGE.containsMatchIn(title) || OTHER_LANGUAGE.containsMatchIn(tagText)) return false
+    } else if (OTHER_LANGUAGE.containsMatchIn(title) && "tamil" !in title && !audioLang.startsWith("ta")) {
+        return false
+    }
     return true
 }
 
