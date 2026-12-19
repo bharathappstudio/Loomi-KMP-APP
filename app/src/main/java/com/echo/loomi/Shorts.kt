@@ -18,7 +18,13 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -49,29 +55,13 @@ data class ShortVideo(
 private const val SHORTS_DOMAIN = "https://echo-loomi-app.firebaseapp.com"
 private const val API_KEY = "AIzaSyAzthkBb-hKb7EnqxaNe4ZGrCeZchamSoI"
 
-// Only used if the very first network call fails.
-private val FALLBACK_IDS = listOf(
-    "j_S7Yj5QY_o", "S-z_pXm6W8s", "k_PqWp8aM-Y", "m_XyZq9bL1o", "R96_B1-rUic",
-    "w-8yK5rX6oY", "E7p7O_l4P5w", "6z6_m_XyZq9", "pXm6W8s_S-z"
-)
-
-// ─────────────────────────────────────────────────────────────────────────────
-// CALL THIS ONCE when the app starts (MainActivity.onCreate):
-//     prefetchShorts(applicationContext)
-// It starts the WebView engine early and saves fresh video IDs on the phone, so when the
-// user opens Shorts the first video starts almost instantly.
-// ─────────────────────────────────────────────────────────────────────────────
+// Call once in MainActivity.onCreate: prefetchShorts(applicationContext)
 fun prefetchShorts(context: Context) {
     val app = context.applicationContext
-    // 1) The first WebView in an app is slow to create. Pay that cost now, not on the Shorts screen.
     Handler(Looper.getMainLooper()).post { runCatching { WebView(app).destroy() } }
-    // 2) Fill the on-device queue of unwatched video IDs.
     CoroutineScope(Dispatchers.IO).launch { runCatching { ShortsRepo.nextBatch(app) } }
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Screen: ONE WebView, nothing else. No spinner, no text, no buttons, no system bars.
-// ─────────────────────────────────────────────────────────────────────────────
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun ShortsScreen(onBack: () -> Unit) {
@@ -82,6 +72,14 @@ fun ShortsScreen(onBack: () -> Unit) {
     BackHandler { onBack() }
     ImmersiveMode()
 
+    DisposableEffect(webViewRef) {
+        onDispose {
+            webViewRef?.apply {
+                evaluateJavascript("pauseAll();", null)
+            }
+        }
+    }
+
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
@@ -91,7 +89,7 @@ fun ShortsScreen(onBack: () -> Unit) {
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT
                     )
-                    keepScreenOn = true // standby: screen stays on while videos auto-play
+                    keepScreenOn = true
                     isVerticalScrollBarEnabled = false
                     isHorizontalScrollBarEnabled = false
                     overScrollMode = View.OVER_SCROLL_NEVER
@@ -100,8 +98,11 @@ fun ShortsScreen(onBack: () -> Unit) {
                         ShortsBridge(
                             onNeedMore = {
                                 scope.launch {
-                                    val ids = ShortsRepo.nextBatch(appContext) ?: FALLBACK_IDS
-                                    webViewRef?.evaluateJavascript("addVideos(${JSONArray(ids)});", null)
+                                    val ids = ShortsRepo.nextBatch(appContext) ?: emptyList()
+                                    val payload = JSONArray(ids).toString()
+                                    withContext(Dispatchers.Main) {
+                                        webViewRef?.evaluateJavascript("addVideos($payload);", null)
+                                    }
                                 }
                             },
                             onWatched = { id -> ShortsRepo.markWatched(id) }
@@ -118,26 +119,32 @@ fun ShortsScreen(onBack: () -> Unit) {
                         useWideViewPort = true
                         mediaPlaybackRequiresUserGesture = false
                         cacheMode = WebSettings.LOAD_DEFAULT
-                        mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+                        mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                        @Suppress("DEPRECATION")
                         databaseEnabled = true
                         @Suppress("DEPRECATION")
                         setRenderPriority(WebSettings.RenderPriority.HIGH)
                         setGeolocationEnabled(false)
                         allowFileAccess = false
                         allowContentAccess = false
-                        userAgentString = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.6167.164 Mobile Safari/537.36"
+                        userAgentString =
+                            "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
                     }
                     setLayerType(View.LAYER_TYPE_HARDWARE, null)
                     setBackgroundColor(android.graphics.Color.BLACK)
 
-                    // Videos saved on the phone from last time (unwatched only) -> start instantly,
-                    // no waiting for the network.
                     val startIds = ShortsRepo.startIds(appContext)
-                    loadDataWithBaseURL(SHORTS_DOMAIN, shortsHtml(startIds), "text/html", "utf-8", null)
+                    loadDataWithBaseURL(
+                        SHORTS_DOMAIN,
+                        shortsHtml(startIds),
+                        "text/html",
+                        "utf-8",
+                        null
+                    )
                     webViewRef = this
                 }
             },
-            update = { },
+            update = { webViewRef = it },
             onRelease = {
                 it.stopLoading()
                 it.destroy()
@@ -151,14 +158,12 @@ private class ShortsBridge(
     private val onWatched: (String) -> Unit
 ) {
     @JavascriptInterface
-    fun needMore() { onNeedMore() }
+    fun needMore() = onNeedMore()
 
     @JavascriptInterface
-    fun watched(id: String) { onWatched(id) }
+    fun watched(id: String) = onWatched(id)
 }
 
-// Hides the status bar + navigation bar so only the video is on screen.
-// (Swipe from the screen edge shows them briefly. They return when leaving this screen.)
 @Composable
 private fun ImmersiveMode() {
     val view = LocalView.current
@@ -178,66 +183,70 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     else -> null
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// The whole player lives in this one web page.
-//
-// Why it is fast now:
-//  1. YouTube's player script is loaded ONCE. Only 3 players exist (previous / current / next).
-//     Going to the next video just calls loadVideoById() on a player that is already running,
-//     instead of building a new WebView + new player for every video.
-//  2. The next video is loaded muted in the background and paused when its first frames are ready,
-//     so a swipe shows a video that is already buffered.
-//  3. A video thumbnail is shown the moment a slot gets a video, so the screen is never black
-//     while the player is starting (same idea as the "lite YouTube embed" facade).
-//  4. Swipe / snap animation is done inside the page, no extra native views to create.
-// ─────────────────────────────────────────────────────────────────────────────
 private fun shortsHtml(initialIds: List<String>): String = """
 <!DOCTYPE html>
 <html>
 <head>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <link rel="preconnect" href="https://www.youtube.com">
+<link rel="preconnect" href="https://www.youtube-nocookie.com">
 <link rel="preconnect" href="https://i.ytimg.com">
-<link rel="dns-prefetch" href="https://www.google.com">
+<link rel="preconnect" href="https://s.ytimg.com">
 <style>
-html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden;
-  overscroll-behavior: none; touch-action: none; -webkit-tap-highlight-color: transparent; user-select: none; }
-.slot { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: none; background: #000;
-  will-change: transform; overflow: hidden; }
-/* Poster picture, same shape as a 9:16 video, shown until the real video is playing. */
-.thumb { position: absolute; left: 0; width: 100%; top: 50%; height: 177.78vw; transform: translateY(-50%);
-  background-position: center; background-repeat: no-repeat; background-size: cover; }
-/* Player is taller than the screen and shifted up: YouTube's title / logo strips fall off-screen. */
-.slot iframe { position: absolute; left: 0; top: -72px; width: 100vw; height: calc(100vh + 144px);
-  border: 0; pointer-events: none; opacity: 0; }
+html, body {
+  margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden;
+  overscroll-behavior: none; touch-action: none; -webkit-tap-highlight-color: transparent; user-select: none;
+}
+.slot {
+  position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: none; background: #000;
+  will-change: transform; overflow: hidden;
+}
+.box {
+  position: absolute; left: 0; width: 100%; top: 50%; height: 56.25vw; transform: translateY(-50%);
+  overflow: hidden; background: #000;
+}
+.thumb {
+  position: absolute; left: 0; top: 0; width: 100%; height: 100%;
+  background-position: center; background-repeat: no-repeat; background-size: cover;
+  transition: opacity 140ms ease-out;
+}
+/* Overscan & clip top/bottom strips + captions/overlays */
+.box iframe {
+  position: absolute; left: -2%; top: -84px; width: 104%; height: calc(100% + 168px);
+  border: 0; pointer-events: none; opacity: 0; transition: opacity 140ms ease-out;
+}
 .slot.show iframe { opacity: 1; }
+.slot.show .thumb { opacity: 0; }
 </style>
 </head>
 <body>
-<div class="slot" id="s0"><div class="thumb"></div><div id="p0"></div></div>
-<div class="slot" id="s1"><div class="thumb"></div><div id="p1"></div></div>
-<div class="slot" id="s2"><div class="thumb"></div><div id="p2"></div></div>
+<div class="slot" id="s0"><div class="box"><div class="thumb"></div><div id="p0"></div></div></div>
+<div class="slot" id="s1"><div class="box"><div class="thumb"></div><div id="p1"></div></div></div>
+<div class="slot" id="s2"><div class="box"><div class="thumb"></div><div id="p2"></div></div></div>
 <script>
 var tag = document.createElement('script');
 tag.src = 'https://www.youtube.com/iframe_api';
 document.head.appendChild(tag);
 
 var SLOTS = 3;
+var MIN_SEC = 90, MAX_SEC = 900;
 var list = ${JSONArray(initialIds)};
 var seen = {};
 for (var q = 0; q < list.length; q++) seen[list[q]] = 1;
-var cur = 0, pos = 0, anim = null, asking = false, lastWatched = '';
+var cur = 0, pos = 0, anim = null, asking = false, lastWatched = '', watchdog = null;
 var slots = [];
 var PV = {
-  autoplay: 1, mute: 1, controls: 0, modestbranding: 1, loop: 0, rel: 0, showinfo: 0,
+  autoplay: 1, mute: 1, controls: 0, loop: 0, rel: 0,
   iv_load_policy: 3, cc_load_policy: 0, playsinline: 1, fs: 0, disablekb: 1,
   origin: '$SHORTS_DOMAIN', widget_referrer: '$SHORTS_DOMAIN'
 };
 
 for (var n = 0; n < SLOTS; n++) {
   var el = document.getElementById('s' + n);
-  slots.push({ n: n, el: el, thumb: el.firstElementChild, player: null, ready: false, created: '',
-               idx: -1, vid: '', started: false, failed: false, restart: false });
+  slots.push({
+    n: n, el: el, thumb: el.querySelector('.thumb'), player: null, ready: false,
+    created: '', idx: -1, vid: '', started: false, failed: false, seekedOnce: false
+  });
 }
 
 function H() { return window.innerHeight || document.documentElement.clientHeight || 1; }
@@ -251,84 +260,149 @@ function render() {
   }
 }
 
-// Give video number k to its slot (slot = k mod 3, so previous/current/next never share a slot).
+function setThumb(s, vid) {
+  var img = new Image();
+  img.onload = function() {
+    if (s.vid === vid) s.thumb.style.backgroundImage = 'url(' + img.src + ')';
+  };
+  img.onerror = function() {
+    if (s.vid === vid) s.thumb.style.backgroundImage = 'url(https://i.ytimg.com/vi/' + vid + '/mqdefault.jpg)';
+  };
+  img.src = 'https://i.ytimg.com/vi/' + vid + '/hqdefault.jpg';
+}
+
 function assign(k) {
   if (k < 0 || k >= list.length) return;
   var s = slots[k % SLOTS];
-  if (s.idx === k) return;
+  if (s.idx === k && s.vid === list[k]) return;
   s.idx = k;
   s.vid = list[k];
-  s.started = false; s.failed = false; s.restart = false;
-  s.el.classList.remove('show');
+  s.started = false;
+  s.failed = false;
+  s.seekedOnce = false;
+  if (k !== cur) s.el.classList.remove('show');
   s.el.style.display = 'block';
-  s.thumb.style.backgroundImage = 'url(https://i.ytimg.com/vi/' + s.vid + '/hqdefault.jpg)';
+  setThumb(s, s.vid);
   if (s.ready) load(s);
 }
 
 function load(s) {
   s.created = s.vid;
-  try { s.player.mute(); s.player.loadVideoById(s.vid); } catch (e) {}
-}
-
-function vidOf(s) {
-  try { return s.player.getVideoData().video_id; } catch (e) { return s.vid; }
+  try {
+    s.player.mute();
+    s.player.loadVideoById({ videoId: s.vid, startSeconds: 0 });
+  } catch (e) {}
 }
 
 function onState(s, e) {
-  if (s.idx < 0 || vidOf(s) !== s.vid) return;   // ignore events from the previous video
+  if (s.idx < 0 || s.created !== s.vid) return;
   var st = e.data;
-  if (st === 1) {                                 // PLAYING
+  if (st === 1) { // PLAYING
+    var dur = 0;
+    try { dur = s.player.getDuration(); } catch (x) {}
+    if (dur && (dur < MIN_SEC || dur > MAX_SEC)) {
+      try { s.player.pauseVideo(); s.player.mute(); } catch (x) {}
+      onErr(s);
+      return;
+    }
     s.started = true;
-    s.el.classList.add('show');
-    if (s.idx === cur) { try { s.player.unMute(); } catch (x) {} }
-    else { try { s.player.pauseVideo(); } catch (x) {} s.restart = true; }   // preloaded: wait paused
-  } else if (st === 3) {                          // BUFFERING
-    if (s.idx === cur) { try { s.player.playVideo(); } catch (x) {} }
-  } else if (st === 0) {                          // ENDED
-    if (s.idx === cur) { s.el.classList.remove('show'); advance(); }   // hides YouTube end screen
+    if (s.idx === cur) {
+      s.el.classList.add('show');
+      try { s.player.unMute(); s.player.setVolume(100); } catch (x) {}
+    } else {
+      // Keep next/prev warm muted at frame 0 without hard-stopping so standby resume is instant
+      try {
+        s.player.mute();
+        if (!s.seekedOnce) { s.seekedOnce = true; }
+      } catch (x) {}
+    }
+  } else if (st === 5) { // CUED
+    if (s.idx === cur) {
+      try { s.player.mute(); s.player.playVideo(); } catch (x) {}
+    }
+  } else if (st === 3) { // BUFFERING
+    if (s.idx === cur) {
+      try { s.player.playVideo(); } catch (x) {}
+    }
+  } else if (st === 0) { // ENDED
+    if (s.idx === cur) advance();
   }
 }
 
 function onErr(s) {
   s.failed = true;
-  if (s.idx === cur) advance();                   // broken video: skip it
+  if (s.idx === cur) advance();
 }
 
 function advance() {
   if (cur + 1 < list.length) { goTo(cur + 1); return; }
-  ask();                                          // end of list: get more, replay meanwhile
+  ask();
   var s = slots[cur % SLOTS];
-  if (!s.failed) { try { s.player.seekTo(0, true); s.player.playVideo(); } catch (e) {} }
+  if (!s.failed) {
+    try { s.player.seekTo(0, true); s.player.playVideo(); } catch (e) {}
+  }
 }
 
-function playActive(s) {
-  if (s.failed) { advance(); return; }
-  try {
-    if (s.restart) { s.player.seekTo(0, true); s.restart = false; }
-    s.player.unMute();
-    s.player.playVideo();
-  } catch (e) {}
-  if (s.started) s.el.classList.add('show');
+function kickWatchdog() {
+  if (watchdog) clearTimeout(watchdog);
+  watchdog = setTimeout(function() {
+    var s = slots[cur % SLOTS];
+    if (!s || s.idx !== cur || !s.ready) return;
+    try {
+      var st = s.player.getPlayerState();
+      if (st !== 1) {
+        s.player.mute();
+        s.player.playVideo();
+        setTimeout(function() {
+          if (s.idx === cur && s.player.getPlayerState() === 1) {
+            s.player.unMute();
+            s.player.setVolume(100);
+          }
+        }, 250);
+      }
+    } catch (e) {}
+  }, 600);
 }
 
 function activate() {
   for (var n = 0; n < SLOTS; n++) {
     var s = slots[n];
     if (s.idx < 0 || !s.ready) continue;
-    if (s.idx === cur) { playActive(s); }
-    else if (s.started) { try { s.player.pauseVideo(); s.player.mute(); } catch (e) {} s.restart = true; }
+    if (s.idx === cur) {
+      if (s.failed) { advance(); return; }
+      try {
+        s.player.playVideo();
+        if (s.started) {
+          s.el.classList.add('show');
+          s.player.unMute();
+          s.player.setVolume(100);
+        }
+      } catch (e) {}
+    } else {
+      try { s.player.mute(); } catch (e) {}
+    }
+  }
+  kickWatchdog();
+}
+
+function pauseAll() {
+  for (var n = 0; n < SLOTS; n++) {
+    var s = slots[n];
+    if (!s.ready) continue;
+    try { s.player.mute(); s.player.pauseVideo(); } catch (e) {}
   }
 }
 
 function animateTo(t) {
   if (anim) cancelAnimationFrame(anim);
-  var from = pos, start = performance.now(), dur = 250;
+  var from = pos, start = performance.now(), dur = 220;
   function step(now) {
     var p = Math.min(1, (now - start) / dur);
     var e = 1 - Math.pow(1 - p, 3);
     pos = from + (t - from) * e;
     render();
-    if (p < 1) { anim = requestAnimationFrame(step); } else { anim = null; pos = t; render(); }
+    if (p < 1) anim = requestAnimationFrame(step);
+    else { anim = null; pos = t; render(); }
   }
   anim = requestAnimationFrame(step);
 }
@@ -345,7 +419,6 @@ function goTo(t) {
   checkMore();
 }
 
-// Infinite scroll: ask the app for more videos before the end is reached.
 function ask() { if (asking) return; asking = true; Android.needMore(); }
 function checkMore() { if (cur >= list.length - 6) ask(); }
 
@@ -362,14 +435,16 @@ function addVideos(arr) {
   for (var i = 0; i < arr.length; i++) {
     if (!seen[arr[i]]) { seen[arr[i]] = 1; list.push(arr[i]); added++; }
   }
-  if (added === 0 && list.length) { list = list.concat(shuffle(list.slice())); }   // never run out
-  if (slots[0].idx < 0 && list.length) { goTo(0); return; }                         // very first start
+  if (added === 0) {
+    if (!list.length) { setTimeout(ask, 3000); return; }
+    list = list.concat(shuffle(list.slice()));
+  }
+  if (slots[0].idx < 0 && list.length) { goTo(0); return; }
   assign(cur + 1);
   var s = slots[cur % SLOTS];
   if (s.failed && cur + 1 < list.length) goTo(cur + 1);
 }
 
-// ── Swipe handling ──
 var dragging = false, y0 = 0, pos0 = 0, lastY = 0, lastT = 0, vel = 0;
 document.addEventListener('touchstart', function (e) {
   if (anim) { cancelAnimationFrame(anim); anim = null; }
@@ -379,7 +454,7 @@ document.addEventListener('touchmove', function (e) {
   if (!dragging) return;
   e.preventDefault();
   var y = e.touches[0].clientY, dt = e.timeStamp - lastT;
-  if (dt > 0) vel = 0.8 * vel + 0.2 * ((lastY - y) / dt);   // px per ms, positive = finger moving up
+  if (dt > 0) vel = 0.8 * vel + 0.2 * ((lastY - y) / dt);
   lastY = y; lastT = e.timeStamp;
   pos = Math.max(-0.15, Math.min(list.length - 1 + 0.15, pos0 + (y0 - y) / H()));
   render();
@@ -396,7 +471,6 @@ document.addEventListener('touchend', endDrag);
 document.addEventListener('touchcancel', endDrag);
 window.addEventListener('resize', render);
 
-// ── YouTube players (created once) ──
 function makePlayer(s) {
   var cfg = {
     height: '100%', width: '100%', playerVars: PV,
@@ -415,28 +489,34 @@ function makePlayer(s) {
 }
 function onYouTubeIframeAPIReady() { for (var n = 0; n < SLOTS; n++) makePlayer(slots[n]); }
 
-// ── Boot ──
 if (list.length) { goTo(0); } else { ask(); }
 </script>
 </body>
 </html>
 """.trimIndent()
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Video list: saved on the phone (unwatched IDs) + endless fetching of new ones.
-// ─────────────────────────────────────────────────────────────────────────────
 private object ShortsRepo {
+    private const val EXCLUDE =
+        "+-lyric+-lyrical+-jukebox+-reaction+-status+-cover+-remix+-karaoke+-dance+-shorts+-reels"
     private val queries = listOf(
-        "tamil+love+shorts", "tamil+love+status+shorts", "tamil+love+song+shorts",
-        "tamil+fun+shorts", "tamil+comedy+shorts", "tamil+funny+shorts", "tamil+shorts",
-        "tamil+vlog+shorts", "tamil+food+shorts", "tamil+gaming+shorts",
-        "tamil+tech+shorts", "tamil+status+shorts"
+        "tamil+official+video+song",
+        "tamil+movie+official+video+song",
+        "tamil+new+official+video+song",
+        "tamil+hit+official+video+song",
+        "tamil+melody+official+video+song",
+        "tamil+kuthu+official+video+song",
+        "tamil+super+hit+video+songs+hd",
+        "tamil+official+video+song+2026",
+        "tamil+official+video+song+2025",
+        "tamil+official+video+song+2024",
+        "tamil+official+video+song+2023",
+        "tamil+official+video+song+2022"
     )
-    private val orders = listOf("relevance", "date", "viewCount")
+    private val orders = listOf("relevance", "viewCount", "date")
 
     private var prefs: SharedPreferences? = null
-    private val watched = LinkedHashSet<String>() // IDs already shown to the user
-    private val queue = LinkedHashSet<String>()   // IDs saved for the next fast start
+    private val watched = LinkedHashSet<String>()
+    private val queue = LinkedHashSet<String>()
 
     private val fetchLock = Mutex()
     private var queryIndex = queries.indices.random()
@@ -446,7 +526,7 @@ private object ShortsRepo {
     @Synchronized
     private fun ensure(context: Context) {
         if (prefs != null) return
-        val p = context.applicationContext.getSharedPreferences("shorts_cache", Context.MODE_PRIVATE)
+        val p = context.applicationContext.getSharedPreferences("tamil_songs_cache", Context.MODE_PRIVATE)
         prefs = p
         watched.addAll(split(p.getString("watched", "")))
         queue.addAll(split(p.getString("queue", "")))
@@ -461,7 +541,6 @@ private object ShortsRepo {
             ?.apply()
     }
 
-    /** Saved, not-yet-watched videos. Empty only on the very first launch. */
     @Synchronized
     fun startIds(context: Context): List<String> {
         ensure(context)
@@ -492,15 +571,14 @@ private object ShortsRepo {
         order = orders.random()
     }
 
-    /** New videos not seen before. null = network/API error, empty = nothing new found. */
     suspend fun nextBatch(context: Context): List<String>? = fetchLock.withLock {
         withContext(Dispatchers.IO) { fetchNext(context) }
     }
 
     private fun fetchNext(context: Context): List<String>? {
         ensure(context)
-        for (attempt in 0 until 3) { // skip pages that only contain already-watched videos
-            val page = fetchPage(queries[queryIndex % queries.size], order, pageToken)
+        for (attempt in 0 until 3) {
+            val page = fetchPage(queries[queryIndex % queries.size] + EXCLUDE, order, pageToken)
             if (page == null) {
                 nextQuery()
                 return null
@@ -521,8 +599,8 @@ private fun fetchPage(query: String, order: String, pageToken: String): ApiPage?
     return try {
         val tokenParam = if (pageToken.isNotEmpty()) "&pageToken=$pageToken" else ""
         val urlString = "https://www.googleapis.com/youtube/v3/search" +
-            "?part=snippet&q=$query&type=video&videoDuration=short" +
-            "&videoEmbeddable=true&videoSyndicated=true&order=$order" + // only videos that can play in our player
+            "?part=snippet&q=$query&type=video&videoCategoryId=10" +
+            "&videoEmbeddable=true&videoSyndicated=true&order=$order" +
             "&maxResults=50&relevanceLanguage=ta$tokenParam&key=$API_KEY"
 
         val conn = URL(urlString).openConnection() as HttpURLConnection
