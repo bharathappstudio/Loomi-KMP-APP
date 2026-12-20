@@ -60,13 +60,19 @@ data class ShortVideo(
 private const val SHORTS_DOMAIN = "https://echo-loomi-app.firebaseapp.com"
 private const val API_KEY = "AIzaSyAzthkBb-hKb7EnqxaNe4ZGrCeZchamSoI"
 
+// Only LATEST songs: anything uploaded more than this many days ago is dropped.
+private const val MAX_AGE_DAYS = 90
+
+// Trending = already watched by many people. Videos below this view count are dropped.
+private const val MIN_VIEWS = 10_000L
+
 // A normal music video is between these lengths. Shorts and long jukeboxes are dropped.
 private const val MIN_SECONDS = 90
 private const val MAX_SECONDS = 720
 
 // Raise this number whenever the filter rules change: the saved list on the phone is then cleared once,
 // so videos that were saved by an older, weaker filter never play again.
-private const val FILTER_VERSION = 3
+private const val FILTER_VERSION = 4
 
 // Call once in MainActivity.onCreate: prefetchShorts(applicationContext)
 fun prefetchShorts(context: Context) {
@@ -541,19 +547,16 @@ private class Source(
 private class ApiPage(val ids: List<String>, val nextToken: String, val details: JSONArray? = null)
 
 private object ShortsRepo {
-    // Rotates through these. First = YouTube's trending music chart (costs 1 quota unit, changes daily).
-    // Then: Tamil movie songs, trending, album / independent songs, new songs.
+    // Latest + trending Tamil songs only. Every search is limited to recent uploads and sorted by views.
+    // First = YouTube's own trending music chart (costs 1 quota unit, changes daily).
     private val sources = listOf(
         Source(chart = true),
-        Source("tamil movie video songs", order = "viewCount"),
-        Source("tamil trending video songs", order = "viewCount", recentDays = 60),
-        Source("tamil album song official video"),
-        Source("kollywood new movie video songs", order = "date"),
-        Source("tamil independent music video album song"),
-        Source("tamil hit video songs", order = "viewCount"),
-        Source("tamil melody video songs"),
-        Source("tamil kuthu video songs"),
-        Source("tamil official music video", order = "viewCount", recentDays = 365)
+        Source("tamil trending songs video", order = "viewCount", recentDays = 30),
+        Source("tamil new movie video songs", order = "viewCount", recentDays = 60),
+        Source("tamil latest video songs", order = "date", recentDays = 14),
+        Source("kollywood trending video song", order = "viewCount", recentDays = 90),
+        Source("tamil new album song music video", order = "viewCount", recentDays = 60),
+        Source("tamil new official video song", order = "viewCount", recentDays = 45)
     )
 
     private var prefs: SharedPreferences? = null
@@ -719,12 +722,12 @@ private fun fetchChart(pageToken: String): ApiPage? {
 }
 
 private const val VIDEO_FIELDS =
-    "items(id,snippet(title,channelTitle,categoryId,defaultLanguage,defaultAudioLanguage,liveBroadcastContent,tags)," +
-        "contentDetails(duration),status(embeddable,privacyStatus))"
+    "items(id,snippet(title,channelTitle,categoryId,publishedAt,defaultLanguage,defaultAudioLanguage,liveBroadcastContent,tags)," +
+        "contentDetails(duration),status(embeddable,privacyStatus),statistics(viewCount))"
 
 /** videos.list with a small response. If YouTube rejects the "fields" part, it asks again without it. */
 private fun getVideos(params: String, withNext: Boolean): String? {
-    val base = "https://www.googleapis.com/youtube/v3/videos?part=snippet,contentDetails,status$params&key=$API_KEY"
+    val base = "https://www.googleapis.com/youtube/v3/videos?part=snippet,contentDetails,status,statistics$params&key=$API_KEY"
     val fields = if (withNext) "nextPageToken,$VIDEO_FIELDS" else VIDEO_FIELDS
     return httpGet(base + "&fields=" + URLEncoder.encode(fields, "UTF-8")) ?: httpGet(base)
 }
@@ -732,6 +735,7 @@ private fun getVideos(params: String, withNext: Boolean): String? {
 // ─────────────────────────────────────────────────────────────────────────────
 // Music-video check (every video is looked up again before it can play):
 //   - YouTube category is Music, public, embeddable, not a live stream
+//   - uploaded in the last MAX_AGE_DAYS days, and at least MIN_VIEWS views
 //   - normal song length (MIN_SECONDS..MAX_SECONDS)
 //   - title is not lyric / audio / jukebox / teaser / trailer / reaction / cover / remix / live etc.
 //   - Tamil: from a Tamil search, kept unless it is clearly another language.
@@ -777,6 +781,14 @@ private fun isTamilMusicVideo(item: JSONObject, strictTamil: Boolean): Boolean {
     val seconds = parseIsoDuration(duration)
     if (seconds < MIN_SECONDS || seconds > MAX_SECONDS) return false
 
+    // Latest only: reject old songs, even if they are trending again today.
+    val age = ageInDays(snippet.optString("publishedAt"))
+    if (age != null && age > MAX_AGE_DAYS) return false
+
+    // Trending only: reject videos almost nobody has watched. (Hidden view counts are allowed.)
+    val views = item.optJSONObject("statistics")?.optString("viewCount")?.toLongOrNull()
+    if (views != null && views < MIN_VIEWS) return false
+
     val title = snippet.optString("title").lowercase()
     if (BLOCKED_TITLE.containsMatchIn(title)) return false
 
@@ -806,6 +818,19 @@ private fun isTamilMusicVideo(item: JSONObject, strictTamil: Boolean): Boolean {
         return false
     }
     return true
+}
+
+/** Days since upload, or null if the date cannot be read. */
+private fun ageInDays(publishedAt: String): Long? {
+    if (publishedAt.length < 19) return null
+    return try {
+        val format = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US)
+        format.timeZone = TimeZone.getTimeZone("UTC")
+        val time = format.parse(publishedAt.substring(0, 19))?.time ?: return null
+        (System.currentTimeMillis() - time) / 86_400_000L
+    } catch (e: Exception) {
+        null
+    }
 }
 
 /** "PT4M32S" -> 272. Returns 0 if it cannot be read. */
