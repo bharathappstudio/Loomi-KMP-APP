@@ -72,7 +72,7 @@ private const val MAX_SECONDS = 720
 
 // Raise this number whenever the filter rules change: the saved list on the phone is then cleared once,
 // so videos that were saved by an older, weaker filter never play again.
-private const val FILTER_VERSION = 4
+private const val FILTER_VERSION = 5
 
 // Call once in MainActivity.onCreate: prefetchShorts(applicationContext)
 fun prefetchShorts(context: Context) {
@@ -538,33 +538,27 @@ private const val EXCLUDE =
     " -lyric -lyrical -jukebox -reaction -status -cover -remix -karaoke -shorts -reels -hindi -telugu -malayalam -kannada"
 
 private class Source(
-    val query: String = "",
-    val order: String = "relevance",
-    val recentDays: Int = 0,      // > 0: only videos uploaded in the last N days (trending / new)
-    val chart: Boolean = false    // true: YouTube's own "trending music" chart instead of a search
+    val query: String,
+    val recentDays: Int = 0       // > 0: only videos uploaded in the last N days
 )
 
-private class ApiPage(val ids: List<String>, val nextToken: String, val details: JSONArray? = null)
+private class ApiPage(val ids: List<String>, val nextToken: String)
 
 private object ShortsRepo {
-    // Latest + trending Tamil songs only. Every search is limited to recent uploads and sorted by views.
-    // First = YouTube's own trending music chart (costs 1 quota unit, changes daily).
+    // ONLY these two searches are used. The songs come in random order.
     private val sources = listOf(
-        Source(chart = true),
-        Source("tamil trending songs video", order = "viewCount", recentDays = 30),
-        Source("tamil new movie video songs", order = "viewCount", recentDays = 60),
-        Source("tamil latest video songs", order = "date", recentDays = 14),
-        Source("kollywood trending video song", order = "viewCount", recentDays = 90),
-        Source("tamil new album song music video", order = "viewCount", recentDays = 60),
-        Source("tamil new official video song", order = "viewCount", recentDays = 45)
+        Source("Tamil Songs 2027", recentDays = 90),
+        Source("Latest Tamil Hits 2027", recentDays = 90)
     )
+    private val orders = listOf("relevance", "viewCount", "date")   // picked at random for every round
 
     private var prefs: SharedPreferences? = null
     private val watched = LinkedHashSet<String>()
     private val queue = LinkedHashSet<String>()
 
     private val fetchLock = Mutex()
-    private var sourceIndex = 0
+    private var sourceIndex = sources.indices.random()
+    private var order = orders.random()
     private var pageToken = ""
 
     @Synchronized
@@ -617,6 +611,7 @@ private object ShortsRepo {
     private fun nextSource() {
         sourceIndex++
         pageToken = ""
+        order = orders.random()
     }
 
     /** New videos not seen before. null = network/API error. Empty = nothing suitable found right now. */
@@ -628,24 +623,18 @@ private object ShortsRepo {
         ensure(context)
         for (attempt in 0 until 3) {
             val source = sources[sourceIndex % sources.size]
-            val page = if (source.chart) fetchChart(pageToken) else fetchSearch(source, pageToken)
+            val page = fetchSearch(source, order, pageToken)
             if (page == null) {
                 nextSource()
-                if (source.chart) continue   // chart not available: just use the next source
                 return null
             }
             pageToken = page.nextToken
             if (pageToken.isEmpty()) nextSource()
 
-            val good: List<String> = if (page.details != null) {
-                // Trending chart is for all of India: keep ONLY clearly Tamil videos.
-                filterItems(page.details, strictTamil = true)
-            } else {
-                // Search was already Tamil + Music + embeddable. Check again; if the check cannot run,
-                // still play the search result so videos never stop.
-                filterMusicVideos(page.ids) ?: page.ids
-            }
-            val fresh = addToQueue(good)
+            // Check every video again (Music, Tamil, song length, not lyric / audio ...).
+            // If the check cannot run, still play the search result so videos never stop.
+            val good = filterMusicVideos(page.ids) ?: page.ids
+            val fresh = addToQueue(good.shuffled())      // random order
             if (fresh.isNotEmpty()) return fresh
         }
         return emptyList()
@@ -684,7 +673,7 @@ private fun daysAgoIso(days: Int): String {
     return format.format(Date(System.currentTimeMillis() - days * 86_400_000L))
 }
 
-private fun fetchSearch(source: Source, pageToken: String): ApiPage? {
+private fun fetchSearch(source: Source, order: String, pageToken: String): ApiPage? {
     val q = URLEncoder.encode(source.query + EXCLUDE, "UTF-8")
     val token = if (pageToken.isNotEmpty()) "&pageToken=" + URLEncoder.encode(pageToken, "UTF-8") else ""
     val recent = if (source.recentDays > 0) {
@@ -693,7 +682,7 @@ private fun fetchSearch(source: Source, pageToken: String): ApiPage? {
     val body = httpGet(
         "https://www.googleapis.com/youtube/v3/search" +
             "?part=snippet&q=$q&type=video&videoCategoryId=10" +      // category 10 = Music
-            "&videoEmbeddable=true&videoSyndicated=true&order=${source.order}" +
+            "&videoEmbeddable=true&videoSyndicated=true&order=$order" +
             "&maxResults=50&relevanceLanguage=ta$recent$token&key=$API_KEY"
     ) ?: return null
     val json = runCatching { JSONObject(body) }.getOrNull() ?: return null
@@ -704,21 +693,6 @@ private fun fetchSearch(source: Source, pageToken: String): ApiPage? {
         if (id.isNotEmpty()) ids.add(id)
     }
     return ApiPage(ids, json.optString("nextPageToken", ""))
-}
-
-/** YouTube's trending music chart for India. Returns full video details, so no second request is needed. */
-private fun fetchChart(pageToken: String): ApiPage? {
-    val token = if (pageToken.isNotEmpty()) "&pageToken=" + URLEncoder.encode(pageToken, "UTF-8") else ""
-    val body = getVideos("&chart=mostPopular&videoCategoryId=10&regionCode=IN&maxResults=50$token", true)
-        ?: return null
-    val json = runCatching { JSONObject(body) }.getOrNull() ?: return null
-    val items = json.optJSONArray("items") ?: return null
-    val ids = ArrayList<String>()
-    for (i in 0 until items.length()) {
-        val id = items.optJSONObject(i)?.optString("id").orEmpty()
-        if (id.isNotEmpty()) ids.add(id)
-    }
-    return ApiPage(ids, json.optString("nextPageToken", ""), items)
 }
 
 private const val VIDEO_FIELDS =
@@ -738,9 +712,8 @@ private fun getVideos(params: String, withNext: Boolean): String? {
 //   - uploaded in the last MAX_AGE_DAYS days, and at least MIN_VIEWS views
 //   - normal song length (MIN_SECONDS..MAX_SECONDS)
 //   - title is not lyric / audio / jukebox / teaser / trailer / reaction / cover / remix / live etc.
-//   - Tamil: from a Tamil search, kept unless it is clearly another language.
-//           from the India-wide trending chart, kept only with a clear Tamil sign
-//           (Tamil audio language, Tamil letters, or "tamil"/"kollywood" in title, tags or channel).
+//   - Tamil: kept unless it is clearly another language (Tamil audio language, Tamil letters,
+//           or "tamil"/"kollywood" in title, tags or channel count as a clear Tamil sign).
 // ─────────────────────────────────────────────────────────────────────────────
 private val BLOCKED_TITLE = Regex(
     "\\b(lyric|lyrics|lyrical|jukebox|reaction|cover|remix|mashup|karaoke|instrumental|status|shorts|reels|" +
