@@ -15,24 +15,49 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.text.HtmlCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import coil.compose.AsyncImage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -60,31 +85,466 @@ data class ShortVideo(
 private const val SHORTS_DOMAIN = "https://echo-loomi-app.firebaseapp.com"
 private const val API_KEY = "AIzaSyAzthkBb-hKb7EnqxaNe4ZGrCeZchamSoI"
 
-// Only LATEST songs: anything uploaded more than this many days ago is dropped.
-private const val MAX_AGE_DAYS = 90
-
-// Trending = already watched by many people. Videos below this view count are dropped.
-private const val MIN_VIEWS = 10_000L
-
 // A normal music video is between these lengths. Shorts and long jukeboxes are dropped.
 private const val MIN_SECONDS = 90
 private const val MAX_SECONDS = 720
 
-// Raise this number whenever the filter rules change: the saved list on the phone is then cleared once,
-// so videos that were saved by an older, weaker filter never play again.
-private const val FILTER_VERSION = 5
+// Videos almost nobody watched are dropped.
+private const val MIN_VIEWS = 10_000L
+
+// Raise this number whenever the rules change: the saved list on the phone is then cleared once.
+private const val FILTER_VERSION = 6
+
+private val InkColor = Color(0xFF0B0B0F)
+private val MutedColor = Color(0xFF6E6E7A)
+private val ChipColor = Color(0xFFF1F1F4)
+private val SkeletonColor = Color(0xFFEDEDF0)
 
 // Call once in MainActivity.onCreate: prefetchShorts(applicationContext)
 fun prefetchShorts(context: Context) {
     val app = context.applicationContext
     Handler(Looper.getMainLooper()).post { runCatching { WebView(app).destroy() } }
-    CoroutineScope(Dispatchers.IO).launch { runCatching { ShortsRepo.nextBatch(app) } }
+    CoroutineScope(Dispatchers.IO).launch {
+        runCatching {
+            if (ShortsRepo.savedTags(app).isNotEmpty()) ShortsRepo.nextBatch(app)
+        }
+    }
 }
 
+// =====================================================================================
+//  FLOW:   1) PICK  white screen: choose favourites, bottom "Next" button
+//          2) LIST  "Made for you": playlist pictures + song names, bottom "Play" button
+//          3) PLAY  full screen video only
+//  First time: PICK -> LIST -> PLAY.  Next times: PLAY right away (fast).
+//  Back from the video goes to the playlist, back from the playlist closes Shorts.
+// =====================================================================================
+private enum class ShortsStage { PICK, LIST, PLAY }
+
+@Composable
+fun ShortsScreen(onBack: () -> Unit) {
+    val appContext = LocalContext.current.applicationContext
+    val alreadySaved = remember { ShortsRepo.savedTags(appContext).isNotEmpty() }
+    var hasSaved by remember { mutableStateOf(alreadySaved) }
+    var stage by remember { mutableStateOf(if (alreadySaved) ShortsStage.PLAY else ShortsStage.PICK) }
+    var startId by remember { mutableStateOf<String?>(null) }
+
+    when (stage) {
+        ShortsStage.PICK -> PreferencePicker(
+            initial = ShortsRepo.savedTags(appContext),
+            onBack = { if (hasSaved) stage = ShortsStage.LIST else onBack() },
+            onDone = { tags ->
+                ShortsRepo.saveTags(appContext, tags)
+                hasSaved = true
+                stage = ShortsStage.LIST
+            }
+        )
+
+        ShortsStage.LIST -> PlaylistScreen(
+            onPlay = { id ->
+                startId = id
+                stage = ShortsStage.PLAY
+            },
+            onEdit = { stage = ShortsStage.PICK },
+            onBack = onBack
+        )
+
+        ShortsStage.PLAY -> ShortsPlayer(
+            startId = startId,
+            onBack = { stage = ShortsStage.LIST }
+        )
+    }
+}
+
+// =====================================================================================
+//  1) PICKER : white screen, chips, "Next" button at the bottom
+// =====================================================================================
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PreferencePicker(
+    initial: Set<String>,
+    onBack: () -> Unit,
+    onDone: (Set<String>) -> Unit
+) {
+    LightSystemBars()
+    BackHandler { onBack() }
+    var selected by remember { mutableStateOf(initial) }
+
+    Box(modifier = Modifier.fillMaxSize().background(Color.White)) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 22.dp)
+        ) {
+            Spacer(Modifier.height(30.dp))
+            Text(
+                text = "What do you love\nto listen to?",
+                color = InkColor,
+                fontSize = 32.sp,
+                lineHeight = 38.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = "Pick your favourite Tamil actors, music artists, song years and moods. We will suggest songs for you.",
+                color = MutedColor,
+                fontSize = 15.sp,
+                lineHeight = 21.sp
+            )
+            Spacer(Modifier.height(28.dp))
+
+            TAG_GROUPS.forEach { (title, tags) ->
+                Text(
+                    text = title,
+                    color = InkColor,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(Modifier.height(12.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    tags.forEach { tag ->
+                        TagChip(
+                            label = tag.label,
+                            selected = tag.key in selected,
+                            onClick = {
+                                selected = if (tag.key in selected) selected - tag.key else selected + tag.key
+                            }
+                        )
+                    }
+                }
+                Spacer(Modifier.height(28.dp))
+            }
+            Spacer(Modifier.height(110.dp)) // room for the bottom button
+        }
+
+        // bottom Next button
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color.White.copy(alpha = 0f), Color.White, Color.White)
+                    )
+                )
+                .navigationBarsPadding()
+                .padding(start = 22.dp, end = 22.dp, top = 30.dp, bottom = 16.dp)
+        ) {
+            PrimaryButton(
+                text = if (selected.isEmpty()) "Pick at least one" else "Next  ·  ${selected.size} picked",
+                enabled = selected.isNotEmpty(),
+                onClick = { onDone(selected) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun TagChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    val background by animateColorAsState(
+        targetValue = if (selected) InkColor else ChipColor,
+        animationSpec = tween(160)
+    )
+    val textColor by animateColorAsState(
+        targetValue = if (selected) Color.White else Color(0xFF1B1B22),
+        animationSpec = tween(160)
+    )
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(22.dp))
+            .background(background)
+            .clickable { onClick() }
+            .padding(horizontal = 16.dp, vertical = 11.dp)
+    ) {
+        Text(
+            text = label,
+            color = textColor,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium
+        )
+    }
+}
+
+@Composable
+private fun PrimaryButton(
+    text: String,
+    enabled: Boolean,
+    showPlay: Boolean = false,
+    onClick: () -> Unit
+) {
+    val background by animateColorAsState(
+        targetValue = if (enabled) InkColor else Color(0xFFD5D5DC),
+        animationSpec = tween(200)
+    )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(56.dp)
+            .clip(RoundedCornerShape(28.dp))
+            .background(background)
+            .clickable(enabled = enabled) { onClick() },
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (showPlay) {
+            PlayTriangle(color = Color.White, size = 16.dp)
+            Spacer(Modifier.width(10.dp))
+        }
+        Text(
+            text = text,
+            color = Color.White,
+            fontSize = 17.sp,
+            fontWeight = FontWeight.Bold
+        )
+    }
+}
+
+@Composable
+private fun PlayTriangle(color: Color, size: Dp) {
+    Canvas(modifier = Modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val path = Path().apply {
+            moveTo(w * 0.22f, h * 0.1f)
+            lineTo(w * 0.9f, h * 0.5f)
+            lineTo(w * 0.22f, h * 0.9f)
+            close()
+        }
+        drawPath(path = path, color = color)
+    }
+}
+
+// =====================================================================================
+//  2) PLAYLIST : "Made for you", big pictures + song names, "Play" button at the bottom
+// =====================================================================================
+@Composable
+private fun PlaylistScreen(
+    onPlay: (String?) -> Unit,
+    onEdit: () -> Unit,
+    onBack: () -> Unit
+) {
+    val appContext = LocalContext.current.applicationContext
+    var songs by remember { mutableStateOf<List<SongMeta>?>(null) }
+    var reload by remember { mutableStateOf(0) }
+    val summary = remember {
+        ShortsRepo.savedTags(appContext).mapNotNull { TAGS_BY_KEY[it]?.label }.joinToString("  ·  ")
+    }
+
+    LightSystemBars()
+    BackHandler { onBack() }
+    LaunchedEffect(reload) {
+        songs = null
+        songs = ShortsRepo.recommendations(appContext, minCount = 12, maxCount = 30)
+    }
+
+    val list = songs
+    Box(modifier = Modifier.fillMaxSize().background(Color.White)) {
+        Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 22.dp, end = 16.dp, top = 24.dp, bottom = 18.dp),
+                verticalAlignment = Alignment.Top
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Made for you",
+                        color = InkColor,
+                        fontSize = 32.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (summary.isNotEmpty()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = summary,
+                            color = MutedColor,
+                            fontSize = 14.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Spacer(Modifier.width(12.dp))
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(ChipColor)
+                        .clickable { onEdit() }
+                        .padding(horizontal = 16.dp, vertical = 9.dp)
+                ) {
+                    Text(
+                        text = "Edit",
+                        color = InkColor,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+
+            when {
+                list == null -> SkeletonGrid()
+
+                list.isEmpty() -> Column(
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 32.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        text = "Could not load songs",
+                        color = InkColor,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "Check your internet and try again.",
+                        color = MutedColor,
+                        fontSize = 15.sp
+                    )
+                    Spacer(Modifier.height(20.dp))
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(24.dp))
+                            .background(InkColor)
+                            .clickable { reload++ }
+                            .padding(horizontal = 28.dp, vertical = 13.dp)
+                    ) {
+                        Text(
+                            text = "Try again",
+                            color = Color.White,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                else -> LazyVerticalGrid(
+                    columns = GridCells.Fixed(2),
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 120.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(20.dp)
+                ) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        SongTile(song = list.first(), big = true, onClick = { onPlay(list.first().id) })
+                    }
+                    items(list.drop(1), key = { it.id }) { song ->
+                        SongTile(song = song, big = false, onClick = { onPlay(song.id) })
+                    }
+                }
+            }
+        }
+
+        if (!list.isNullOrEmpty()) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color.White.copy(alpha = 0f), Color.White, Color.White)
+                        )
+                    )
+                    .navigationBarsPadding()
+                    .padding(start = 22.dp, end = 22.dp, top = 30.dp, bottom = 16.dp)
+            ) {
+                PrimaryButton(
+                    text = "Play",
+                    enabled = true,
+                    showPlay = true,
+                    onClick = { onPlay(list.first().id) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SongTile(song: SongMeta, big: Boolean, onClick: () -> Unit) {
+    Column(modifier = Modifier.fillMaxWidth().clickable { onClick() }) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f)
+                .clip(RoundedCornerShape(if (big) 22.dp else 16.dp))
+                .background(SkeletonColor)
+        ) {
+            AsyncImage(
+                model = song.thumb,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(10.dp)
+                    .size(if (big) 42.dp else 32.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.92f)),
+                contentAlignment = Alignment.Center
+            ) {
+                PlayTriangle(color = InkColor, size = if (big) 16.dp else 12.dp)
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = shortTitle(song.title),
+            color = InkColor,
+            fontSize = if (big) 18.sp else 14.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        if (song.channel.isNotEmpty()) {
+            Text(
+                text = song.channel,
+                color = MutedColor,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun SkeletonGrid() {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp)
+    ) {
+        SkeletonBox(Modifier.fillMaxWidth().aspectRatio(16f / 9f), 22.dp)
+        repeat(2) {
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                repeat(2) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        SkeletonBox(Modifier.fillMaxWidth().aspectRatio(16f / 9f), 16.dp)
+                        Spacer(Modifier.height(10.dp))
+                        SkeletonBox(Modifier.fillMaxWidth(0.8f).height(14.dp), 7.dp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SkeletonBox(modifier: Modifier, corner: Dp) {
+    Box(modifier = modifier.clip(RoundedCornerShape(corner)).background(SkeletonColor))
+}
+
+// =====================================================================================
+//  3) PLAYER : full screen video only
+// =====================================================================================
 @SuppressLint("SetJavaScriptEnabled")
 @Suppress("DEPRECATION")
 @Composable
-fun ShortsScreen(onBack: () -> Unit) {
+private fun ShortsPlayer(startId: String?, onBack: () -> Unit) {
     val appContext = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
@@ -153,7 +613,9 @@ fun ShortsScreen(onBack: () -> Unit) {
                     setLayerType(View.LAYER_TYPE_HARDWARE, null)
                     setBackgroundColor(android.graphics.Color.BLACK)
 
-                    val startIds = ShortsRepo.startIds(appContext)
+                    // Saved songs for this user. The song picked in the playlist goes first.
+                    val saved = ShortsRepo.startIds(appContext)
+                    val startIds = if (startId == null) saved else listOf(startId) + saved.filter { it != startId }
                     loadDataWithBaseURL(
                         SHORTS_DOMAIN,
                         shortsHtml(startIds),
@@ -184,6 +646,7 @@ private class ShortsBridge(
     fun watched(id: String) = onWatched(id)
 }
 
+/** Hides the status bar + navigation bar while the video plays. */
 @Composable
 private fun ImmersiveMode() {
     val view = LocalView.current
@@ -197,12 +660,33 @@ private fun ImmersiveMode() {
     }
 }
 
+/** Dark status bar / navigation bar icons, so they can be seen on the white screens. */
+@Composable
+private fun LightSystemBars() {
+    val view = LocalView.current
+    DisposableEffect(view) {
+        val window = view.context.findActivity()?.window
+        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
+        val oldStatus = controller?.isAppearanceLightStatusBars ?: false
+        val oldNav = controller?.isAppearanceLightNavigationBars ?: false
+        controller?.isAppearanceLightStatusBars = true
+        controller?.isAppearanceLightNavigationBars = true
+        onDispose {
+            controller?.isAppearanceLightStatusBars = oldStatus
+            controller?.isAppearanceLightNavigationBars = oldNav
+        }
+    }
+}
+
 private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
     else -> null
 }
 
+// =====================================================================================
+//  THE VIDEO PAGE (one WebView, 3 reused YouTube players, swipe handled in the page)
+// =====================================================================================
 private fun shortsHtml(initialIds: List<String>): String = """
 <!DOCTYPE html>
 <html>
@@ -533,31 +1017,147 @@ if (list.length) { goTo(0); } else { ask(); }
 </html>
 """.trimIndent()
 
-// The minus words remove most unwanted results during the search itself.
+
+// =====================================================================================
+//  WHAT THE USER CAN PICK  (add more names here any time)
+// =====================================================================================
+private class SongMeta(val id: String, val title: String, val channel: String, val thumb: String)
+
+/** kind: "mood" | "actor" | "artist" | "year" (one upload year) | "era" (decade, used as search words) */
+private class Tag(val key: String, val label: String, val kind: String, val year: Int = 0)
+
+private val TAG_GROUPS: List<Pair<String, List<Tag>>> = listOf(
+    "Moods & types" to listOf(
+        Tag("mood:romantic", "Romantic", "mood"),
+        Tag("mood:love", "Love", "mood"),
+        Tag("mood:hiphop", "Hip Hop", "mood"),
+        Tag("mood:melody", "Melody", "mood"),
+        Tag("mood:kuthu", "Kuthu", "mood"),
+        Tag("mood:gaana", "Gaana", "mood"),
+        Tag("mood:sad", "Sad", "mood"),
+        Tag("mood:mass", "Mass", "mood"),
+        Tag("mood:folk", "Folk", "mood"),
+        Tag("mood:party", "Party", "mood"),
+        Tag("mood:motivation", "Motivation", "mood")
+    ),
+    "Tamil actors" to listOf(
+        Tag("actor:vijay", "Vijay", "actor"),
+        Tag("actor:ajith", "Ajith Kumar", "actor"),
+        Tag("actor:rajini", "Rajinikanth", "actor"),
+        Tag("actor:kamal", "Kamal Haasan", "actor"),
+        Tag("actor:suriya", "Suriya", "actor"),
+        Tag("actor:dhanush", "Dhanush", "actor"),
+        Tag("actor:vikram", "Vikram", "actor"),
+        Tag("actor:simbu", "Simbu", "actor"),
+        Tag("actor:sk", "Sivakarthikeyan", "actor"),
+        Tag("actor:karthi", "Karthi", "actor"),
+        Tag("actor:vs", "Vijay Sethupathi", "actor"),
+        Tag("actor:ravi", "Jayam Ravi", "actor"),
+        Tag("actor:nayanthara", "Nayanthara", "actor"),
+        Tag("actor:trisha", "Trisha", "actor")
+    ),
+    "Music artists" to listOf(
+        Tag("artist:anirudh", "Anirudh", "artist"),
+        Tag("artist:arr", "A. R. Rahman", "artist"),
+        Tag("artist:yuvan", "Yuvan Shankar Raja", "artist"),
+        Tag("artist:ilaiyaraaja", "Ilaiyaraaja", "artist"),
+        Tag("artist:harris", "Harris Jayaraj", "artist"),
+        Tag("artist:gvp", "G. V. Prakash", "artist"),
+        Tag("artist:imman", "D. Imman", "artist"),
+        Tag("artist:sid", "Sid Sriram", "artist"),
+        Tag("artist:santhosh", "Santhosh Narayanan", "artist"),
+        Tag("artist:hiphop", "Hiphop Tamizha", "artist"),
+        Tag("artist:sai", "Sai Abhyankkar", "artist"),
+        Tag("artist:antony", "Vijay Antony", "artist"),
+        Tag("artist:shreya", "Shreya Ghoshal", "artist"),
+        Tag("artist:chinmayi", "Chinmayi", "artist")
+    ),
+    "Years" to listOf(
+        Tag("year:2026", "2026", "year", 2026),
+        Tag("year:2025", "2025", "year", 2025),
+        Tag("year:2024", "2024", "year", 2024),
+        Tag("year:2023", "2023", "year", 2023),
+        Tag("year:2022", "2022", "year", 2022),
+        Tag("era:2010s", "2010s", "era"),
+        Tag("era:2000s", "2000s", "era"),
+        Tag("era:90s", "90s", "era")
+    )
+)
+
+private val TAGS_BY_KEY: Map<String, Tag> = TAG_GROUPS.flatMap { it.second }.associateBy { it.key }
+
+// =====================================================================================
+//  RECOMMENDATION ENGINE
+//  The picks are turned into YouTube searches. Videos are then checked, shuffled and saved
+//  on the phone, so the next start is instant.
+// =====================================================================================
 private const val EXCLUDE =
     " -lyric -lyrical -jukebox -reaction -status -cover -remix -karaoke -shorts -reels -hindi -telugu -malayalam -kannada"
 
+/** One search. after/before = upload date range. maxAgeDays > 0 = drop videos older than that. */
 private class Source(
     val query: String,
-    val recentDays: Int = 0       // > 0: only videos uploaded in the last N days
+    val after: String? = null,
+    val before: String? = null,
+    val maxAgeDays: Int = 0
 )
 
-private class ApiPage(val ids: List<String>, val nextToken: String)
+private class ApiPage(val items: List<SongMeta>, val nextToken: String)
+
+private fun buildSources(selected: List<Tag>): List<Source> {
+    val base = selected.filter { it.kind == "mood" || it.kind == "actor" || it.kind == "artist" }
+    val years = selected.filter { it.kind == "year" }.map { it.year }.sorted()
+    val eras = selected.filter { it.kind == "era" }
+
+    fun words(tag: Tag): String =
+        if (tag.kind == "mood") "tamil ${tag.label} video songs" else "${tag.label} tamil video songs"
+
+    val out = ArrayList<Source>()
+
+    if (years.isNotEmpty()) {
+        // chosen years: only videos uploaded in those years
+        val after = yearStartIso(years.first())
+        val before = yearStartIso(years.last() + 1)
+        if (base.isEmpty()) {
+            years.forEach { y -> out.add(Source("tamil video songs $y", yearStartIso(y), yearStartIso(y + 1))) }
+        } else {
+            base.forEach { out.add(Source(words(it), after, before)) }
+        }
+    }
+    if (eras.isNotEmpty()) {
+        // old decades: the decade is part of the search words (upload date does not tell the song year)
+        if (base.isEmpty()) {
+            eras.forEach { out.add(Source("tamil ${it.label} hits video songs")) }
+        } else {
+            base.forEach { b -> eras.forEach { e -> out.add(Source(words(b) + " " + e.label)) } }
+        }
+    }
+    if (years.isEmpty() && eras.isEmpty()) {
+        // no year chosen: latest songs of the last 2 years
+        val after = daysAgoIso(730)
+        base.forEach { out.add(Source(words(it), after = after, maxAgeDays = 730)) }
+    }
+    if (out.isEmpty()) {
+        val after = daysAgoIso(90)
+        out.add(Source("Tamil Songs 2027", after = after, maxAgeDays = 90))
+        out.add(Source("Latest Tamil Hits 2027", after = after, maxAgeDays = 90))
+    }
+    return out
+}
 
 private object ShortsRepo {
-    // ONLY these two searches are used. The songs come in random order.
-    private val sources = listOf(
-        Source("Tamil Songs 2027", recentDays = 90),
-        Source("Latest Tamil Hits 2027", recentDays = 90)
-    )
-    private val orders = listOf("relevance", "viewCount", "date")   // picked at random for every round
+    private val orders = listOf("relevance", "viewCount", "date")
 
     private var prefs: SharedPreferences? = null
     private val watched = LinkedHashSet<String>()
     private val queue = LinkedHashSet<String>()
+    private val metas = HashMap<String, SongMeta>()
+    private var tags: Set<String> = emptySet()
+    private var sources: List<Source> = emptyList()
+    private var generation = 0
 
     private val fetchLock = Mutex()
-    private var sourceIndex = sources.indices.random()
+    private var sourceIndex = 0
     private var order = orders.random()
     private var pageToken = ""
 
@@ -566,24 +1166,77 @@ private object ShortsRepo {
         if (prefs != null) return
         val p = context.applicationContext.getSharedPreferences("tamil_songs_cache", Context.MODE_PRIVATE)
         prefs = p
+        tags = split(p.getString("tags", "")).toSet()
         watched.addAll(split(p.getString("watched", "")))
         if (p.getInt("filter_version", 0) < FILTER_VERSION) {
-            // Old saved list came from an older, weaker filter: throw it away once.
-            p.edit().remove("queue").putInt("filter_version", FILTER_VERSION).apply()
+            // Saved list came from older rules: throw it away once.
+            p.edit().remove("queue").remove("meta").putInt("filter_version", FILTER_VERSION).apply()
         } else {
             queue.addAll(split(p.getString("queue", "")))
+            loadMetas(p.getString("meta", ""))
         }
+        rebuildSources()
     }
 
     private fun split(s: String?): List<String> = s.orEmpty().split(',').filter { it.isNotEmpty() }
 
+    private fun rebuildSources() {
+        sources = buildSources(tags.mapNotNull { TAGS_BY_KEY[it] }).shuffled()
+        sourceIndex = 0
+        pageToken = ""
+        order = orders.random()
+    }
+
+    private fun loadMetas(text: String?) {
+        if (text.isNullOrEmpty()) return
+        try {
+            val arr = JSONArray(text)
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("id")
+                if (id.isNotEmpty()) {
+                    metas[id] = SongMeta(id, o.optString("t"), o.optString("c"), o.optString("i"))
+                }
+            }
+        } catch (e: Exception) {
+            android.util.Log.e("ShortsRepo", "meta load failed", e)
+        }
+    }
+
     private fun save() {
+        val arr = JSONArray()
+        for (id in queue) {
+            val m = metas[id] ?: continue
+            arr.put(JSONObject().put("id", m.id).put("t", m.title).put("c", m.channel).put("i", m.thumb))
+        }
         prefs?.edit()
+            ?.putString("tags", tags.joinToString(","))
             ?.putString("queue", queue.joinToString(","))
             ?.putString("watched", watched.joinToString(","))
+            ?.putString("meta", arr.toString())
             ?.apply()
     }
 
+    @Synchronized
+    fun savedTags(context: Context): Set<String> {
+        ensure(context)
+        return tags
+    }
+
+    /** Saves what the user picked. New picks = new recommendations, so the old saved list is cleared. */
+    @Synchronized
+    fun saveTags(context: Context, newTags: Set<String>) {
+        ensure(context)
+        if (newTags == tags) return
+        tags = newTags
+        queue.clear()
+        metas.clear()
+        generation++
+        rebuildSources()
+        save()
+    }
+
+    /** Saved, not-yet-watched songs, in random order. */
     @Synchronized
     fun startIds(context: Context): List<String> {
         ensure(context)
@@ -593,6 +1246,7 @@ private object ShortsRepo {
     @Synchronized
     fun markWatched(id: String) {
         queue.remove(id)
+        metas.remove(id)
         watched.remove(id)
         watched.add(id)
         while (watched.size > 600) watched.remove(watched.first())
@@ -600,10 +1254,17 @@ private object ShortsRepo {
     }
 
     @Synchronized
-    private fun addToQueue(ids: List<String>): List<String> {
-        val fresh = ids.distinct().filter { it !in watched && it !in queue }
-        queue.addAll(fresh)
-        while (queue.size > 300) queue.remove(queue.first())
+    private fun addToQueue(items: List<SongMeta>): List<SongMeta> {
+        val fresh = items.distinctBy { it.id }.filter { it.id !in watched && it.id !in queue }
+        for (m in fresh) {
+            queue.add(m.id)
+            metas[m.id] = m
+        }
+        while (queue.size > 300) {
+            val first = queue.first()
+            queue.remove(first)
+            metas.remove(first)
+        }
         save()
         return fresh
     }
@@ -614,15 +1275,38 @@ private object ShortsRepo {
         order = orders.random()
     }
 
-    /** New videos not seen before. null = network/API error. Empty = nothing suitable found right now. */
+    @Synchronized
+    private fun unwatchedCount(context: Context): Int {
+        ensure(context)
+        return queue.count { it !in watched && metas.containsKey(it) }
+    }
+
+    @Synchronized
+    private fun currentMetas(maxCount: Int): List<SongMeta> =
+        queue.filter { it !in watched }.mapNotNull { metas[it] }.take(maxCount)
+
+    /** Songs for the "Made for you" screen: loads more from YouTube if fewer than [minCount] are saved. */
+    suspend fun recommendations(context: Context, minCount: Int, maxCount: Int): List<SongMeta> {
+        var tries = 0
+        while (tries < 3 && unwatchedCount(context) < minCount) {
+            if (nextBatch(context) == null) break   // network problem
+            tries++
+        }
+        return currentMetas(maxCount)
+    }
+
+    /** New song ids not seen before. null = network/API error. Empty = nothing suitable found right now. */
     suspend fun nextBatch(context: Context): List<String>? = fetchLock.withLock {
         withContext(Dispatchers.IO) { fetchNext(context) }
     }
 
     private fun fetchNext(context: Context): List<String>? {
         ensure(context)
+        val gen = synchronized(this) { generation }
+        val list = synchronized(this) { sources }
+        if (list.isEmpty()) return emptyList()
         for (attempt in 0 until 3) {
-            val source = sources[sourceIndex % sources.size]
+            val source = list[sourceIndex % list.size]
             val page = fetchSearch(source, order, pageToken)
             if (page == null) {
                 nextSource()
@@ -631,19 +1315,20 @@ private object ShortsRepo {
             pageToken = page.nextToken
             if (pageToken.isEmpty()) nextSource()
 
-            // Check every video again (Music, Tamil, song length, not lyric / audio ...).
-            // If the check cannot run, still play the search result so videos never stop.
-            val good = filterMusicVideos(page.ids) ?: page.ids
-            val fresh = addToQueue(good.shuffled())      // random order
-            if (fresh.isNotEmpty()) return fresh
+            // Check every video again. If the check cannot run, still use the search result,
+            // so videos never stop.
+            val good = filterMusicVideos(page.items, source.maxAgeDays) ?: page.items
+            if (gen != synchronized(this) { generation }) return emptyList()  // picks changed meanwhile
+            val fresh = addToQueue(good.shuffled())                           // random order
+            if (fresh.isNotEmpty()) return fresh.map { it.id }
         }
         return emptyList()
     }
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Network
-// ─────────────────────────────────────────────────────────────────────────────
+// =====================================================================================
+//  NETWORK
+// =====================================================================================
 private fun httpGet(urlString: String): String? {
     var connection: HttpURLConnection? = null
     return try {
@@ -667,54 +1352,80 @@ private fun httpGet(urlString: String): String? {
     }
 }
 
-private fun daysAgoIso(days: Int): String {
+private fun isoFormat(): SimpleDateFormat {
     val format = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US)
     format.timeZone = TimeZone.getTimeZone("UTC")
-    return format.format(Date(System.currentTimeMillis() - days * 86_400_000L))
+    return format
+}
+
+private fun daysAgoIso(days: Int): String =
+    isoFormat().format(Date(System.currentTimeMillis() - days * 86_400_000L))
+
+private fun yearStartIso(year: Int): String = "$year-01-01T00:00:00Z"
+
+private fun cleanTitle(raw: String): String =
+    HtmlCompat.fromHtml(raw, HtmlCompat.FROM_HTML_MODE_LEGACY).toString().trim()
+
+/** "Kaavaalaa - Video Song | Jailer | Anirudh" -> "Kaavaalaa" (short name for the playlist screen). */
+private fun shortTitle(raw: String): String {
+    val first = raw.substringBefore("|").trim()
+    val noSuffix = first.replace(
+        Regex("(?i)\\s*[-–:(\\[]*\\s*(official\\s+)?(full\\s+)?(music\\s+)?video(\\s+song)?[)\\]]*\\s*$"),
+        ""
+    ).trim()
+    return noSuffix.ifEmpty { first.ifEmpty { raw } }
 }
 
 private fun fetchSearch(source: Source, order: String, pageToken: String): ApiPage? {
     val q = URLEncoder.encode(source.query + EXCLUDE, "UTF-8")
     val token = if (pageToken.isNotEmpty()) "&pageToken=" + URLEncoder.encode(pageToken, "UTF-8") else ""
-    val recent = if (source.recentDays > 0) {
-        "&publishedAfter=" + URLEncoder.encode(daysAgoIso(source.recentDays), "UTF-8")
-    } else ""
+    val after = if (source.after != null) "&publishedAfter=" + URLEncoder.encode(source.after, "UTF-8") else ""
+    val before = if (source.before != null) "&publishedBefore=" + URLEncoder.encode(source.before, "UTF-8") else ""
     val body = httpGet(
         "https://www.googleapis.com/youtube/v3/search" +
             "?part=snippet&q=$q&type=video&videoCategoryId=10" +      // category 10 = Music
             "&videoEmbeddable=true&videoSyndicated=true&order=$order" +
-            "&maxResults=50&relevanceLanguage=ta$recent$token&key=$API_KEY"
+            "&maxResults=50&relevanceLanguage=ta$after$before$token&key=$API_KEY"
     ) ?: return null
     val json = runCatching { JSONObject(body) }.getOrNull() ?: return null
-    val items = json.optJSONArray("items") ?: return null
-    val ids = ArrayList<String>()
-    for (i in 0 until items.length()) {
-        val id = items.optJSONObject(i)?.optJSONObject("id")?.optString("videoId").orEmpty()
-        if (id.isNotEmpty()) ids.add(id)
+    val arr = json.optJSONArray("items") ?: return null
+    val items = ArrayList<SongMeta>()
+    for (i in 0 until arr.length()) {
+        val item = arr.optJSONObject(i) ?: continue
+        val id = item.optJSONObject("id")?.optString("videoId").orEmpty()
+        if (id.isEmpty()) continue
+        val snippet = item.optJSONObject("snippet")
+        items.add(
+            SongMeta(
+                id = id,
+                title = cleanTitle(snippet?.optString("title").orEmpty()),
+                channel = snippet?.optString("channelTitle").orEmpty(),
+                thumb = "https://i.ytimg.com/vi/$id/hqdefault.jpg"
+            )
+        )
     }
-    return ApiPage(ids, json.optString("nextPageToken", ""))
+    return ApiPage(items, json.optString("nextPageToken", ""))
 }
 
 private const val VIDEO_FIELDS =
-    "items(id,snippet(title,channelTitle,categoryId,publishedAt,defaultLanguage,defaultAudioLanguage,liveBroadcastContent,tags)," +
+    "items(id,snippet(title,channelTitle,categoryId,publishedAt,defaultLanguage,defaultAudioLanguage," +
+        "liveBroadcastContent,tags,thumbnails(medium(url),high(url),maxres(url)))," +
         "contentDetails(duration),status(embeddable,privacyStatus),statistics(viewCount))"
 
 /** videos.list with a small response. If YouTube rejects the "fields" part, it asks again without it. */
-private fun getVideos(params: String, withNext: Boolean): String? {
+private fun getVideos(params: String): String? {
     val base = "https://www.googleapis.com/youtube/v3/videos?part=snippet,contentDetails,status,statistics$params&key=$API_KEY"
-    val fields = if (withNext) "nextPageToken,$VIDEO_FIELDS" else VIDEO_FIELDS
-    return httpGet(base + "&fields=" + URLEncoder.encode(fields, "UTF-8")) ?: httpGet(base)
+    return httpGet(base + "&fields=" + URLEncoder.encode(VIDEO_FIELDS, "UTF-8")) ?: httpGet(base)
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Music-video check (every video is looked up again before it can play):
+// =====================================================================================
+//  MUSIC-VIDEO CHECK (every video is looked up again before it can play):
 //   - YouTube category is Music, public, embeddable, not a live stream
-//   - uploaded in the last MAX_AGE_DAYS days, and at least MIN_VIEWS views
+//   - not older than the search allows, and at least MIN_VIEWS views
 //   - normal song length (MIN_SECONDS..MAX_SECONDS)
 //   - title is not lyric / audio / jukebox / teaser / trailer / reaction / cover / remix / live etc.
-//   - Tamil: kept unless it is clearly another language (Tamil audio language, Tamil letters,
-//           or "tamil"/"kollywood" in title, tags or channel count as a clear Tamil sign).
-// ─────────────────────────────────────────────────────────────────────────────
+//   - Tamil: kept unless it is clearly another language
+// =====================================================================================
 private val BLOCKED_TITLE = Regex(
     "\\b(lyric|lyrics|lyrical|jukebox|reaction|cover|remix|mashup|karaoke|instrumental|status|shorts|reels|" +
         "teaser|trailer|promo|glimpse|making|behind the scenes|bts|audio|live|concert|unplugged|interview|" +
@@ -722,23 +1433,34 @@ private val BLOCKED_TITLE = Regex(
 )
 private val OTHER_LANGUAGE = Regex("\\b(telugu|hindi|malayalam|kannada|bengali|punjabi|marathi|bhojpuri|korean|spanish)\\b")
 
-private fun filterMusicVideos(ids: List<String>): List<String>? {
-    if (ids.isEmpty()) return emptyList()
-    val body = getVideos("&id=" + ids.take(50).joinToString(","), false) ?: return null
-    val items = runCatching { JSONObject(body).optJSONArray("items") }.getOrNull() ?: return null
-    return filterItems(items, strictTamil = false)
-}
-
-private fun filterItems(items: JSONArray, strictTamil: Boolean): List<String> {
-    val out = ArrayList<String>()
-    for (i in 0 until items.length()) {
-        val item = items.optJSONObject(i) ?: continue
-        if (isTamilMusicVideo(item, strictTamil)) out.add(item.optString("id"))
+private fun filterMusicVideos(items: List<SongMeta>, maxAgeDays: Int): List<SongMeta>? {
+    if (items.isEmpty()) return emptyList()
+    val body = getVideos("&id=" + items.take(50).joinToString(",") { it.id }) ?: return null
+    val arr = runCatching { JSONObject(body).optJSONArray("items") }.getOrNull() ?: return null
+    val out = ArrayList<SongMeta>()
+    for (i in 0 until arr.length()) {
+        val item = arr.optJSONObject(i) ?: continue
+        if (isTamilMusicVideo(item, maxAgeDays)) out.add(metaFromVideo(item))
     }
     return out
 }
 
-private fun isTamilMusicVideo(item: JSONObject, strictTamil: Boolean): Boolean {
+private fun metaFromVideo(item: JSONObject): SongMeta {
+    val id = item.optString("id")
+    val snippet = item.optJSONObject("snippet")
+    val thumbs = snippet?.optJSONObject("thumbnails")
+    val thumb = listOf("maxres", "high", "medium").firstNotNullOfOrNull { size ->
+        thumbs?.optJSONObject(size)?.optString("url")?.takeIf { it.isNotEmpty() }
+    } ?: "https://i.ytimg.com/vi/$id/hqdefault.jpg"
+    return SongMeta(
+        id = id,
+        title = cleanTitle(snippet?.optString("title").orEmpty()),
+        channel = snippet?.optString("channelTitle").orEmpty(),
+        thumb = thumb
+    )
+}
+
+private fun isTamilMusicVideo(item: JSONObject, maxAgeDays: Int): Boolean {
     val status = item.optJSONObject("status")
     if (status != null) {
         if (!status.optBoolean("embeddable", true)) return false
@@ -754,11 +1476,12 @@ private fun isTamilMusicVideo(item: JSONObject, strictTamil: Boolean): Boolean {
     val seconds = parseIsoDuration(duration)
     if (seconds < MIN_SECONDS || seconds > MAX_SECONDS) return false
 
-    // Latest only: reject old songs, even if they are trending again today.
-    val age = ageInDays(snippet.optString("publishedAt"))
-    if (age != null && age > MAX_AGE_DAYS) return false
+    if (maxAgeDays > 0) {
+        val age = ageInDays(snippet.optString("publishedAt"))
+        if (age != null && age > maxAgeDays) return false
+    }
 
-    // Trending only: reject videos almost nobody has watched. (Hidden view counts are allowed.)
+    // Hidden view counts are allowed.
     val views = item.optJSONObject("statistics")?.optString("viewCount")?.toLongOrNull()
     if (views != null && views < MIN_VIEWS) return false
 
@@ -781,8 +1504,6 @@ private fun isTamilMusicVideo(item: JSONObject, strictTamil: Boolean): Boolean {
         "tamil" in title || "kollywood" in title ||
         "tamil" in channel ||
         "tamil" in tagText || "kollywood" in tagText
-
-    if (strictTamil && !tamilCue) return false
 
     if (!tamilCue) {
         // Tamil search result without a clear Tamil sign: drop it only if it clearly names another language.
