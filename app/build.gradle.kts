@@ -23,7 +23,7 @@ android {
         versionName = "1.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        
+
         // Removed x86/x86_64 to save ~25MB. APK will only work on real ARM devices.
         ndk {
             abiFilters.addAll(listOf("armeabi-v7a", "arm64-v8a"))
@@ -51,14 +51,14 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            
+
             // Further optimization
             ndk {
                 debugSymbolLevel = "none"
             }
         }
     }
-    
+
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
@@ -118,6 +118,11 @@ dependencies {
     implementation(libs.livekit.android)
     implementation(libs.billing.ktx)
     implementation(libs.zxing.core)
+
+    // Media3 ExoPlayer (Native player for Coverr 30s previews in Shorts.kt)
+    implementation("androidx.media3:media3-exoplayer:1.11.1")
+    implementation("androidx.media3:media3-ui:1.11.1")
+
     testImplementation(libs.junit)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
