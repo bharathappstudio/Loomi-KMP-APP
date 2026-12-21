@@ -6,6 +6,7 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
@@ -22,8 +23,6 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.DETECT_SCREEN_CAPTURE" />
     <uses-permission android:name="android.permission.HIGH_SAMPLING_RATE_SENSORS" />
-    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
-    <uses-feature android:name="android.hardware.camera" android:required="false" />
 
     <queries>
         <package android:name="com.google.android.apps.nitas" />
@@ -45,7 +44,6 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.Loomi">
-
         <activity
             android:name=".CallActivity"
             android:exported="false"
@@ -68,8 +66,8 @@
         <activity
             android:name=".LoginActivity"
             android:exported="false"
-            android:theme="@style/Theme.Loomi"
-            android:label="@string/app_name" />
+            android:label="@string/app_name"
+            android:theme="@style/Theme.Loomi" />
         <activity
             android:name=".Setting"
             android:exported="false"
@@ -86,12 +84,6 @@
             android:name=".EchoActivity"
             android:exported="false"
             android:theme="@style/Theme.Loomi" />
-        <activity
-            android:name=".lull.LullActivity"
-            android:exported="false"
-            android:theme="@style/Theme.Loomi"
-            android:screenOrientation="portrait"
-            android:configChanges="uiMode|orientation|screenSize" />
 
         <meta-data
             android:name="com.google.android.gms.wallet.api.enabled"
