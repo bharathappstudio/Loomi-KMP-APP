@@ -16,6 +16,12 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -41,9 +47,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -58,8 +69,11 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import coil.compose.AsyncImage
+import coil.imageLoader
+import coil.request.ImageRequest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -93,12 +107,25 @@ private const val MAX_SECONDS = 720
 private const val MIN_VIEWS = 10_000L
 
 // Raise this number whenever the rules change: the saved list on the phone is then cleared once.
-private const val FILTER_VERSION = 6
+private const val FILTER_VERSION = 7
 
 private val InkColor = Color(0xFF0B0B0F)
 private val MutedColor = Color(0xFF6E6E7A)
 private val ChipColor = Color(0xFFF1F1F4)
 private val SkeletonColor = Color(0xFFEDEDF0)
+
+// ---- picture addresses (all from YouTube, no key needed) ----
+// hqdefault = small + fast (about 25 KB). hq720 = sharp, used on top of it for the big picture.
+private fun thumbUrl(id: String) = "https://i.ytimg.com/vi/$id/hqdefault.jpg"
+private fun sharpUrl(id: String) = "https://i.ytimg.com/vi/$id/hq720.jpg"
+
+/** Starts loading pictures into the phone's image cache, so they show at once later. */
+private fun prefetchImages(context: Context, urls: List<String>) {
+    val loader = context.imageLoader
+    for (url in urls) {
+        loader.enqueue(ImageRequest.Builder(context).data(url).build())
+    }
+}
 
 // Call once in MainActivity.onCreate: prefetchShorts(applicationContext)
 fun prefetchShorts(context: Context) {
@@ -106,7 +133,10 @@ fun prefetchShorts(context: Context) {
     Handler(Looper.getMainLooper()).post { runCatching { WebView(app).destroy() } }
     CoroutineScope(Dispatchers.IO).launch {
         runCatching {
-            if (ShortsRepo.savedTags(app).isNotEmpty()) ShortsRepo.nextBatch(app)
+            if (ShortsRepo.savedTags(app).isNotEmpty()) {
+                if (ShortsRepo.currentSongs(app, 12).size < 12) ShortsRepo.nextBatch(app)
+                prefetchImages(app, ShortsRepo.currentSongs(app, 12).map { thumbUrl(it.id) })
+            }
         }
     }
 }
@@ -253,18 +283,42 @@ private fun TagChip(label: String, selected: Boolean, onClick: () -> Unit) {
         targetValue = if (selected) Color.White else Color(0xFF1B1B22),
         animationSpec = tween(160)
     )
-    Box(
+    Row(
         modifier = Modifier
+            .animateContentSize()
             .clip(RoundedCornerShape(22.dp))
             .background(background)
             .clickable { onClick() }
-            .padding(horizontal = 16.dp, vertical = 11.dp)
+            .padding(horizontal = 16.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
+        if (selected) {
+            CheckIcon(color = Color.White)
+            Spacer(Modifier.width(6.dp))
+        }
         Text(
             text = label,
             color = textColor,
             fontSize = 14.sp,
             fontWeight = FontWeight.Medium
+        )
+    }
+}
+
+@Composable
+private fun CheckIcon(color: Color) {
+    Canvas(modifier = Modifier.size(14.dp)) {
+        val w = this.size.width
+        val h = this.size.height
+        val path = Path().apply {
+            moveTo(w * 0.14f, h * 0.54f)
+            lineTo(w * 0.40f, h * 0.78f)
+            lineTo(w * 0.86f, h * 0.24f)
+        }
+        drawPath(
+            path = path,
+            color = color,
+            style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
         )
     }
 }
@@ -319,7 +373,28 @@ private fun PlayTriangle(color: Color, size: Dp) {
 }
 
 // =====================================================================================
+//  PICTURES : loaded through the phone's image cache, fade in softly
+// =====================================================================================
+@Composable
+private fun ThumbImage(url: String, modifier: Modifier = Modifier, fade: Boolean = true) {
+    val context = LocalContext.current
+    val request = remember(url, fade) {
+        ImageRequest.Builder(context)
+            .data(url)
+            .crossfade(if (fade) 160 else 0)
+            .build()
+    }
+    AsyncImage(
+        model = request,
+        contentDescription = null,
+        contentScale = ContentScale.Crop,
+        modifier = modifier
+    )
+}
+
+// =====================================================================================
 //  2) PLAYLIST : "Made for you", big pictures + song names, "Play" button at the bottom
+//  Songs saved on the phone show at once. New ones are added as soon as they arrive.
 // =====================================================================================
 @Composable
 private fun PlaylistScreen(
@@ -338,7 +413,12 @@ private fun PlaylistScreen(
     BackHandler { onBack() }
     LaunchedEffect(reload) {
         songs = null
-        songs = ShortsRepo.recommendations(appContext, minCount = 12, maxCount = 30)
+        val saved = ShortsRepo.currentSongs(appContext, 30)
+        if (saved.isNotEmpty()) songs = saved                 // instant: already on the phone
+        ShortsRepo.fillUp(appContext, minCount = 12) {        // more songs: shown as soon as they arrive
+            songs = ShortsRepo.currentSongs(appContext, 30)
+        }
+        if (songs == null) songs = emptyList()
     }
 
     val list = songs
@@ -429,11 +509,11 @@ private fun PlaylistScreen(
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                     verticalArrangement = Arrangement.spacedBy(20.dp)
                 ) {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        SongTile(song = list.first(), big = true, onClick = { onPlay(list.first().id) })
+                    item(key = "hero_" + list.first().id, span = { GridItemSpan(maxLineSpan) }) {
+                        HeroTile(song = list.first(), onClick = { onPlay(list.first().id) })
                     }
                     items(list.drop(1), key = { it.id }) { song ->
-                        SongTile(song = song, big = false, onClick = { onPlay(song.id) })
+                        SmallTile(song = song, onClick = { onPlay(song.id) })
                     }
                 }
             }
@@ -463,39 +543,91 @@ private fun PlaylistScreen(
     }
 }
 
+/** First song: big picture with the name on top of it. */
 @Composable
-private fun SongTile(song: SongMeta, big: Boolean, onClick: () -> Unit) {
+private fun HeroTile(song: SongMeta, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .aspectRatio(16f / 9f)
+            .clip(RoundedCornerShape(24.dp))
+            .background(SkeletonColor)
+            .clickable { onClick() }
+    ) {
+        ThumbImage(url = thumbUrl(song.id), modifier = Modifier.fillMaxSize())      // fast one first
+        ThumbImage(url = sharpUrl(song.id), modifier = Modifier.fillMaxSize())      // sharp one fades in over it
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(120.dp)
+                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f))))
+        )
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(start = 16.dp, end = 64.dp, bottom = 14.dp)
+        ) {
+            Text(
+                text = shortTitle(song.title),
+                color = Color.White,
+                fontSize = 19.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (song.channel.isNotEmpty()) {
+                Text(
+                    text = song.channel,
+                    color = Color.White.copy(alpha = 0.78f),
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(14.dp)
+                .size(42.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.94f)),
+            contentAlignment = Alignment.Center
+        ) {
+            PlayTriangle(color = InkColor, size = 16.dp)
+        }
+    }
+}
+
+@Composable
+private fun SmallTile(song: SongMeta, onClick: () -> Unit) {
     Column(modifier = Modifier.fillMaxWidth().clickable { onClick() }) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(if (big) 22.dp else 16.dp))
+                .clip(RoundedCornerShape(16.dp))
                 .background(SkeletonColor)
         ) {
-            AsyncImage(
-                model = song.thumb,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
+            ThumbImage(url = thumbUrl(song.id), modifier = Modifier.fillMaxSize())
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(10.dp)
-                    .size(if (big) 42.dp else 32.dp)
+                    .padding(8.dp)
+                    .size(30.dp)
                     .clip(CircleShape)
                     .background(Color.White.copy(alpha = 0.92f)),
                 contentAlignment = Alignment.Center
             ) {
-                PlayTriangle(color = InkColor, size = if (big) 16.dp else 12.dp)
+                PlayTriangle(color = InkColor, size = 12.dp)
             }
         }
         Spacer(Modifier.height(8.dp))
         Text(
             text = shortTitle(song.title),
             color = InkColor,
-            fontSize = if (big) 18.sp else 14.sp,
+            fontSize = 14.sp,
             fontWeight = FontWeight.Bold,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis
@@ -518,7 +650,7 @@ private fun SkeletonGrid() {
         modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
-        SkeletonBox(Modifier.fillMaxWidth().aspectRatio(16f / 9f), 22.dp)
+        SkeletonBox(Modifier.fillMaxWidth().aspectRatio(16f / 9f), 24.dp)
         repeat(2) {
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 repeat(2) {
@@ -533,13 +665,31 @@ private fun SkeletonGrid() {
     }
 }
 
+/** Grey block with a light shine that moves across it. */
 @Composable
 private fun SkeletonBox(modifier: Modifier, corner: Dp) {
-    Box(modifier = modifier.clip(RoundedCornerShape(corner)).background(SkeletonColor))
+    val transition = rememberInfiniteTransition()
+    val shine by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1100, easing = LinearEasing))
+    )
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(corner))
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(SkeletonColor, Color(0xFFF8F8FA), SkeletonColor),
+                    start = Offset(-500f + 1900f * shine, 0f),
+                    end = Offset(1900f * shine, 0f)
+                )
+            )
+    )
 }
 
 // =====================================================================================
-//  3) PLAYER : full screen video only
+//  3) PLAYER : full screen video only.
+//  While the video page starts up, the picture of the first song is shown at once (no black screen).
 // =====================================================================================
 @SuppressLint("SetJavaScriptEnabled")
 @Suppress("DEPRECATION")
@@ -549,8 +699,25 @@ private fun ShortsPlayer(startId: String?, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
 
+    // Songs for this user. The song picked in the playlist goes first.
+    val initialIds = remember {
+        val saved = ShortsRepo.startIds(appContext)
+        if (startId == null) saved else listOf(startId) + saved.filter { it != startId }
+    }
+    var posterVisible by remember { mutableStateOf(initialIds.isNotEmpty()) }
+    val posterAlpha by animateFloatAsState(
+        targetValue = if (posterVisible) 1f else 0f,
+        animationSpec = tween(240)
+    )
+
     BackHandler { onBack() }
     ImmersiveMode()
+
+    // safety: the picture never stays longer than 7 seconds
+    LaunchedEffect(Unit) {
+        delay(7000)
+        posterVisible = false
+    }
 
     DisposableEffect(webViewRef) {
         onDispose {
@@ -587,7 +754,8 @@ private fun ShortsPlayer(startId: String?, onBack: () -> Unit) {
                                     }
                                 }
                             },
-                            onWatched = { id -> ShortsRepo.markWatched(id) }
+                            onWatched = { id -> ShortsRepo.markWatched(id) },
+                            onFirstFrame = { scope.launch { posterVisible = false } }
                         ),
                         "Android"
                     )
@@ -613,12 +781,9 @@ private fun ShortsPlayer(startId: String?, onBack: () -> Unit) {
                     setLayerType(View.LAYER_TYPE_HARDWARE, null)
                     setBackgroundColor(android.graphics.Color.BLACK)
 
-                    // Saved songs for this user. The song picked in the playlist goes first.
-                    val saved = ShortsRepo.startIds(appContext)
-                    val startIds = if (startId == null) saved else listOf(startId) + saved.filter { it != startId }
                     loadDataWithBaseURL(
                         SHORTS_DOMAIN,
-                        shortsHtml(startIds),
+                        shortsHtml(initialIds),
                         "text/html",
                         "utf-8",
                         null
@@ -632,18 +797,42 @@ private fun ShortsPlayer(startId: String?, onBack: () -> Unit) {
                 it.destroy()
             }
         )
+
+        // picture of the first song, same size and place as the video: shown at once, fades away
+        // when the first video frame is playing
+        if (posterAlpha > 0.01f && initialIds.isNotEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = posterAlpha }
+                    .background(Color.Black)
+            ) {
+                ThumbImage(
+                    url = thumbUrl(initialIds.first()),
+                    fade = false,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(16f / 9f)
+                        .align(Alignment.Center)
+                )
+            }
+        }
     }
 }
 
 private class ShortsBridge(
     private val onNeedMore: () -> Unit,
-    private val onWatched: (String) -> Unit
+    private val onWatched: (String) -> Unit,
+    private val onFirstFrame: () -> Unit
 ) {
     @JavascriptInterface
     fun needMore() = onNeedMore()
 
     @JavascriptInterface
     fun watched(id: String) = onWatched(id)
+
+    @JavascriptInterface
+    fun firstFrame() = onFirstFrame()
 }
 
 /** Hides the status bar + navigation bar while the video plays. */
@@ -684,6 +873,12 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     else -> null
 }
 
+/** <link rel="preload"> for the first pictures: the video page starts fetching them before its script runs. */
+private fun preloadLinks(ids: List<String>): String =
+    ids.take(3).joinToString("\n") { id ->
+        "<link rel=\"preload\" as=\"image\" href=\"https://i.ytimg.com/vi/$id/mqdefault.jpg\">"
+    }
+
 // =====================================================================================
 //  THE VIDEO PAGE (one WebView, 3 reused YouTube players, swipe handled in the page)
 // =====================================================================================
@@ -695,6 +890,7 @@ private fun shortsHtml(initialIds: List<String>): String = """
 <link rel="preconnect" href="https://www.youtube.com">
 <link rel="preconnect" href="https://i.ytimg.com">
 <link rel="preconnect" href="https://s.ytimg.com">
+${preloadLinks(initialIds)}
 <style>
 html, body {
   margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden;
@@ -735,6 +931,7 @@ var MIN_SEC = $MIN_SECONDS, MAX_SEC = $MAX_SECONDS;
 var list = ${JSONArray(initialIds)};
 var seen = {};
 for (var q = 0; q < list.length; q++) seen[list[q]] = 1;
+var firstSent = false;
 var cur = 0, pos = 0, anim = null, asking = false, lastWatched = '', watchdog = null, stuck = null, retryMs = 3000;
 var slots = [];
 var PV = {
@@ -784,8 +981,8 @@ function assign(k) {
   s.preloaded = false;
   s.el.classList.remove('show');      // never show the previous video's last frame
   s.el.style.display = 'block';
-  s.thumb.style.backgroundImage = 'none';
-  setThumb(s, s.vid);
+  s.thumb.style.backgroundImage = 'url(https://i.ytimg.com/vi/' + s.vid + '/mqdefault.jpg)';   // small + fast first
+  setThumb(s, s.vid);                                                                           // sharper one replaces it
   if (s.ready) load(s);
 }
 
@@ -812,6 +1009,7 @@ function onState(s, e) {
     if (s.idx === cur) {
       s.el.classList.add('show');
       try { s.player.unMute(); s.player.setVolume(100); } catch (x) {}
+      if (!firstSent) { firstSent = true; try { Android.firstFrame(); } catch (x) {} }
     } else {
       // Preloaded (next/previous): wait paused on the first frames. Restarts from 0 when it becomes current.
       try { s.player.mute(); s.player.pauseVideo(); } catch (x) {}
@@ -1021,56 +1219,85 @@ if (list.length) { goTo(0); } else { ask(); }
 // =====================================================================================
 //  WHAT THE USER CAN PICK  (add more names here any time)
 // =====================================================================================
-private class SongMeta(val id: String, val title: String, val channel: String, val thumb: String)
+private class SongMeta(val id: String, val title: String, val channel: String)
 
-/** kind: "mood" | "actor" | "artist" | "year" (one upload year) | "era" (decade, used as search words) */
-private class Tag(val key: String, val label: String, val kind: String, val year: Int = 0)
+/**
+ * kind: "mood" | "actor" | "artist" | "year" (upload year) | "era" (decade, used as search words)
+ * words: other spellings / nicknames that count as this pick.
+ * not:   text that must NOT count (example: "vijay antony" is not the actor Vijay).
+ */
+private class Tag(
+    val key: String,
+    val label: String,
+    val kind: String,
+    val year: Int = 0,
+    val words: List<String> = emptyList(),
+    val not: String = ""
+) {
+    private val matcher: Regex? by lazy {
+        if (kind == "year" || kind == "era") {
+            null
+        } else {
+            val list = (if (words.isEmpty()) listOf(label.lowercase()) else words).filter { it.isNotEmpty() }
+            Regex("(?<![a-z0-9])(" + list.joinToString("|") { Regex.escape(it) } + ")(?![a-z0-9])")
+        }
+    }
+    private val notRegex: Regex? by lazy { if (not.isEmpty()) null else Regex(not) }
+
+    /** True only if the text (title, channel, tags, description) really talks about this pick. */
+    fun matches(text: String): Boolean {
+        val m = matcher ?: return true
+        val cleaned = notRegex?.replace(text, " ") ?: text
+        return m.containsMatchIn(cleaned)
+    }
+}
 
 private val TAG_GROUPS: List<Pair<String, List<Tag>>> = listOf(
     "Moods & types" to listOf(
-        Tag("mood:romantic", "Romantic", "mood"),
-        Tag("mood:love", "Love", "mood"),
-        Tag("mood:hiphop", "Hip Hop", "mood"),
-        Tag("mood:melody", "Melody", "mood"),
-        Tag("mood:kuthu", "Kuthu", "mood"),
-        Tag("mood:gaana", "Gaana", "mood"),
-        Tag("mood:sad", "Sad", "mood"),
-        Tag("mood:mass", "Mass", "mood"),
-        Tag("mood:folk", "Folk", "mood"),
-        Tag("mood:party", "Party", "mood"),
-        Tag("mood:motivation", "Motivation", "mood")
+        Tag("mood:romantic", "Romantic", "mood", words = listOf("romantic", "romance", "love", "kadhal", "kaadhal", "kaathal", "kadhali")),
+        Tag("mood:love", "Love", "mood", words = listOf("love", "lover", "romantic", "kadhal", "kaadhal", "kaathal", "kadhali")),
+        Tag("mood:hiphop", "Hip Hop", "mood", words = listOf("hip hop", "hiphop", "hip-hop", "rap", "rapper")),
+        Tag("mood:melody", "Melody", "mood", words = listOf("melody", "melodious", "melodic", "melodies")),
+        Tag("mood:kuthu", "Kuthu", "mood", words = listOf("kuthu", "koothu", "gaana")),
+        Tag("mood:gaana", "Gaana", "mood", words = listOf("gaana", "gana", "kuthu")),
+        Tag("mood:sad", "Sad", "mood", words = listOf("sad", "soga", "sogam", "breakup", "heartbreak", "pain", "sorrow", "emotional")),
+        Tag("mood:mass", "Mass", "mood", words = listOf("mass", "massive", "swag")),
+        Tag("mood:folk", "Folk", "mood", words = listOf("folk", "naattupura", "nattupura", "gramiya", "village")),
+        Tag("mood:party", "Party", "mood", words = listOf("party", "club", "dance", "celebration", "kondattam")),
+        Tag("mood:motivation", "Motivation", "mood", words = listOf("motivation", "motivational", "inspirational", "inspiring", "success", "dream"))
     ),
     "Tamil actors" to listOf(
-        Tag("actor:vijay", "Vijay", "actor"),
-        Tag("actor:ajith", "Ajith Kumar", "actor"),
-        Tag("actor:rajini", "Rajinikanth", "actor"),
-        Tag("actor:kamal", "Kamal Haasan", "actor"),
-        Tag("actor:suriya", "Suriya", "actor"),
-        Tag("actor:dhanush", "Dhanush", "actor"),
-        Tag("actor:vikram", "Vikram", "actor"),
-        Tag("actor:simbu", "Simbu", "actor"),
-        Tag("actor:sk", "Sivakarthikeyan", "actor"),
-        Tag("actor:karthi", "Karthi", "actor"),
-        Tag("actor:vs", "Vijay Sethupathi", "actor"),
-        Tag("actor:ravi", "Jayam Ravi", "actor"),
-        Tag("actor:nayanthara", "Nayanthara", "actor"),
-        Tag("actor:trisha", "Trisha", "actor")
+        Tag("actor:vijay", "Vijay", "actor", words = listOf("vijay", "thalapathy"),
+            not = "vijay (sethupathi|antony|yesudas|prakash|tv|deverakonda|devarakonda|varma|kumar)"),
+        Tag("actor:ajith", "Ajith Kumar", "actor", words = listOf("ajith", "ajith kumar")),
+        Tag("actor:rajini", "Rajinikanth", "actor", words = listOf("rajinikanth", "rajini", "superstar rajini")),
+        Tag("actor:kamal", "Kamal Haasan", "actor", words = listOf("kamal haasan", "kamal hassan", "kamal")),
+        Tag("actor:suriya", "Suriya", "actor", words = listOf("suriya", "surya")),
+        Tag("actor:dhanush", "Dhanush", "actor", words = listOf("dhanush")),
+        Tag("actor:vikram", "Vikram", "actor", words = listOf("vikram", "chiyaan"), not = "vikram (vedha|batra|sarabhai)"),
+        Tag("actor:simbu", "Simbu", "actor", words = listOf("simbu", "silambarasan")),
+        Tag("actor:sk", "Sivakarthikeyan", "actor", words = listOf("sivakarthikeyan")),
+        Tag("actor:karthi", "Karthi", "actor", words = listOf("karthi")),
+        Tag("actor:vs", "Vijay Sethupathi", "actor", words = listOf("vijay sethupathi")),
+        Tag("actor:ravi", "Jayam Ravi", "actor", words = listOf("jayam ravi", "ravi mohan")),
+        Tag("actor:nayanthara", "Nayanthara", "actor", words = listOf("nayanthara")),
+        Tag("actor:trisha", "Trisha", "actor", words = listOf("trisha"))
     ),
     "Music artists" to listOf(
-        Tag("artist:anirudh", "Anirudh", "artist"),
-        Tag("artist:arr", "A. R. Rahman", "artist"),
-        Tag("artist:yuvan", "Yuvan Shankar Raja", "artist"),
-        Tag("artist:ilaiyaraaja", "Ilaiyaraaja", "artist"),
-        Tag("artist:harris", "Harris Jayaraj", "artist"),
-        Tag("artist:gvp", "G. V. Prakash", "artist"),
-        Tag("artist:imman", "D. Imman", "artist"),
-        Tag("artist:sid", "Sid Sriram", "artist"),
-        Tag("artist:santhosh", "Santhosh Narayanan", "artist"),
-        Tag("artist:hiphop", "Hiphop Tamizha", "artist"),
-        Tag("artist:sai", "Sai Abhyankkar", "artist"),
-        Tag("artist:antony", "Vijay Antony", "artist"),
-        Tag("artist:shreya", "Shreya Ghoshal", "artist"),
-        Tag("artist:chinmayi", "Chinmayi", "artist")
+        Tag("artist:anirudh", "Anirudh", "artist", words = listOf("anirudh")),
+        Tag("artist:arr", "A. R. Rahman", "artist", words = listOf("a. r. rahman", "a.r. rahman", "a r rahman", "ar rahman", "rahman")),
+        Tag("artist:yuvan", "Yuvan Shankar Raja", "artist", words = listOf("yuvan shankar raja", "yuvan")),
+        Tag("artist:ilaiyaraaja", "Ilaiyaraaja", "artist", words = listOf("ilaiyaraaja", "ilayaraja", "ilaiyaraja", "ilayaraaja", "isaignani")),
+        Tag("artist:harris", "Harris Jayaraj", "artist", words = listOf("harris jayaraj", "harris")),
+        Tag("artist:gvp", "G. V. Prakash", "artist", words = listOf("g. v. prakash", "g.v. prakash", "gv prakash", "g v prakash")),
+        Tag("artist:imman", "D. Imman", "artist", words = listOf("d. imman", "d imman", "imman")),
+        Tag("artist:sid", "Sid Sriram", "artist", words = listOf("sid sriram")),
+        Tag("artist:santhosh", "Santhosh Narayanan", "artist", words = listOf("santhosh narayanan")),
+        Tag("artist:hiphop", "Hiphop Tamizha", "artist", words = listOf("hiphop tamizha", "hip hop tamizha", "hiphop tamizhan")),
+        Tag("artist:sai", "Sai Abhyankkar", "artist", words = listOf("sai abhyankkar", "sai abhyankar")),
+        Tag("artist:antony", "Vijay Antony", "artist", words = listOf("vijay antony")),
+        Tag("artist:shreya", "Shreya Ghoshal", "artist", words = listOf("shreya ghoshal")),
+        Tag("artist:chinmayi", "Chinmayi", "artist", words = listOf("chinmayi"))
     ),
     "Years" to listOf(
         Tag("year:2026", "2026", "year", 2026),
@@ -1088,21 +1315,34 @@ private val TAGS_BY_KEY: Map<String, Tag> = TAG_GROUPS.flatMap { it.second }.ass
 
 // =====================================================================================
 //  RECOMMENDATION ENGINE
-//  The picks are turned into YouTube searches. Videos are then checked, shuffled and saved
-//  on the phone, so the next start is instant.
+//  Picks -> YouTube searches -> every video is checked again (really matches the pick,
+//  Music, Tamil, song length, views ...) -> shuffled -> saved on the phone.
+//  It never runs dry: when nothing new is found, songs are replayed.
 // =====================================================================================
 private const val EXCLUDE =
     " -lyric -lyrical -jukebox -reaction -status -cover -remix -karaoke -shorts -reels -hindi -telugu -malayalam -kannada"
 
-/** One search. after/before = upload date range. maxAgeDays > 0 = drop videos older than that. */
+private val ORDERS = listOf("relevance", "viewCount", "date")
+
+/**
+ * One search.
+ * after/before = upload date range, maxAgeDays > 0 = drop older videos,
+ * tag = the video must really talk about this pick, fromYear..toYear = upload year must be inside.
+ */
 private class Source(
     val query: String,
     val after: String? = null,
     val before: String? = null,
-    val maxAgeDays: Int = 0
+    val maxAgeDays: Int = 0,
+    val tag: Tag? = null,
+    val fromYear: Int = 0,
+    val toYear: Int = 0
 )
 
 private class ApiPage(val items: List<SongMeta>, val nextToken: String)
+
+/** Where a search stopped (next page) and how it is sorted. One per pick. */
+private class Cursor(var token: String = "", val order: String = ORDERS.random())
 
 private fun buildSources(selected: List<Tag>): List<Source> {
     val base = selected.filter { it.kind == "mood" || it.kind == "actor" || it.kind == "artist" }
@@ -1114,28 +1354,28 @@ private fun buildSources(selected: List<Tag>): List<Source> {
 
     val out = ArrayList<Source>()
 
-    if (years.isNotEmpty()) {
-        // chosen years: only videos uploaded in those years
-        val after = yearStartIso(years.first())
-        val before = yearStartIso(years.last() + 1)
+    // chosen years: only videos uploaded in exactly that year
+    for (y in years) {
         if (base.isEmpty()) {
-            years.forEach { y -> out.add(Source("tamil video songs $y", yearStartIso(y), yearStartIso(y + 1))) }
+            out.add(Source("tamil video songs $y", yearStartIso(y), yearStartIso(y + 1), fromYear = y, toYear = y))
         } else {
-            base.forEach { out.add(Source(words(it), after, before)) }
+            for (b in base) {
+                out.add(Source(words(b), yearStartIso(y), yearStartIso(y + 1), tag = b, fromYear = y, toYear = y))
+            }
         }
     }
+    // old decades: the decade is part of the search words (upload date does not tell the song year)
     if (eras.isNotEmpty()) {
-        // old decades: the decade is part of the search words (upload date does not tell the song year)
         if (base.isEmpty()) {
             eras.forEach { out.add(Source("tamil ${it.label} hits video songs")) }
         } else {
-            base.forEach { b -> eras.forEach { e -> out.add(Source(words(b) + " " + e.label)) } }
+            for (b in base) for (e in eras) out.add(Source(words(b) + " " + e.label, tag = b))
         }
     }
+    // no year chosen: latest songs of the last 2 years
     if (years.isEmpty() && eras.isEmpty()) {
-        // no year chosen: latest songs of the last 2 years
         val after = daysAgoIso(730)
-        base.forEach { out.add(Source(words(it), after = after, maxAgeDays = 730)) }
+        base.forEach { out.add(Source(words(it), after = after, maxAgeDays = 730, tag = it)) }
     }
     if (out.isEmpty()) {
         val after = daysAgoIso(90)
@@ -1146,20 +1386,17 @@ private fun buildSources(selected: List<Tag>): List<Source> {
 }
 
 private object ShortsRepo {
-    private val orders = listOf("relevance", "viewCount", "date")
-
     private var prefs: SharedPreferences? = null
-    private val watched = LinkedHashSet<String>()
-    private val queue = LinkedHashSet<String>()
-    private val metas = HashMap<String, SongMeta>()
+    private val watched = LinkedHashSet<String>()                 // already shown
+    private val queue = LinkedHashSet<String>()                   // saved, not shown yet
+    private val metas = LinkedHashMap<String, SongMeta>()         // names of all known songs (for replay + playlist screen)
     private var tags: Set<String> = emptySet()
     private var sources: List<Source> = emptyList()
     private var generation = 0
 
     private val fetchLock = Mutex()
     private var sourceIndex = 0
-    private var order = orders.random()
-    private var pageToken = ""
+    private val cursors = HashMap<Int, Cursor>()
 
     @Synchronized
     private fun ensure(context: Context) {
@@ -1183,8 +1420,7 @@ private object ShortsRepo {
     private fun rebuildSources() {
         sources = buildSources(tags.mapNotNull { TAGS_BY_KEY[it] }).shuffled()
         sourceIndex = 0
-        pageToken = ""
-        order = orders.random()
+        cursors.clear()
     }
 
     private fun loadMetas(text: String?) {
@@ -1194,27 +1430,26 @@ private object ShortsRepo {
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
                 val id = o.optString("id")
-                if (id.isNotEmpty()) {
-                    metas[id] = SongMeta(id, o.optString("t"), o.optString("c"), o.optString("i"))
-                }
+                if (id.isNotEmpty()) metas[id] = SongMeta(id, o.optString("t"), o.optString("c"))
             }
         } catch (e: Exception) {
             android.util.Log.e("ShortsRepo", "meta load failed", e)
         }
     }
 
-    private fun save() {
-        val arr = JSONArray()
-        for (id in queue) {
-            val m = metas[id] ?: continue
-            arr.put(JSONObject().put("id", m.id).put("t", m.title).put("c", m.channel).put("i", m.thumb))
+    private fun save(withMeta: Boolean = true) {
+        val edit = prefs?.edit() ?: return
+        edit.putString("tags", tags.joinToString(","))
+        edit.putString("queue", queue.joinToString(","))
+        edit.putString("watched", watched.joinToString(","))
+        if (withMeta) {
+            val arr = JSONArray()
+            for (m in metas.values) {
+                arr.put(JSONObject().put("id", m.id).put("t", m.title).put("c", m.channel))
+            }
+            edit.putString("meta", arr.toString())
         }
-        prefs?.edit()
-            ?.putString("tags", tags.joinToString(","))
-            ?.putString("queue", queue.joinToString(","))
-            ?.putString("watched", watched.joinToString(","))
-            ?.putString("meta", arr.toString())
-            ?.apply()
+        edit.apply()
     }
 
     @Synchronized
@@ -1223,7 +1458,7 @@ private object ShortsRepo {
         return tags
     }
 
-    /** Saves what the user picked. New picks = new recommendations, so the old saved list is cleared. */
+    /** Saves what the user picked. New picks = a fresh start, so the old saved songs are cleared. */
     @Synchronized
     fun saveTags(context: Context, newTags: Set<String>) {
         ensure(context)
@@ -1231,26 +1466,43 @@ private object ShortsRepo {
         tags = newTags
         queue.clear()
         metas.clear()
+        watched.clear()
         generation++
         rebuildSources()
         save()
     }
 
-    /** Saved, not-yet-watched songs, in random order. */
+    /** Songs for the video screen: saved songs not shown yet, in random order. If all were shown: replay. */
     @Synchronized
     fun startIds(context: Context): List<String> {
         ensure(context)
-        return queue.filter { it !in watched }.shuffled()
+        val fresh = queue.filter { it !in watched }
+        return if (fresh.isNotEmpty()) fresh.shuffled() else metas.keys.toList().shuffled()
     }
 
     @Synchronized
     fun markWatched(id: String) {
         queue.remove(id)
-        metas.remove(id)
         watched.remove(id)
         watched.add(id)
         while (watched.size > 600) watched.remove(watched.first())
-        save()
+        save(withMeta = false)
+    }
+
+    /** Songs for the playlist screen. Fresh songs first, padded with known songs, so it is never empty. */
+    @Synchronized
+    fun currentSongs(context: Context, maxCount: Int): List<SongMeta> {
+        ensure(context)
+        val fresh = queue.filter { it !in watched }.mapNotNull { metas[it] }
+        if (fresh.size >= maxCount) return fresh.take(maxCount)
+        val used = fresh.map { it.id }.toSet()
+        return (fresh + metas.values.filter { it.id !in used }).take(maxCount)
+    }
+
+    @Synchronized
+    private fun freshCount(context: Context): Int {
+        ensure(context)
+        return queue.count { it !in watched && metas.containsKey(it) }
     }
 
     @Synchronized
@@ -1260,42 +1512,27 @@ private object ShortsRepo {
             queue.add(m.id)
             metas[m.id] = m
         }
-        while (queue.size > 300) {
-            val first = queue.first()
-            queue.remove(first)
-            metas.remove(first)
-        }
+        while (queue.size > 300) queue.remove(queue.first())
+        while (metas.size > 500) metas.remove(metas.keys.first())
         save()
         return fresh
     }
 
-    private fun nextSource() {
-        sourceIndex++
-        pageToken = ""
-        order = orders.random()
-    }
-
     @Synchronized
-    private fun unwatchedCount(context: Context): Int {
-        ensure(context)
-        return queue.count { it !in watched && metas.containsKey(it) }
-    }
+    private fun replayIds(): List<String> = metas.keys.toList().shuffled().take(40)
 
-    @Synchronized
-    private fun currentMetas(maxCount: Int): List<SongMeta> =
-        queue.filter { it !in watched }.mapNotNull { metas[it] }.take(maxCount)
-
-    /** Songs for the "Made for you" screen: loads more from YouTube if fewer than [minCount] are saved. */
-    suspend fun recommendations(context: Context, minCount: Int, maxCount: Int): List<SongMeta> {
+    /** Loads more songs until there are at least [minCount] fresh ones. [onBatch] runs after each batch. */
+    suspend fun fillUp(context: Context, minCount: Int, onBatch: () -> Unit) {
         var tries = 0
-        while (tries < 3 && unwatchedCount(context) < minCount) {
-            if (nextBatch(context) == null) break   // network problem
+        while (tries < 3 && freshCount(context) < minCount) {
+            val got = nextBatch(context) ?: break      // null = network problem
             tries++
+            if (got.isNotEmpty()) onBatch()
         }
-        return currentMetas(maxCount)
     }
 
-    /** New song ids not seen before. null = network/API error. Empty = nothing suitable found right now. */
+    /** New song ids not seen before. Never "dry": if nothing new is found, known songs come back for replay.
+     *  null = network/API error. */
     suspend fun nextBatch(context: Context): List<String>? = fetchLock.withLock {
         withContext(Dispatchers.IO) { fetchNext(context) }
     }
@@ -1305,24 +1542,28 @@ private object ShortsRepo {
         val gen = synchronized(this) { generation }
         val list = synchronized(this) { sources }
         if (list.isEmpty()) return emptyList()
+
         for (attempt in 0 until 3) {
-            val source = list[sourceIndex % list.size]
-            val page = fetchSearch(source, order, pageToken)
+            // every page comes from the next pick, so the songs are mixed
+            val index = sourceIndex % list.size
+            sourceIndex++
+            val source = list[index]
+            val cursor = cursors.getOrPut(index) { Cursor() }
+
+            val page = fetchSearch(source, cursor.order, cursor.token)
             if (page == null) {
-                nextSource()
+                cursors.remove(index)
                 return null
             }
-            pageToken = page.nextToken
-            if (pageToken.isEmpty()) nextSource()
+            if (page.nextToken.isEmpty()) cursors.remove(index) else cursor.token = page.nextToken
 
-            // Check every video again. If the check cannot run, still use the search result,
-            // so videos never stop.
-            val good = filterMusicVideos(page.items, source.maxAgeDays) ?: page.items
-            if (gen != synchronized(this) { generation }) return emptyList()  // picks changed meanwhile
-            val fresh = addToQueue(good.shuffled())                           // random order
+            // Every video is checked again. If the check cannot run, nothing unchecked is let through.
+            val good = filterMusicVideos(page.items, source) ?: return null
+            if (gen != synchronized(this) { generation }) return emptyList()   // picks changed meanwhile
+            val fresh = addToQueue(good.shuffled())                            // random order
             if (fresh.isNotEmpty()) return fresh.map { it.id }
         }
-        return emptyList()
+        return replayIds()
     }
 }
 
@@ -1399,8 +1640,7 @@ private fun fetchSearch(source: Source, order: String, pageToken: String): ApiPa
             SongMeta(
                 id = id,
                 title = cleanTitle(snippet?.optString("title").orEmpty()),
-                channel = snippet?.optString("channelTitle").orEmpty(),
-                thumb = "https://i.ytimg.com/vi/$id/hqdefault.jpg"
+                channel = snippet?.optString("channelTitle").orEmpty()
             )
         )
     }
@@ -1409,7 +1649,7 @@ private fun fetchSearch(source: Source, order: String, pageToken: String): ApiPa
 
 private const val VIDEO_FIELDS =
     "items(id,snippet(title,channelTitle,categoryId,publishedAt,defaultLanguage,defaultAudioLanguage," +
-        "liveBroadcastContent,tags,thumbnails(medium(url),high(url),maxres(url)))," +
+        "liveBroadcastContent,tags,description)," +
         "contentDetails(duration),status(embeddable,privacyStatus),statistics(viewCount))"
 
 /** videos.list with a small response. If YouTube rejects the "fields" part, it asks again without it. */
@@ -1419,9 +1659,10 @@ private fun getVideos(params: String): String? {
 }
 
 // =====================================================================================
-//  MUSIC-VIDEO CHECK (every video is looked up again before it can play):
+//  VIDEO CHECK (every video is looked up again before it can play):
 //   - YouTube category is Music, public, embeddable, not a live stream
-//   - not older than the search allows, and at least MIN_VIEWS views
+//   - really about the pick (name / mood word found in title, channel, tags or description)
+//   - uploaded in the chosen year / not older than the search allows, and at least MIN_VIEWS views
 //   - normal song length (MIN_SECONDS..MAX_SECONDS)
 //   - title is not lyric / audio / jukebox / teaser / trailer / reaction / cover / remix / live etc.
 //   - Tamil: kept unless it is clearly another language
@@ -1433,34 +1674,28 @@ private val BLOCKED_TITLE = Regex(
 )
 private val OTHER_LANGUAGE = Regex("\\b(telugu|hindi|malayalam|kannada|bengali|punjabi|marathi|bhojpuri|korean|spanish)\\b")
 
-private fun filterMusicVideos(items: List<SongMeta>, maxAgeDays: Int): List<SongMeta>? {
+private fun filterMusicVideos(items: List<SongMeta>, source: Source): List<SongMeta>? {
     if (items.isEmpty()) return emptyList()
     val body = getVideos("&id=" + items.take(50).joinToString(",") { it.id }) ?: return null
     val arr = runCatching { JSONObject(body).optJSONArray("items") }.getOrNull() ?: return null
     val out = ArrayList<SongMeta>()
     for (i in 0 until arr.length()) {
         val item = arr.optJSONObject(i) ?: continue
-        if (isTamilMusicVideo(item, maxAgeDays)) out.add(metaFromVideo(item))
+        if (isGoodVideo(item, source)) {
+            val snippet = item.optJSONObject("snippet")
+            out.add(
+                SongMeta(
+                    id = item.optString("id"),
+                    title = cleanTitle(snippet?.optString("title").orEmpty()),
+                    channel = snippet?.optString("channelTitle").orEmpty()
+                )
+            )
+        }
     }
     return out
 }
 
-private fun metaFromVideo(item: JSONObject): SongMeta {
-    val id = item.optString("id")
-    val snippet = item.optJSONObject("snippet")
-    val thumbs = snippet?.optJSONObject("thumbnails")
-    val thumb = listOf("maxres", "high", "medium").firstNotNullOfOrNull { size ->
-        thumbs?.optJSONObject(size)?.optString("url")?.takeIf { it.isNotEmpty() }
-    } ?: "https://i.ytimg.com/vi/$id/hqdefault.jpg"
-    return SongMeta(
-        id = id,
-        title = cleanTitle(snippet?.optString("title").orEmpty()),
-        channel = snippet?.optString("channelTitle").orEmpty(),
-        thumb = thumb
-    )
-}
-
-private fun isTamilMusicVideo(item: JSONObject, maxAgeDays: Int): Boolean {
+private fun isGoodVideo(item: JSONObject, source: Source): Boolean {
     val status = item.optJSONObject("status")
     if (status != null) {
         if (!status.optBoolean("embeddable", true)) return false
@@ -1476,9 +1711,14 @@ private fun isTamilMusicVideo(item: JSONObject, maxAgeDays: Int): Boolean {
     val seconds = parseIsoDuration(duration)
     if (seconds < MIN_SECONDS || seconds > MAX_SECONDS) return false
 
-    if (maxAgeDays > 0) {
-        val age = ageInDays(snippet.optString("publishedAt"))
-        if (age != null && age > maxAgeDays) return false
+    val publishedAt = snippet.optString("publishedAt")
+    if (source.maxAgeDays > 0) {
+        val age = ageInDays(publishedAt)
+        if (age != null && age > source.maxAgeDays) return false
+    }
+    if (source.fromYear > 0) {
+        val year = publishedAt.take(4).toIntOrNull()
+        if (year != null && (year < source.fromYear || year > source.toYear)) return false
     }
 
     // Hidden view counts are allowed.
@@ -1492,6 +1732,13 @@ private fun isTamilMusicVideo(item: JSONObject, maxAgeDays: Int): Boolean {
     val audioLang = snippet.optString("defaultAudioLanguage").lowercase()
     val textLang = snippet.optString("defaultLanguage").lowercase()
     val tagText = snippet.optJSONArray("tags")?.toString().orEmpty().lowercase()
+
+    // The pick must be REALLY in the video (not only "close" in YouTube's search).
+    val tag = source.tag
+    if (tag != null) {
+        val text = title + " " + channel + " " + tagText + " " + snippet.optString("description").take(2500).lowercase()
+        if (!tag.matches(text)) return false
+    }
 
     // Marked as another language -> reject. (English / unknown labels are often wrong, so they are allowed.)
     val neutral = audioLang.isEmpty() || audioLang.startsWith("en") ||
