@@ -306,68 +306,40 @@ fun SettingUI(driveBackup: DriveBackupManager, onLogout: () -> Unit) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(110.dp)
                 .clip(RoundedCornerShape(20.dp))
                 .border(2.dp, if (isDark) Color.White.copy(0.1f) else Color.White, RoundedCornerShape(20.dp))
                 .background(if (isDark) Color(0xFF1B1F1C) else Color(0xFFE8F5E9))
-                .clickable {
-                    context.startActivity(
-                        Intent(Intent.ACTION_VIEW, Uri.parse("https://bharathappstudio.github.io/Amazon-Pay/"))
-                    )
-                }
         ) {
             val bubbleColor = if (isDark) Color.White.copy(0.05f) else Color(0xFFFFFFFF).copy(alpha = 0.75f)
-            Box(Modifier.size(22.dp).offset(30.dp + side1.dp, up1.dp).background(bubbleColor, CircleShape))
-            Box(Modifier.size(18.dp).offset(70.dp, up2.dp).background(bubbleColor, CircleShape))
-            Box(Modifier.size(14.dp).offset(120.dp + side2.dp, up1.dp + 30.dp).background(bubbleColor, CircleShape))
-            Box(Modifier.size(26.dp).offset(160.dp, up2.dp + 50.dp).background(bubbleColor, CircleShape))
-
-            Column(Modifier.fillMaxSize().padding(16.dp)) {
-                Text("Get the best of Loomi 🫐", fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurface)
-                Spacer(Modifier.height(4.dp))
-                Text("Higher limits, cloud storage, in Realtime Database Loomi built in E2E", fontSize = 13.sp, color = if (isDark) Color.White.copy(0.6f) else Color(0xCC4E4E4E))
+            // bubbles fill the card without changing its height
+            Box(Modifier.matchParentSize()) {
+                Box(Modifier.size(22.dp).offset(30.dp + side1.dp, up1.dp).background(bubbleColor, CircleShape))
+                Box(Modifier.size(18.dp).offset(70.dp, up2.dp).background(bubbleColor, CircleShape))
+                Box(Modifier.size(14.dp).offset(120.dp + side2.dp, up1.dp + 30.dp).background(bubbleColor, CircleShape))
+                Box(Modifier.size(26.dp).offset(160.dp, up2.dp + 50.dp).background(bubbleColor, CircleShape))
             }
-        }
 
-        Spacer(Modifier.height(24.dp))
-
-        DriveStorageCard(driveBackup)
-
-        Spacer(Modifier.height(24.dp))
-
-        var modernNavbarEnabled by remember { mutableStateOf(prefs.getBoolean("modern_navbar", true)) }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .clickable {
-                    modernNavbarEnabled = !modernNavbarEnabled
-                    prefs.edit().putBoolean("modern_navbar", modernNavbarEnabled).apply()
+            Column(Modifier.fillMaxWidth()) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse("https://bharathappstudio.github.io/Amazon-Pay/"))
+                            )
+                        }
+                        .padding(16.dp)
+                ) {
+                    Text("Get the best of Loomi 🫐", fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurface)
+                    Spacer(Modifier.height(4.dp))
+                    Text("Higher limits, cloud storage, in Realtime Database Loomi built in E2E", fontSize = 13.sp, color = if (isDark) Color.White.copy(0.6f) else Color(0xCC4E4E4E))
                 }
-                .padding(horizontal = 12.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text("Modern Navbar", fontSize = 16.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface)
-                Spacer(Modifier.height(2.dp))
-                Text(if (modernNavbarEnabled) "Glass Folder Nav Bar (Active)" else "Classic Nav Bar (Active)", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+                DriveStorageCard(driveBackup)
             }
-            Switch(
-                checked = modernNavbarEnabled,
-                onCheckedChange = {
-                    modernNavbarEnabled = it
-                    prefs.edit().putBoolean("modern_navbar", it).apply()
-                },
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = Color.White,
-                    checkedTrackColor = Color(0xFFC5E1A5),
-                    uncheckedThumbColor = Color(0xFFE8F5E9),
-                    uncheckedTrackColor = Color.LightGray.copy(alpha = 0.5f)
-                )
-            )
         }
 
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(16.dp))
         SettingRow("Permissions") { context.startActivity(Intent(context, PermissionsActivity::class.java)) }
         SettingRow("APP-Release") { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://gitlab.com/jarvisvbharath11/Loomi/-/blob/release-apk/app/release/app-release.apk?ref_type=heads"))) }
         SettingRow("Give feedback") { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://cal.com/ui-studio13"))) }
@@ -435,9 +407,7 @@ fun DriveStorageCard(driveBackup: DriveBackupManager) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .background(if (isDark) Color(0xFF1C1C1E) else Color(0xFFFBF7FC))
-            .padding(18.dp)
+            .padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
     ) {
         Text(
             "Your storage is shared across Google\nDrive, Gmail, and Photos",
