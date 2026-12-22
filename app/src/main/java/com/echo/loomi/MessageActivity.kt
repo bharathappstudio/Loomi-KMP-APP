@@ -186,10 +186,6 @@ class MessageActivity : ComponentActivity() {
             showSOSOverlay.value = true
         }
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        window.setFlags(
-            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
-        )
         enableEdgeToEdge()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -278,6 +274,11 @@ class MessageActivity : ComponentActivity() {
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
+                                    // phones older than Android 12 cannot blur: dim instead
+                                    .background(
+                                        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) Color.Black.copy(alpha = 0.6f)
+                                        else Color.Transparent
+                                    )
                                     .clickable { selectedImage.value = null },
                                 contentAlignment = Alignment.Center
                             ) {
@@ -3043,7 +3044,9 @@ private fun MsgThemeSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = Color.Transparent,
-        scrimColor = Color.Transparent,
+        // phones older than Android 12 cannot blur: light veil instead
+        scrimColor = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) Color.Black.copy(alpha = 0.16f)
+        else Color.Transparent,
         tonalElevation = 0.dp,
         dragHandle = {}
     ) {
