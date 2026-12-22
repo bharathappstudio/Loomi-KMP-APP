@@ -90,32 +90,12 @@ import android.os.Environment
 import java.io.File
 import java.util.concurrent.TimeUnit
 
-// ---- Added for Glass Folder nav ----
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
-import kotlin.math.abs
-import kotlin.math.asin
-import kotlin.math.cos
-import kotlin.math.sin
-import kotlin.math.sqrt
-import kotlin.math.roundToInt
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.layout.layout
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.util.lerp
 
 class MainActivity : ComponentActivity() {
 
@@ -158,7 +138,7 @@ class MainActivity : ComponentActivity() {
             LoomiTheme {
                 val prefs = remember { getSharedPreferences("echo_prefs", MODE_PRIVATE) }
                 LaunchedEffect(Unit) {
-                    globalUserBlur.value = prefs.getFloat("user_blur", 20f)
+                    globalUserBlur.value = prefs.getFloat("user_blur", 20f).takeIf { it > 0f } ?: 20f
                 }
 
                 val sosActive = showSOSOverlay.value
@@ -500,20 +480,16 @@ fun MainContent(
     var searchQuery by remember { mutableStateOf("") }
     val focusRequester = remember { FocusRequester() }
 
-    // Glass Folder nav: true while the finger is holding the folder
-    var isNavOpen by remember { mutableStateOf(false) }
-
     val isKeyboardVisible = WindowInsets.isImeVisible
     var wasKeyboardOpened by remember { mutableStateOf(false) }
 
     val scope = rememberCoroutineScope()
     var isRefreshing by remember { mutableStateOf(false) }
 
-    BackHandler(enabled = selectedStoryForSheet != null || isNavOpen || isSearchVisible || isStoriesVisible || longPressedUser != null) {
+    BackHandler(enabled = selectedStoryForSheet != null || isSearchVisible || isStoriesVisible || longPressedUser != null) {
         when {
             selectedStoryForSheet != null -> selectedStoryForSheet = null
             longPressedUser != null -> userMenuOpen = false
-            isNavOpen -> isNavOpen = false
             isSearchVisible -> isSearchVisible = false
             isStoriesVisible -> isStoriesVisible = false
         }
@@ -1203,6 +1179,11 @@ fun MainContent(
                     modifier = Modifier
                         .fillMaxSize()
                         .zIndex(100f)
+                        // phones older than Android 12 cannot blur: dim instead
+                        .background(
+                            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) Color.Black.copy(alpha = 0.6f)
+                            else Color.Transparent
+                        )
                         .clickable { selectedStoryForSheet = null }
                 ) {
                     Image(
