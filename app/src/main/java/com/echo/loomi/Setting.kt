@@ -39,6 +39,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -332,8 +335,6 @@ fun SettingUI(driveBackup: DriveBackupManager, onLogout: () -> Unit) {
                         }
                         .padding(16.dp)
                 ) {
-                    Text("Get the best of Loomi 🫐", fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurface)
-                    Spacer(Modifier.height(4.dp))
                     Text("Higher limits, cloud storage, in Realtime Database Loomi built in E2E", fontSize = 13.sp, color = if (isDark) Color.White.copy(0.6f) else Color(0xCC4E4E4E))
                 }
 
@@ -418,12 +419,14 @@ fun DriveStorageCard(driveBackup: DriveBackupManager) {
         ) {
             Text(
                 formatBytes(usedBytes),
+                fontFamily = FontFamily.Monospace,
                 fontSize = 26.sp,
                 fontWeight = FontWeight.Medium,
                 color = MaterialTheme.colorScheme.onSurface
             )
             Text(
                 "${formatBytes(totalBytes)} total",
+                fontFamily = FontFamily.Monospace,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = if (isDark) Color.White.copy(0.6f) else Color(0xFF6B6B6B)
@@ -462,7 +465,12 @@ fun DriveStorageCard(driveBackup: DriveBackupManager) {
             Box(Modifier.size(8.dp).clip(CircleShape).background(messageColor))
             Spacer(Modifier.width(6.dp))
             Text(
-                "Message Data  ${(messageFraction * 100).roundToInt()}%",
+                buildAnnotatedString {
+                    append("Message Data  ")
+                    withStyle(SpanStyle(fontFamily = FontFamily.Monospace)) {
+                        append(String.format(Locale.US, "%05.2f%%", messageFraction * 100))
+                    }
+                },
                 fontSize = 12.sp,
                 color = if (isDark) Color.White.copy(0.75f) else Color(0xFF5B5B5B)
             )
@@ -470,7 +478,12 @@ fun DriveStorageCard(driveBackup: DriveBackupManager) {
             Box(Modifier.size(8.dp).clip(CircleShape).background(otherColor))
             Spacer(Modifier.width(6.dp))
             Text(
-                "Other Data  ${(otherFraction * 100).roundToInt()}%",
+                buildAnnotatedString {
+                    append("Other Data  ")
+                    withStyle(SpanStyle(fontFamily = FontFamily.Monospace)) {
+                        append(String.format(Locale.US, "%05.2f%%", otherFraction * 100))
+                    }
+                },
                 fontSize = 12.sp,
                 color = if (isDark) Color.White.copy(0.75f) else Color(0xFF5B5B5B)
             )
