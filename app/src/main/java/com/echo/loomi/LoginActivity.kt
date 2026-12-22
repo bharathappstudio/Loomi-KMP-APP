@@ -91,8 +91,7 @@ class LoginActivity : AppCompatActivity() {
                     error = errorMessage.value,
                     isPhoneMode = isPhoneMode.value,
                     isOtpSent = isOtpSent.value,
-                    onLoginClick = { handleLoginTap() },
-                    onLegacyLoginClick = { startLegacyGoogleSignIn() },
+                    onLoginClick = { startGoogleSignIn() },
                     onPhoneLoginToggle = { isPhoneMode.value = true },
                     onSendOtp = { phone -> sendVerificationCode(phone) },
                     onVerifyOtp = { otp -> verifyOtp(otp) },
@@ -114,19 +113,7 @@ class LoginActivity : AppCompatActivity() {
         }
     }
 
-    private fun handleLoginTap() {
-        startGoogleSignIn()
-    }
-
     private fun startGoogleSignIn() {
-        isLoading.value = true
-        errorMessage.value = ""
-        googleAuthClient.signIn()
-    }
-
-    // Second, explicit option: the old full-screen Google account picker, started only
-    // when the user chooses it themselves (not as a silent fallback from the sheet above).
-    private fun startLegacyGoogleSignIn() {
         isLoading.value = true
         errorMessage.value = ""
         googleAuthClient.signInLegacy()
@@ -282,7 +269,6 @@ fun BlackLoginUI(
     isPhoneMode: Boolean,
     isOtpSent: Boolean,
     onLoginClick: () -> Unit,
-    onLegacyLoginClick: () -> Unit,
     onPhoneLoginToggle: () -> Unit,
     onSendOtp: (String) -> Unit,
     onVerifyOtp: (String) -> Unit,
@@ -502,21 +488,6 @@ fun BlackLoginUI(
                     }
 
                     Spacer(modifier = Modifier.height(14.dp))
-
-                    // 2b. Second Google login option — the old on-screen account picker,
-                    // only started when the person taps this themselves.
-                    Text(
-                        text = "Sign in another way",
-                        fontSize = 13.sp,
-                        fontFamily = FontFamily.Monospace,
-                        color = if (isDark) Color.White.copy(0.6f) else Color(0xFF6E6E6E),
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(enabled = !loading) { onLegacyLoginClick() }
-                    )
-
-                    Spacer(modifier = Modifier.height(10.dp))
 
                     // 3. Phone Link (100% End/Bottom)
                     Row(
