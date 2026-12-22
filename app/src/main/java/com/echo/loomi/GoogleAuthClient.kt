@@ -12,16 +12,10 @@ import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.credentials.CredentialManager
-import androidx.credentials.GetCredentialRequest
-import androidx.credentials.GetCredentialResponse
-import androidx.credentials.exceptions.GetCredentialCancellationException
-import androidx.credentials.exceptions.GetCredentialException
 import com.google.android.gms.auth.api.signin.GoogleSignIn
 import com.google.android.gms.auth.api.signin.GoogleSignInClient
 import com.google.android.gms.auth.api.signin.GoogleSignInOptions
 import com.google.android.gms.common.api.ApiException
-import com.google.android.libraries.identity.googleid.GetGoogleIdOption
-import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.database.FirebaseDatabase
@@ -45,7 +39,7 @@ class GoogleAuthClient(
     // happens once, right after login, like a normal "back up to Drive?" prompt.
     val driveBackup = DriveBackupManager(activity)
 
-    // --- OLD LOGIN CODE (LEGACY) ---
+    // --- GOOGLE LOGIN ---
     private fun getGoogleSignInClient(): GoogleSignInClient {
         val gso = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
             .requestEmail()
@@ -76,56 +70,13 @@ class GoogleAuthClient(
         signInLauncher.launch(signInIntent)
     }
 
-    // --- MODERN LOGIN CODE (PASSKEY & CREDENTIAL MANAGER) ---
-    fun signInModern() {
-        Log.d("AUTH_LOG", "Starting Modern Credential Manager Sign-In")
-        val googleIdOption: GetGoogleIdOption = GetGoogleIdOption.Builder()
-            .setFilterByAuthorizedAccounts(false)
-            .setServerClientId(webClientId)
-            .setAutoSelectEnabled(true)
-            .build()
-
-        val request = GetCredentialRequest.Builder()
-            .addCredentialOption(googleIdOption)
-            .build()
-
-        CoroutineScope(Dispatchers.Main).launch {
-            try {
-                val result = credentialManager.getCredential(
-                    context = activity,
-                    request = request
-                )
-                handleSignInResult(result)
-            } catch (e: GetCredentialCancellationException) {
-                // The user dismissed the bottom sheet on purpose — this is NOT a failure,
-                // so don't silently pop the old full-screen picker on top of them.
-                // Let them tap the button again, or choose the on-screen login explicitly.
-                Log.d("AUTH_LOG", "User dismissed the Google sign-in sheet")
-                onResult(false)
-            } catch (e: GetCredentialException) {
-                Log.e("AUTH_LOG", "Credential Manager unavailable, falling back to on-screen login", e)
-                signInLegacy() // only for real failures (no saved credential, provider misconfigured, etc.)
-            }
-        }
-    }
-
-    // MAIN ENTRY POINT: Try modern login first, fallback to legacy automatically
+    // MAIN ENTRY POINT: always the on-screen Google account picker
     fun signIn(forcePicker: Boolean = false) {
         if (forcePicker) {
             signOut()
         }
-        
-        signInModern()
-    }
 
-    private fun handleSignInResult(result: GetCredentialResponse) {
-        val credential = result.credential
-        if (credential is GoogleIdTokenCredential) {
-            signInWithFirebase(credential.idToken)
-        } else {
-            Log.e("AUTH_LOG", "Unexpected credential type: ${credential.type}")
-            onResult(false)
-        }
+        signInLegacy()
     }
 
     private fun signInWithFirebase(idToken: String) {
