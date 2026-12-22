@@ -146,7 +146,7 @@ fun SettingUI(driveBackup: DriveBackupManager, onLogout: () -> Unit) {
     val isPreviewing = isChipPressed || isSliderPressed || isSliderDragged
 
     val prefs = remember { context.getSharedPreferences("echo_prefs", Context.MODE_PRIVATE) }
-    var userBlurValue by remember { mutableFloatStateOf(prefs.getFloat("user_blur", 40f)) }
+    var userBlurValue by remember { mutableFloatStateOf(prefs.getFloat("user_blur", 40f).takeIf { it > 0f } ?: 40f) }
 
     val animatedUserBlur by animateFloatAsState(
         targetValue = if (isPreviewing) userBlurValue else 0f,
@@ -221,7 +221,6 @@ fun SettingUI(driveBackup: DriveBackupManager, onLogout: () -> Unit) {
             modifier = Modifier
                 .fillMaxSize()
                 .blur(blurValue + animatedUserBlur.dp)
-                .clickable(enabled = userBlurValue > 0f) { userBlurValue = 0f }
                 .windowInsetsPadding(WindowInsets.statusBars)
                 .verticalScroll(scrollState)
                 .navigationBarsPadding()
@@ -358,9 +357,10 @@ fun SettingUI(driveBackup: DriveBackupManager, onLogout: () -> Unit) {
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
+                // must come before height, or the system bar space squashes the button
+                .navigationBarsPadding()
                 .padding(horizontal = 24.dp, vertical = 24.dp)
-                .height(50.dp)
-                .navigationBarsPadding(),
+                .height(50.dp),
             shape = RoundedCornerShape(25.dp),
             colors = ButtonDefaults.buttonColors(
                 containerColor = Color.Black,
