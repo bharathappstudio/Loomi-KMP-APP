@@ -1995,6 +1995,11 @@ internal fun MessageTopBar(
                         }
                         AnimatedContent(
                             targetState = statusKey,
+                            // Fixed here, once, so every state below is laid out inside the
+                            // SAME 16.dp box instead of each sizing itself differently — that
+                            // mismatch was what made the top bar jump/"shoot" on state changes.
+                            modifier = Modifier.height(16.dp),
+                            contentAlignment = Alignment.CenterStart,
                             transitionSpec = {
                                 (fadeIn(tween(220, delayMillis = 60)) + slideInVertically(tween(260)) { it / 2 }) togetherWith
                                         (fadeOut(tween(120)) + slideOutVertically(tween(200)) { -it / 2 })
@@ -2026,10 +2031,9 @@ internal fun MessageTopBar(
                                     text = if (lastSeen > 0) "Last seen ${formatLastSeen(lastSeen)}" else "Offline",
                                     fontSize = 11.sp,
                                     color = pal.muted,
-                                    fontWeight = FontWeight.Medium,
-                                    modifier = Modifier.height(16.dp)
+                                    fontWeight = FontWeight.Medium
                                 )
-                                else -> Spacer(Modifier.height(16.dp))
+                                else -> Spacer(Modifier.fillMaxWidth())
                             }
                         }
                     }
