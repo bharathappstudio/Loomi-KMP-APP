@@ -1,0 +1,294 @@
+package com.echo.loomi
+
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import androidx.activity.ComponentActivity
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import com.google.android.gms.auth.api.identity.AuthorizationRequest
+import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.common.api.Scope
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.util.concurrent.Executors
+
+/**
+ * Backs chat messages up to the signed-in user's OWN Google Drive, in the
+ * hidden "appDataFolder" — a per-app storage area that never shows up in the
+ * user's normal Drive UI and that no other app (or person browsing their
+ * Drive) can read. One JSON file per chat: "<chatId>.json" holding a JSON
+ * array of messages (already end-to-end "encrypted" the same way they're
+ * stored locally / in Firebase — this class doesn't change that).
+ *
+ * This exists so messages survive a reinstall or a new device, not just the
+ * 24h-before-Firebase-deletes-them window that MsgLocalStore (SQLite) already
+ * covers on a single phone.
+ *
+ * WHY NOT THE API KEY: the key in Cloud Console only identifies the project;
+ * it cannot authorize writing into a specific user's Drive. Reading/writing a
+ * user's own Drive files always needs an OAuth *access token* for that user,
+ * which is what this class obtains (via the Drive "appdata" scope) and sends
+ * as "Authorization: Bearer <token>" on every request below.
+ *
+ * Construct ONE instance per Activity, early (same place/timing as
+ * GoogleAuthClient — e.g. in onCreate or as a top-level `remember` in your
+ * root composable) because it registers an ActivityResultLauncher for the
+ * one-time Drive consent screen, which must happen before the Activity
+ * reaches STARTED.
+ *
+ * Caveats (left simple on purpose — extend if you need them):
+ *  - Image messages ("img:...") are NOT backed up here; they can be large and
+ *    would bloat one shared JSON file fast. Back them up as separate Drive
+ *    files, same idea as MsgLocalStore's mediaFile(), if/when you need that.
+ *  - backupMessage() re-downloads + re-uploads the whole chat file each call.
+ *    Fine for personal-scale chat volumes; for very long-running chats,
+ *    consider rotating to one file per month instead of one file per chat.
+ */
+class DriveBackupManager(private val activity: ComponentActivity) {
+
+    private val driveScope = Scope("https://www.googleapis.com/auth/drive.appdata")
+    private val io = Executors.newSingleThreadExecutor()
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    @Volatile private var cachedToken: String? = null
+    @Volatile private var tokenExpiresAtMs: Long = 0L
+    private var pendingConsentCallback: ((Boolean) -> Unit)? = null
+
+    private val consentLauncher: ActivityResultLauncher<IntentSenderRequest> =
+        activity.registerForActivityResult(ActivityResultContracts.StartIntentSenderForRequest()) { result ->
+            val cb = pendingConsentCallback
+            pendingConsentCallback = null
+            try {
+                val authResult = Identity.getAuthorizationClient(activity)
+                    .getAuthorizationResultFromIntent(result.data)
+                cachedToken = authResult.accessToken
+                tokenExpiresAtMs = System.currentTimeMillis() + 50 * 60 * 1000L
+                cb?.invoke(cachedToken != null)
+            } catch (e: Exception) {
+                Log.e("DRIVE_BACKUP", "Drive consent failed/cancelled", e)
+                cb?.invoke(false)
+            }
+        }
+
+    /**
+     * Gets (silently refreshing if needed) or asks for Drive access.
+     * Silent and instant if the user already granted it in a past session;
+     * shows a one-time Google consent screen the first time.
+     */
+    fun ensureAccess(onResult: (Boolean) -> Unit) {
+        if (cachedToken != null && System.currentTimeMillis() < tokenExpiresAtMs) {
+            onResult(true)
+            return
+        }
+        val request = AuthorizationRequest.builder().setRequestedScopes(listOf(driveScope)).build()
+        Identity.getAuthorizationClient(activity).authorize(request)
+            .addOnSuccessListener { authResult ->
+                if (authResult.hasResolution()) {
+                    pendingConsentCallback = onResult
+                    try {
+                        val sender = authResult.pendingIntent?.intentSender
+                        if (sender == null) {
+                            pendingConsentCallback = null
+                            onResult(false)
+                            return@addOnSuccessListener
+                        }
+                        consentLauncher.launch(IntentSenderRequest.Builder(sender).build())
+                    } catch (e: Exception) {
+                        Log.e("DRIVE_BACKUP", "Could not launch Drive consent", e)
+                        pendingConsentCallback = null
+                        onResult(false)
+                    }
+                } else {
+                    cachedToken = authResult.accessToken
+                    tokenExpiresAtMs = System.currentTimeMillis() + 50 * 60 * 1000L
+                    onResult(cachedToken != null)
+                }
+            }
+            .addOnFailureListener { e ->
+                Log.e("DRIVE_BACKUP", "authorize() failed", e)
+                onResult(false)
+            }
+    }
+
+    /**
+     * Saves [msg] into this chat's Drive backup file. Fire-and-forget, safe to
+     * call for every sent/received/about-to-expire message; does its network
+     * work on a background thread and never touches the UI.
+     */
+    fun backupMessage(chatId: String, msg: ChatMessage) {
+        if (msg.message.startsWith("img:")) return // see class-level caveat
+        ensureAccess { granted ->
+            if (!granted) return@ensureAccess
+            io.execute {
+                try {
+                    val token = cachedToken ?: return@execute
+                    val fileId = findOrCreateFile(token, chatId) ?: return@execute
+                    val arr = JSONArray(downloadFile(token, fileId) ?: "[]")
+                    for (i in 0 until arr.length()) {
+                        if (arr.getJSONObject(i).optString("id") == msg.id) return@execute // already backed up
+                    }
+                    arr.put(
+                        JSONObject().apply {
+                            put("id", msg.id)
+                            put("senderId", msg.senderId)
+                            put("receiverId", msg.receiverId)
+                            put("message", msg.message)
+                            put("timestamp", msg.timestamp)
+                        }
+                    )
+                    updateFile(token, fileId, arr.toString())
+                } catch (e: Exception) {
+                    Log.e("DRIVE_BACKUP", "backupMessage($chatId) failed", e)
+                }
+            }
+        }
+    }
+
+    /**
+     * Restores every message previously backed up for [chatId]. [callback] is
+     * always delivered on the MAIN thread (so it's safe to touch Compose
+     * state / UI directly from it), with an empty list if there's nothing
+     * backed up yet or Drive isn't reachable right now.
+     */
+    fun restoreMessages(chatId: String, callback: (List<ChatMessage>) -> Unit) {
+        ensureAccess { granted ->
+            if (!granted) {
+                mainHandler.post { callback(emptyList()) }
+                return@ensureAccess
+            }
+            io.execute {
+                val out = ArrayList<ChatMessage>()
+                try {
+                    val token = cachedToken
+                    val fileId = if (token != null) findFile(token, chatId) else null
+                    val content = if (token != null && fileId != null) downloadFile(token, fileId) else null
+                    if (content != null) {
+                        val arr = JSONArray(content)
+                        for (i in 0 until arr.length()) {
+                            val o = arr.getJSONObject(i)
+                            out.add(
+                                ChatMessage(
+                                    id = o.optString("id"),
+                                    senderId = o.optString("senderId"),
+                                    receiverId = o.optString("receiverId"),
+                                    message = o.optString("message"),
+                                    timestamp = o.optLong("timestamp")
+                                )
+                            )
+                        }
+                    }
+                } catch (e: Exception) {
+                    Log.e("DRIVE_BACKUP", "restoreMessages($chatId) failed", e)
+                }
+                val sorted = out.sortedBy { it.timestamp }
+                mainHandler.post { callback(sorted) }
+            }
+        }
+    }
+
+    // ---- Drive v3 REST helpers (plain HttpURLConnection — no extra Gradle dependency) ----
+
+    private fun findFile(token: String, chatId: String): String? {
+        val q = URLEncoder.encode("name='${chatId}.json' and trashed=false", "UTF-8")
+        val url = URL("https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=$q&fields=files(id)")
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            setRequestProperty("Authorization", "Bearer $token")
+        }
+        return try {
+            if (conn.responseCode != 200) return null
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            val files = JSONObject(body).optJSONArray("files")
+            if (files != null && files.length() > 0) files.getJSONObject(0).optString("id") else null
+        } catch (e: Exception) {
+            Log.e("DRIVE_BACKUP", "findFile failed", e)
+            null
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun findOrCreateFile(token: String, chatId: String): String? {
+        findFile(token, chatId)?.let { return it }
+
+        val metadata = JSONObject().apply {
+            put("name", "$chatId.json")
+            put("parents", JSONArray().put("appDataFolder"))
+        }
+        val boundary = "loomi_drive_${System.currentTimeMillis()}"
+        val body = buildString {
+            append("--$boundary\r\n")
+            append("Content-Type: application/json; charset=UTF-8\r\n\r\n")
+            append(metadata.toString())
+            append("\r\n--$boundary\r\n")
+            append("Content-Type: application/json\r\n\r\n")
+            append("[]")
+            append("\r\n--$boundary--")
+        }
+        val url = URL("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id")
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            doOutput = true
+            setRequestProperty("Authorization", "Bearer $token")
+            setRequestProperty("Content-Type", "multipart/related; boundary=$boundary")
+        }
+        return try {
+            conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            if (conn.responseCode !in 200..299) return null
+            val respBody = conn.inputStream.bufferedReader().use { it.readText() }
+            JSONObject(respBody).optString("id").ifBlank { null }
+        } catch (e: Exception) {
+            Log.e("DRIVE_BACKUP", "findOrCreateFile failed", e)
+            null
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun downloadFile(token: String, fileId: String): String? {
+        val url = URL("https://www.googleapis.com/drive/v3/files/$fileId?alt=media")
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            setRequestProperty("Authorization", "Bearer $token")
+        }
+        return try {
+            if (conn.responseCode != 200) return null
+            conn.inputStream.bufferedReader().use { it.readText() }
+        } catch (e: Exception) {
+            Log.e("DRIVE_BACKUP", "downloadFile failed", e)
+            null
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /**
+     * Replaces the file's content. Android's HttpURLConnection refuses the
+     * literal PATCH method Drive's docs show, so this sends POST with Google's
+     * documented method-override header instead — same effect, Drive-accepted.
+     */
+    private fun updateFile(token: String, fileId: String, content: String): Boolean {
+        val url = URL("https://www.googleapis.com/upload/drive/v3/files/$fileId?uploadType=media")
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            doOutput = true
+            setRequestProperty("Authorization", "Bearer $token")
+            setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("X-HTTP-Method-Override", "PATCH")
+        }
+        return try {
+            conn.outputStream.use { it.write(content.toByteArray(Charsets.UTF_8)) }
+            conn.responseCode in 200..299
+        } catch (e: Exception) {
+            Log.e("DRIVE_BACKUP", "updateFile failed", e)
+            false
+        } finally {
+            conn.disconnect()
+        }
+    }
+}

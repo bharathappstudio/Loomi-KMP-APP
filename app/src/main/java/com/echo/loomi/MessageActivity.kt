@@ -568,7 +568,8 @@ private suspend fun Query.msgAwait(): DataSnapshot? = suspendCancellableCoroutin
 private suspend fun msgPurgeExpiredFromCloud(
     database: DatabaseReference,
     chatId: String,
-    store: MsgLocalStore
+    store: MsgLocalStore,
+    onExpired: ((ChatMessage) -> Unit)? = null
 ) {
     val chatRef = database.child("chats").child(chatId)
     repeat(20) {
@@ -584,6 +585,7 @@ private suspend fun msgPurgeExpiredFromCloud(
         }
         if (expired.isEmpty()) return
         withContext(Dispatchers.IO) { expired.forEach { store.upsert(chatId, it) } }   // saved on the phone first
+        expired.forEach { onExpired?.invoke(it) }   // then mirrored to the user's Google Drive
         for (m in expired) {
             chatRef.child(m.id).removeValue()
             chatRef.child("messageExtras").child(m.id).removeValue()
@@ -1072,6 +1074,10 @@ fun MessageScreen(
     // ---- state ----
     // Messages live on this phone (SQLite). The cloud copy is deleted after 24 hours, the phone copy stays.
     val localStore = remember { MsgLocalStore.get(context) }
+    // Backs messages up to the signed-in user's own Google Drive (hidden appDataFolder),
+    // so they survive a reinstall / new device, not just this phone's local SQLite copy.
+    val driveBackup = remember { DriveBackupManager(context as ComponentActivity) }
+    LaunchedEffect(Unit) { driveBackup.ensureAccess { } }  // silent if already granted, one consent screen if not
     val localExtras = remember(chatId) { HashMap<String, MsgExtra>() }
     val messagesList = remember { mutableStateListOf<ChatMessage>() }
     var localLoaded by remember { mutableStateOf(false) }
@@ -1153,6 +1159,23 @@ fun MessageScreen(
         m.putAll(extras)
         extras = m
         localLoaded = true
+
+        // Nothing on this phone for this chat (fresh install / new device) -> try the Drive backup
+        if (savedMessages.isEmpty()) {
+            driveBackup.restoreMessages(chatId) { restored ->
+                if (restored.isEmpty()) return@restoreMessages
+                restored.forEach { m -> localStore.upsertAsync(chatId, m) }  // so future loads are fast, offline-first
+                val haveNow = messagesList.map { it.id }.toHashSet()
+                val fresh = restored.filter { it.id !in haveNow && it.id !in deletedIds }
+                if (fresh.isEmpty()) return@restoreMessages
+                fresh.forEach {
+                    knownIds.add(it.id)
+                    msgAnimatedOnce.add(chatId + ":" + it.id)
+                }
+                messagesList.addAll(fresh)
+                messagesList.sortBy { it.timestamp }
+            }
+        }
     }
 
     // ---- cloud auto-delete: messages older than 24 hours are saved here, then removed from the cloud ----
@@ -1160,7 +1183,9 @@ fun MessageScreen(
         delay(3000)          // let the listeners deliver first
         while (true) {
             try {
-                msgPurgeExpiredFromCloud(database, chatId, localStore)
+                msgPurgeExpiredFromCloud(database, chatId, localStore) { msg ->
+                    driveBackup.backupMessage(chatId, msg)
+                }
             } catch (_: Exception) {
             }
             delay(15 * 60 * 1000L)
@@ -1487,6 +1512,7 @@ fun MessageScreen(
             timestamp = System.currentTimeMillis()
         )
         database.child("chats").child(chatId).child(msgId).setValue(message)
+        driveBackup.backupMessage(chatId, message)
         replyTo = null
     }
 

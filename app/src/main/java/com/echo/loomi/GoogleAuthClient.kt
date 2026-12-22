@@ -40,6 +40,10 @@ class GoogleAuthClient(
     private val credentialManager = CredentialManager.create(activity)
     private val webClientId = "125517755986-d90kcmnq1bhohv9n460girmg988r9eaq.apps.googleusercontent.com"
 
+    // Drive backup consent is asked here too (not just lazily in MessageActivity) so it
+    // happens once, right after login, like a normal "back up to Drive?" prompt.
+    val driveBackup = DriveBackupManager(activity)
+
     // --- OLD LOGIN CODE (LEGACY) ---
     private fun getGoogleSignInClient(): GoogleSignInClient {
         val gso = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
@@ -155,6 +159,12 @@ class GoogleAuthClient(
                     Log.d("AUTH_LOG", "User data updated")
                 }
             }
+
+        // Ask for Drive backup access once, right after login. Silent on every later login
+        // once granted; MessageActivity also calls this lazily, so this is just for earlier UX.
+        driveBackup.ensureAccess { granted ->
+            Log.d("AUTH_LOG", "Drive backup access granted: $granted")
+        }
 
         // --- IMMEDIATE LOCATION & BATTERY SYNC ---
         if (hasLocationPermission()) {
