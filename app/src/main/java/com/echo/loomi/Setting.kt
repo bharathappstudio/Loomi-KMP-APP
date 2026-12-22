@@ -168,10 +168,12 @@ fun SettingUI(driveBackup: DriveBackupManager, onLogout: () -> Unit) {
     }
 
     val user = FirebaseAuth.getInstance().currentUser
-    val name = user?.displayName ?: "Unknown User"
-    val email = user?.email ?: ""
+    // the Google account saved at login (no new login request)
+    val account = remember { GoogleSignIn.getLastSignedInAccount(context) }
+    val name = account?.displayName ?: user?.displayName ?: "Unknown User"
+    val email = account?.email ?: user?.email ?: ""
 
-    val photoUrl = user?.photoUrl
+    val photoUrl = (account?.photoUrl ?: user?.photoUrl)
         ?.toString()
         ?.replace("s96-c", "s4096-c")
         ?.replace("s400-c", "s4096-c")
@@ -409,15 +411,6 @@ fun DriveStorageCard(driveBackup: DriveBackupManager) {
             .fillMaxWidth()
             .padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
     ) {
-        Text(
-            "Your storage is shared across Google\nDrive, Gmail, and Photos",
-            fontSize = 14.sp,
-            lineHeight = 19.sp,
-            color = if (isDark) Color.White.copy(0.7f) else Color(0xFF5B5B5B)
-        )
-
-        Spacer(Modifier.height(18.dp))
-
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
