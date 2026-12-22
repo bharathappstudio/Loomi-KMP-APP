@@ -128,6 +128,9 @@ import kotlinx.coroutines.withContext
 class MessageActivity : ComponentActivity() {
     private lateinit var sosManager: SOSManager
     private var showSOSOverlay = mutableStateOf(false)
+    // Must be built here (before setContent), not inside a composable: it registers an
+    // ActivityResultLauncher, which Android requires to happen before the Activity is STARTED.
+    private lateinit var driveBackup: DriveBackupManager
 
     private val screenCaptureCallback = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
         Activity.ScreenCaptureCallback {
@@ -176,6 +179,8 @@ class MessageActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        driveBackup = DriveBackupManager(this)
 
         sosManager = SOSManager(this) {
             showSOSOverlay.value = true
@@ -235,6 +240,7 @@ class MessageActivity : ComponentActivity() {
                             receiverUid = receiverUid,
                             receiverName = receiverName,
                             receiverImage = receiverImage,
+                            driveBackup = driveBackup,
                             onBack = { finish() },
                             onImageClick = { base64 -> selectedImage.value = base64 }
                         )
@@ -1056,6 +1062,7 @@ fun MessageScreen(
     receiverUid: String,
     receiverName: String,
     receiverImage: String,
+    driveBackup: DriveBackupManager,
     onBack: () -> Unit,
     onImageClick: (String) -> Unit
 ) {
@@ -1076,7 +1083,6 @@ fun MessageScreen(
     val localStore = remember { MsgLocalStore.get(context) }
     // Backs messages up to the signed-in user's own Google Drive (hidden appDataFolder),
     // so they survive a reinstall / new device, not just this phone's local SQLite copy.
-    val driveBackup = remember { DriveBackupManager(context as ComponentActivity) }
     LaunchedEffect(Unit) { driveBackup.ensureAccess { } }  // silent if already granted, one consent screen if not
     val localExtras = remember(chatId) { HashMap<String, MsgExtra>() }
     val messagesList = remember { mutableStateListOf<ChatMessage>() }

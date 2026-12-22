@@ -57,9 +57,13 @@ import java.util.Locale
 class Setting : ComponentActivity() {
 
     private lateinit var prefs: SharedPreferences
+    // Must be built here (before setContent), not inside a composable: it registers an
+    // ActivityResultLauncher, which Android requires to happen before the Activity is STARTED.
+    private lateinit var driveBackup: DriveBackupManager
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        driveBackup = DriveBackupManager(this)
         enableEdgeToEdge()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -77,6 +81,7 @@ class Setting : ComponentActivity() {
         setContent {
             LoomiTheme {
                 SettingUI(
+                    driveBackup = driveBackup,
                     onLogout = {
                         val auth = FirebaseAuth.getInstance()
                         val uid = auth.currentUser?.uid
@@ -115,7 +120,7 @@ class Setting : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalAnimationApi::class)
 @Composable
-fun SettingUI(onLogout: () -> Unit) {
+fun SettingUI(driveBackup: DriveBackupManager, onLogout: () -> Unit) {
 
     val isDark = isSystemInDarkTheme()
     val context = LocalContext.current
@@ -326,7 +331,6 @@ fun SettingUI(onLogout: () -> Unit) {
 
         Spacer(Modifier.height(24.dp))
 
-        val driveBackup = remember { DriveBackupManager(context as ComponentActivity) }
         DriveStorageCard(driveBackup)
 
         Spacer(Modifier.height(24.dp))
