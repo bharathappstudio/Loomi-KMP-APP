@@ -14,6 +14,7 @@ import androidx.core.content.ContextCompat
 import androidx.credentials.CredentialManager
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.GetCredentialResponse
+import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
 import com.google.android.gms.auth.api.signin.GoogleSignIn
 import com.google.android.gms.auth.api.signin.GoogleSignInClient
@@ -95,9 +96,15 @@ class GoogleAuthClient(
                     request = request
                 )
                 handleSignInResult(result)
+            } catch (e: GetCredentialCancellationException) {
+                // The user dismissed the bottom sheet on purpose — this is NOT a failure,
+                // so don't silently pop the old full-screen picker on top of them.
+                // Let them tap the button again, or choose the on-screen login explicitly.
+                Log.d("AUTH_LOG", "User dismissed the Google sign-in sheet")
+                onResult(false)
             } catch (e: GetCredentialException) {
-                Log.e("AUTH_LOG", "Credential Manager failed, falling back to legacy", e)
-                signInLegacy() // Fallback to old method if modern fails
+                Log.e("AUTH_LOG", "Credential Manager unavailable, falling back to on-screen login", e)
+                signInLegacy() // only for real failures (no saved credential, provider misconfigured, etc.)
             }
         }
     }
