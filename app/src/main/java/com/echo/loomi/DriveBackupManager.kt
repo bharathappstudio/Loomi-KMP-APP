@@ -49,6 +49,13 @@ import java.util.concurrent.Executors
  *    Fine for personal-scale chat volumes; for very long-running chats,
  *    consider rotating to one file per month instead of one file per chat.
  */
+/**
+ * [totalBytes] - the account's whole Google storage limit (null-limit accounts default to 15 GB).
+ * [usedBytes] - how much of that is used across Drive/Gmail/Photos right now.
+ * [appUsedBytes] - how much of [usedBytes] is Loomi's own message-backup files.
+ */
+data class DriveStorageUsage(val totalBytes: Long, val usedBytes: Long, val appUsedBytes: Long)
+
 class DriveBackupManager(private val activity: ComponentActivity) {
 
     private val driveScope = Scope("https://www.googleapis.com/auth/drive.appdata")
@@ -59,8 +66,13 @@ class DriveBackupManager(private val activity: ComponentActivity) {
     @Volatile private var tokenExpiresAtMs: Long = 0L
     private var pendingConsentCallback: ((Boolean) -> Unit)? = null
 
+    companion object {
+        /** Google's standard free-tier quota, used only if Drive's own "limit" field is ever missing. */
+        const val DEFAULT_TOTAL_BYTES = 15L * 1024 * 1024 * 1024
+    }
+
     private val consentLauncher: ActivityResultLauncher<IntentSenderRequest> =
-        activity.registerForActivityResult(ActivityResultContracts.StartIntentSenderForRequest()) { result ->
+        activity.registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
             val cb = pendingConsentCallback
             pendingConsentCallback = null
             try {
@@ -150,6 +162,64 @@ class DriveBackupManager(private val activity: ComponentActivity) {
     }
 
     /**
+     * Updates one already-backed-up message's text in place (keeps its id,
+     * sender, receiver and original timestamp). Call this wherever you edit
+     * a message in Firebase, so the Drive copy stays in sync. No-op if the
+     * message was never backed up (e.g. it was an image message).
+     */
+    fun updateMessageText(chatId: String, msgId: String, newEncryptedText: String) {
+        ensureAccess { granted ->
+            if (!granted) return@ensureAccess
+            io.execute {
+                try {
+                    val token = cachedToken ?: return@execute
+                    val fileId = findFile(token, chatId) ?: return@execute
+                    val arr = JSONArray(downloadFile(token, fileId) ?: return@execute)
+                    var changed = false
+                    for (i in 0 until arr.length()) {
+                        val o = arr.getJSONObject(i)
+                        if (o.optString("id") == msgId) {
+                            o.put("message", newEncryptedText)
+                            changed = true
+                            break
+                        }
+                    }
+                    if (changed) updateFile(token, fileId, arr.toString())
+                } catch (e: Exception) {
+                    Log.e("DRIVE_BACKUP", "updateMessageText($chatId) failed", e)
+                }
+            }
+        }
+    }
+
+    /**
+     * Removes one message from the Drive backup — call this alongside
+     * "delete for everyone" so a deleted message doesn't come back from
+     * Drive on a future restore. No-op if nothing was backed up for this chat.
+     */
+    fun deleteMessage(chatId: String, msgId: String) {
+        ensureAccess { granted ->
+            if (!granted) return@ensureAccess
+            io.execute {
+                try {
+                    val token = cachedToken ?: return@execute
+                    val fileId = findFile(token, chatId) ?: return@execute
+                    val arr = JSONArray(downloadFile(token, fileId) ?: return@execute)
+                    val kept = JSONArray()
+                    var changed = false
+                    for (i in 0 until arr.length()) {
+                        val o = arr.getJSONObject(i)
+                        if (o.optString("id") == msgId) { changed = true } else { kept.put(o) }
+                    }
+                    if (changed) updateFile(token, fileId, kept.toString())
+                } catch (e: Exception) {
+                    Log.e("DRIVE_BACKUP", "deleteMessage($chatId) failed", e)
+                }
+            }
+        }
+    }
+
+    /**
      * Restores every message previously backed up for [chatId]. [callback] is
      * always delivered on the MAIN thread (so it's safe to touch Compose
      * state / UI directly from it), with an empty list if there's nothing
@@ -189,6 +259,97 @@ class DriveBackupManager(private val activity: ComponentActivity) {
                 mainHandler.post { callback(sorted) }
             }
         }
+    }
+
+    /**
+     * The account's overall Google storage (shared across Drive/Gmail/Photos —
+     * same number the Google Account app shows) plus how much of Loomi's own
+     * Drive backup (the appDataFolder files) is part of that usage. Always
+     * delivered on the MAIN thread; null if Drive isn't reachable right now.
+     */
+    fun fetchStorageUsage(callback: (DriveStorageUsage?) -> Unit) {
+        ensureAccess { granted ->
+            if (!granted) {
+                mainHandler.post { callback(null) }
+                return@ensureAccess
+            }
+            io.execute {
+                val token = cachedToken
+                var result: DriveStorageUsage? = null
+                if (token != null) {
+                    try {
+                        val quota = fetchAboutStorageQuota(token)
+                        if (quota != null) {
+                            val (limit, usage) = quota
+                            result = DriveStorageUsage(
+                                totalBytes = limit ?: DEFAULT_TOTAL_BYTES,
+                                usedBytes = usage,
+                                appUsedBytes = fetchAppDataUsageBytes(token)
+                            )
+                        }
+                    } catch (e: Exception) {
+                        Log.e("DRIVE_BACKUP", "fetchStorageUsage failed", e)
+                    }
+                }
+                mainHandler.post { callback(result) }
+            }
+        }
+    }
+
+    /** Returns (limitBytes-or-null-if-unlimited, usedBytes). */
+    private fun fetchAboutStorageQuota(token: String): Pair<Long?, Long>? {
+        val url = URL("https://www.googleapis.com/drive/v3/about?fields=storageQuota")
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            setRequestProperty("Authorization", "Bearer $token")
+        }
+        return try {
+            if (conn.responseCode != 200) return null
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            val quota = JSONObject(body).optJSONObject("storageQuota") ?: return null
+            val limit = quota.optString("limit").toLongOrNull()
+            val usage = quota.optString("usage").toLongOrNull() ?: 0L
+            limit to usage
+        } catch (e: Exception) {
+            Log.e("DRIVE_BACKUP", "about.get failed", e)
+            null
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /** Sums the byte size of every file Loomi has stored in its own appDataFolder. */
+    private fun fetchAppDataUsageBytes(token: String): Long {
+        var total = 0L
+        var pageToken: String? = null
+        try {
+            do {
+                val pageParam = pageToken?.let { "&pageToken=${URLEncoder.encode(it, "UTF-8")}" } ?: ""
+                val url = URL(
+                    "https://www.googleapis.com/drive/v3/files?spaces=appDataFolder" +
+                        "&fields=nextPageToken,files(size)&pageSize=1000$pageParam"
+                )
+                val conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    setRequestProperty("Authorization", "Bearer $token")
+                }
+                try {
+                    if (conn.responseCode != 200) break
+                    val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+                    json.optJSONArray("files")?.let { files ->
+                        for (i in 0 until files.length()) {
+                            total += files.getJSONObject(i).optString("size").toLongOrNull() ?: 0L
+                        }
+                    }
+                    pageToken = json.optString("nextPageToken").ifBlank { null }
+                } finally {
+                    conn.disconnect()
+                }
+            } while (pageToken != null)
+        } catch (e: Exception) {
+            Log.e("DRIVE_BACKUP", "appDataFolder usage query failed", e)
+        }
+        return total
     }
 
     // ---- Drive v3 REST helpers (plain HttpURLConnection — no extra Gradle dependency) ----

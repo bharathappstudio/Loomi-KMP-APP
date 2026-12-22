@@ -1521,8 +1521,10 @@ fun MessageScreen(
         if (text.isEmpty()) return
         val ed = editing
         if (ed != null) {
-            database.child("chats").child(chatId).child(ed.id).child("message").setValue(EncryptionUtils.encrypt(text))
+            val newEncrypted = EncryptionUtils.encrypt(text)
+            database.child("chats").child(chatId).child(ed.id).child("message").setValue(newEncrypted)
             database.child("chats").child(chatId).child("messageExtras").child(ed.id).child("edited").setValue(true)
+            driveBackup.updateMessageText(chatId, ed.id, newEncrypted)
             editing = null
             input = ""
             return
@@ -1545,6 +1547,7 @@ fun MessageScreen(
         chatRef.child("messageExtras").child("__deleted").child(msg.id).setValue(System.currentTimeMillis())
         chatRef.child(msg.id).removeValue()
         chatRef.child("messageExtras").child(msg.id).removeValue()
+        driveBackup.deleteMessage(chatId, msg.id)
         messagesList.removeAll { it.id == msg.id }
         MsgImageCache.remove(msg.id)
         localStore.deleteAsync(chatId, msg.id)

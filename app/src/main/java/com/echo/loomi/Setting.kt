@@ -52,6 +52,7 @@ import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+import java.util.Locale
 
 class Setting : ComponentActivity() {
 
@@ -325,6 +326,11 @@ fun SettingUI(onLogout: () -> Unit) {
 
         Spacer(Modifier.height(24.dp))
 
+        val driveBackup = remember { DriveBackupManager(context as ComponentActivity) }
+        DriveStorageCard(driveBackup)
+
+        Spacer(Modifier.height(24.dp))
+
         var modernNavbarEnabled by remember { mutableStateOf(prefs.getBoolean("modern_navbar", true)) }
         Row(
             modifier = Modifier
@@ -383,6 +389,124 @@ fun SettingUI(onLogout: () -> Unit) {
             )
         ) {
             Text("Logout", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+
+/**
+ * Google-Account-style storage card: total used / total available, with a
+ * single segmented progress bar — green for Loomi's own message backup,
+ * light orange for everything else in the account's Drive/Gmail/Photos quota.
+ */
+@Composable
+fun DriveStorageCard(driveBackup: DriveBackupManager) {
+    val isDark = isSystemInDarkTheme()
+    var usage by remember { mutableStateOf<DriveStorageUsage?>(null) }
+
+    LaunchedEffect(Unit) {
+        driveBackup.fetchStorageUsage { usage = it }
+    }
+
+    val totalBytes = usage?.totalBytes ?: DriveBackupManager.DEFAULT_TOTAL_BYTES
+    val usedBytes = usage?.usedBytes ?: 0L
+    val messageBytes = (usage?.appUsedBytes ?: 0L).coerceAtMost(usedBytes)
+    val otherBytes = (usedBytes - messageBytes).coerceAtLeast(0L)
+
+    val messageFraction = if (totalBytes > 0) (messageBytes.toFloat() / totalBytes).coerceIn(0f, 1f) else 0f
+    val otherFraction = if (totalBytes > 0) (otherBytes.toFloat() / totalBytes).coerceIn(0f, 1f - messageFraction) else 0f
+
+    val animatedMessageFraction by animateFloatAsState(messageFraction, tween(600), label = "msg_storage_frac")
+    val animatedOtherFraction by animateFloatAsState(otherFraction, tween(600), label = "other_storage_frac")
+
+    val messageColor = Color(0xFF81C784)   // light green — Message Data
+    val otherColor = Color(0xFFFFCC80)     // light orange — Other Data
+    val trackColor = if (isDark) Color.White.copy(alpha = 0.08f) else Color(0xFFE3E8EA)
+
+    fun formatBytes(bytes: Long): String {
+        val gb = bytes / (1024.0 * 1024.0 * 1024.0)
+        return if (gb >= 0.1) String.format(Locale.US, "%.2f GB", gb)
+        else "${(bytes / (1024.0 * 1024.0)).roundToInt()} MB"
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(if (isDark) Color(0xFF1C1C1E) else Color(0xFFFBF7FC))
+            .padding(18.dp)
+    ) {
+        Text(
+            "Your storage is shared across Google\nDrive, Gmail, and Photos",
+            fontSize = 14.sp,
+            lineHeight = 19.sp,
+            color = if (isDark) Color.White.copy(0.7f) else Color(0xFF5B5B5B)
+        )
+
+        Spacer(Modifier.height(18.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Bottom
+        ) {
+            Text(
+                formatBytes(usedBytes),
+                fontSize = 26.sp,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                "${formatBytes(totalBytes)} total",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (isDark) Color.White.copy(0.6f) else Color(0xFF6B6B6B)
+            )
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(10.dp)
+                .clip(RoundedCornerShape(50))
+                .background(trackColor)
+        ) {
+            val totalWidth = maxWidth
+            Row(Modifier.fillMaxHeight()) {
+                Box(
+                    Modifier
+                        .width((totalWidth * animatedMessageFraction).coerceAtLeast(0.dp))
+                        .fillMaxHeight()
+                        .background(messageColor)
+                )
+                Box(
+                    Modifier
+                        .width((totalWidth * animatedOtherFraction).coerceAtLeast(0.dp))
+                        .fillMaxHeight()
+                        .background(otherColor)
+                )
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(8.dp).clip(CircleShape).background(messageColor))
+            Spacer(Modifier.width(6.dp))
+            Text(
+                "Message Data  ${(messageFraction * 100).roundToInt()}%",
+                fontSize = 12.sp,
+                color = if (isDark) Color.White.copy(0.75f) else Color(0xFF5B5B5B)
+            )
+            Spacer(Modifier.width(18.dp))
+            Box(Modifier.size(8.dp).clip(CircleShape).background(otherColor))
+            Spacer(Modifier.width(6.dp))
+            Text(
+                "Other Data  ${(otherFraction * 100).roundToInt()}%",
+                fontSize = 12.sp,
+                color = if (isDark) Color.White.copy(0.75f) else Color(0xFF5B5B5B)
+            )
         }
     }
 }
