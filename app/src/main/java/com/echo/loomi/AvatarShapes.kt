@@ -20,14 +20,15 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.delay
 import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.random.Random
 
 private const val COUNT = 6
 private const val CYCLE_MS = 5000L   // change every 5 seconds
-private const val MORPH_MS = 800L    // length of the change animation
+private const val MORPH_MS = 1500L   // length of the change animation
 
-private val MAX_BLUR = 8.dp       // raise for more blur
+private val MAX_BLUR = 14.dp      // raise for more blur
 
 private var startIndex by mutableIntStateOf(Random.nextInt(COUNT))
 private var now by mutableLongStateOf(SystemClock.uptimeMillis())
@@ -36,25 +37,39 @@ private var now by mutableLongStateOf(SystemClock.uptimeMillis())
 private val morphs: List<Morph> by lazy {
     val shapes = listOf(
         MaterialShapes.Cookie4Sided, MaterialShapes.Clover8Leaf, MaterialShapes.Bun,
-        MaterialShapes.Arrow, MaterialShapes.Clover4Leaf, MaterialShapes.Sunny
+        MaterialShapes.Arrow, MaterialShapes.Clover4Leaf, MaterialShapes.Pentagon
     )
     List(COUNT) { Morph(shapes[it], shapes[(it + 1) % COUNT]) }
 }
 
-private fun morphProgress(): Float =
-    ((now % CYCLE_MS - (CYCLE_MS - MORPH_MS)).toFloat() / MORPH_MS).coerceIn(0f, 1f)
+// 0 -> 1 with a very soft start and end
+private fun morphProgress(): Float {
+    val t = ((now % CYCLE_MS - (CYCLE_MS - MORPH_MS)).toFloat() / MORPH_MS).coerceIn(0f, 1f)
+    return t * t * t * (t * (t * 6f - 15f) + 10f)
+}
+
+// 0 -> 1 -> 0 during a change, used for blur and size
+private fun morphPulse(): Float {
+    val s = sin(morphProgress() * PI.toFloat())
+    return s * s
+}
 
 private class MorphShape(private val morph: Morph, private val progress: Float) : Shape {
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+        // the outline spins one full turn while it changes; the photo stays upright
+        val angle = progress * 2f * PI.toFloat()
+        val cosA = cos(angle)
+        val sinA = sin(angle)
+        fun x(px: Float, py: Float) = (0.5f + (px - 0.5f) * cosA - (py - 0.5f) * sinA) * size.width
+        fun y(px: Float, py: Float) = (0.5f + (px - 0.5f) * sinA + (py - 0.5f) * cosA) * size.height
+
         val path = Path()
-        val w = size.width
-        val h = size.height
         morph.asCubics(progress).forEachIndexed { i, c ->
-            if (i == 0) path.moveTo(c.anchor0X * w, c.anchor0Y * h)
+            if (i == 0) path.moveTo(x(c.anchor0X, c.anchor0Y), y(c.anchor0X, c.anchor0Y))
             path.cubicTo(
-                c.control0X * w, c.control0Y * h,
-                c.control1X * w, c.control1Y * h,
-                c.anchor1X * w, c.anchor1Y * h
+                x(c.control0X, c.control0Y), y(c.control0X, c.control0Y),
+                x(c.control1X, c.control1Y), y(c.control1X, c.control1Y),
+                x(c.anchor1X, c.anchor1Y), y(c.anchor1X, c.anchor1Y)
             )
         }
         path.close()
@@ -74,7 +89,10 @@ fun Modifier.autoShape(slot: Int, ring: Color = Color.Transparent, ringWidth: Dp
             shape = currentShape(slot)
             clip = true
             // blur is strongest in the middle of the change (Android 12 and newer)
-            val radius = sin(morphProgress() * PI.toFloat()) * MAX_BLUR.toPx()
+            val pulse = morphPulse()
+            scaleX = 1f - 0.08f * pulse   // small "breathe" in and out
+            scaleY = 1f - 0.08f * pulse
+            val radius = pulse * MAX_BLUR.toPx()
             renderEffect = if (radius > 0.5f) BlurEffect(radius, radius, TileMode.Clamp) else null
         }
         .drawWithContent {
