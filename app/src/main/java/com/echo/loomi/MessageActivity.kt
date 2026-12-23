@@ -41,6 +41,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Done
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.EmojiEmotions
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Palette
@@ -1819,6 +1820,7 @@ fun MessageScreen(
                 onGalleryClick = { galleryLauncher.launch("image/*") },
                 palette = palette,
                 focusRequester = focusRequester,
+                onEmojiPicked = { input += it },
                 contextTitle = contextTitle,
                 contextBody = contextBody,
                 contextIsEdit = ed != null,
@@ -1875,12 +1877,18 @@ fun MessageScreen(
         }
 
         deleteTarget?.let { target ->
-            MsgDeleteOverlay(
-                palette = palette,
-                onDismiss = { deleteTarget = null },
-                onConfirm = {
-                    deleteForEveryone(target)
-                    deleteTarget = null
+            AlertDialog(
+                onDismissRequest = { deleteTarget = null },
+                title = { Text("Delete message?") },
+                text = { Text("This deletes the message and all its data for everyone in this chat. It can't be undone.") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        deleteForEveryone(target)
+                        deleteTarget = null
+                    }) { Text("Delete", color = MsgRed) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { deleteTarget = null }) { Text("Cancel") }
                 }
             )
         }
@@ -1925,24 +1933,18 @@ internal fun MessageTopBar(
     val pal = palette ?: remember(isDark) { msgPalette(MsgStaticThemes[0], isDark) }
     val avatarData = avatar ?: rememberMsgAvatar(receiverImage)
     val isOnline = status == "Online"
-    // Explicit, theme-aware: white text in dark mode, dark text in light mode — never hardcoded black.
-    val nameColor = if (pal.isDark) Color.White else pal.onBar
-    val iconTint = nameColor.copy(alpha = 0.85f)
-    val barShape = RoundedCornerShape(bottomStart = 22.dp, bottomEnd = 22.dp)
+    val iconTint = pal.onBar.copy(alpha = 0.8f)
 
     Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .shadow(elevation = 4.dp, shape = barShape, ambientColor = Color.Black.copy(alpha = 0.12f))
-            .clip(barShape),
-        color = pal.bar
+        modifier = Modifier.fillMaxWidth(),
+        color = Color.Transparent
     ) {
         Column {
             Row(
                 modifier = Modifier
                     .statusBarsPadding()
                     .fillMaxWidth()
-                    .height(64.dp)
+                    .height(60.dp)
                     .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1961,7 +1963,6 @@ internal fun MessageTopBar(
                 Row(
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxHeight()
                         .clip(RoundedCornerShape(14.dp))
                         .clickable { onProfileClick() }
                         .padding(horizontal = 6.dp, vertical = 4.dp),
@@ -1970,18 +1971,13 @@ internal fun MessageTopBar(
                     MsgAvatarImage(
                         avatar = avatarData,
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(38.dp)
                             .clip(CircleShape)
                     )
 
                     Spacer(Modifier.width(10.dp))
 
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(40.dp),
-                        verticalArrangement = Arrangement.Center
-                    ) {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = receiverName,
                             fontSize = 16.sp,
@@ -1989,7 +1985,7 @@ internal fun MessageTopBar(
                             letterSpacing = (-0.2).sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            color = nameColor
+                            color = pal.onBar
                         )
                         val statusKey = when {
                             isTyping -> 0
@@ -1999,11 +1995,6 @@ internal fun MessageTopBar(
                         }
                         AnimatedContent(
                             targetState = statusKey,
-                            // Fixed here, once, so every state below is laid out inside the
-                            // SAME 16.dp box instead of each sizing itself differently — that
-                            // mismatch was what made the top bar jump/"shoot" on state changes.
-                            modifier = Modifier.height(16.dp),
-                            contentAlignment = Alignment.CenterStart,
                             transitionSpec = {
                                 (fadeIn(tween(220, delayMillis = 60)) + slideInVertically(tween(260)) { it / 2 }) togetherWith
                                         (fadeOut(tween(120)) + slideOutVertically(tween(200)) { -it / 2 })
@@ -2035,9 +2026,10 @@ internal fun MessageTopBar(
                                     text = if (lastSeen > 0) "Last seen ${formatLastSeen(lastSeen)}" else "Offline",
                                     fontSize = 11.sp,
                                     color = pal.muted,
-                                    fontWeight = FontWeight.Medium
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.height(16.dp)
                                 )
-                                else -> Spacer(Modifier.fillMaxWidth())
+                                else -> Spacer(Modifier.height(16.dp))
                             }
                         }
                     }
@@ -2270,8 +2262,18 @@ private fun MsgTypingBubble(avatar: MsgAvatar, palette: MsgPalette) {
 //  Input bar
 // ------------------------------------------------------------------------------------
 
+private val MsgEmojiList = listOf(
+    "😀", "😂", "🤣", "😊", "😍", "🥰", "😘", "😎",
+    "🤩", "🥳", "😉", "😋", "😜", "🤗", "🤔", "😅",
+    "😭", "😢", "🥺", "😡", "😱", "😴", "🙄", "😬",
+    "🙏", "👍", "👎", "👏", "🙌", "💪", "🤝", "🫶",
+    "❤️", "💔", "💖", "🧡", "💙", "💚", "🖤", "💯",
+    "🔥", "✨", "🎉", "🎂", "🌹", "⭐", "🌙", "☀️",
+    "🍕", "☕", "🎵", "📷", "✅", "❌", "👀", "👋"
+)
+
 /**
- * Input bar (your camera-circle style): camera, text field, gallery, send.
+ * Input bar (your camera-circle style): camera, text field, gallery, emoji, send.
  * The reply / edit card sits inside the bar. The keyboard Enter key sends the message.
  */
 @Composable
@@ -2287,9 +2289,12 @@ private fun ChatInputBar(
     contextTitle: String? = null,
     contextBody: String = "",
     contextIsEdit: Boolean = false,
-    onClearContext: () -> Unit = {}
+    onClearContext: () -> Unit = {},
+    onEmojiPicked: (String) -> Unit = {}
 ) {
     val shape = RoundedCornerShape(30.dp)
+    val focusManager = LocalFocusManager.current
+    var showEmoji by remember { mutableStateOf(false) }
     val hasText = text.isNotBlank()
 
     Column(modifier = modifier.animateContentSize(tween(180))) {
@@ -2381,7 +2386,8 @@ private fun ChatInputBar(
                     modifier = Modifier
                         .weight(1f)
                         .padding(vertical = 10.dp)
-                        .focusRequester(focusRequester),
+                        .focusRequester(focusRequester)
+                        .onFocusChanged { if (it.isFocused) showEmoji = false },
                     textStyle = TextStyle(color = palette.onBar, fontSize = 16.sp, fontFamily = MsgFontFamily),
                     cursorBrush = SolidColor(palette.accent),
                     maxLines = 5,
@@ -2414,6 +2420,21 @@ private fun ChatInputBar(
                     )
                 }
 
+                IconButton(
+                    onClick = {
+                        showEmoji = !showEmoji
+                        if (showEmoji) focusManager.clearFocus()
+                    },
+                    modifier = Modifier.size(38.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.EmojiEmotions,
+                        contentDescription = "Emoji",
+                        tint = if (showEmoji) palette.accentDeep else palette.onBar.copy(alpha = 0.6f),
+                        modifier = Modifier.size(23.dp)
+                    )
+                }
+
                 // send button pops in only when there is text
                 AnimatedVisibility(
                     visible = hasText,
@@ -2440,6 +2461,31 @@ private fun ChatInputBar(
             }
         }
 
+        if (showEmoji) {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(8),
+                modifier = Modifier
+                    .padding(horizontal = 10.dp, vertical = 8.dp)
+                    .fillMaxWidth()
+                    .height(210.dp)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(palette.surface)
+                    .border(0.5.dp, palette.hairline, RoundedCornerShape(24.dp)),
+                contentPadding = PaddingValues(8.dp)
+            ) {
+                items(count = MsgEmojiList.size) { i ->
+                    val emoji = MsgEmojiList[i]
+                    Box(
+                        modifier = Modifier
+                            .aspectRatio(1f)
+                            .clickable { onEmojiPicked(emoji) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(text = emoji, fontSize = 24.sp)
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -2925,7 +2971,7 @@ private fun MsgActionOverlay(
                         )
                         .clip(cardShape)
                         .background(palette.surface)
-                        .border(1.dp, Color.White, cardShape)
+                        .border(0.5.dp, palette.hairline, cardShape)
                         .pointerInput(Unit) { detectTapGestures { } }
                         .padding(vertical = 3.dp)
                 ) {
@@ -2981,87 +3027,6 @@ private fun MsgActionRow(label: String, tint: Color, onClick: () -> Unit) {
             .clickable { onClick() }
             .padding(horizontal = 14.dp, vertical = 9.dp)
     )
-}
-
-/**
- * Delete confirmation: a small floating card centered on screen with a light veil behind it,
- * styled like the rest of the chat UI (NOT a system AlertDialog full screen). Tapping outside,
- * or Cancel, dismisses; Delete removes the message for everyone.
- */
-@Composable
-private fun MsgDeleteOverlay(
-    palette: MsgPalette,
-    onDismiss: () -> Unit,
-    onConfirm: () -> Unit
-) {
-    val progress = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { progress.animateTo(1f, spring(dampingRatio = 0.85f, stiffness = 500f)) }
-    val cardShape = RoundedCornerShape(20.dp)
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .pointerInput(Unit) { detectTapGestures { onDismiss() } }
-            .drawBehind { drawRect(Color.Black.copy(alpha = 0.28f * progress.value)) },
-        contentAlignment = Alignment.Center
-    ) {
-        Column(
-            modifier = Modifier
-                .graphicsLayer {
-                    alpha = progress.value
-                    scaleX = 0.92f + 0.08f * progress.value
-                    scaleY = 0.92f + 0.08f * progress.value
-                }
-                .widthIn(min = 240.dp, max = 320.dp)
-                .padding(horizontal = 28.dp)
-                .shadow(elevation = 14.dp, shape = cardShape, ambientColor = Color.Black.copy(alpha = 0.18f))
-                .clip(cardShape)
-                .background(palette.surface)
-                .border(1.dp, Color.White, cardShape)
-                .pointerInput(Unit) { detectTapGestures { } }
-                .padding(20.dp)
-        ) {
-            Text(
-                text = "Delete message?",
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold,
-                color = palette.onBar
-            )
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = "This deletes the message and all its data for everyone in this chat. It can't be undone.",
-                fontSize = 13.sp,
-                color = palette.onBar.copy(alpha = 0.75f)
-            )
-            Spacer(Modifier.height(18.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End
-            ) {
-                Text(
-                    text = "Cancel",
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = palette.onBar,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable { onDismiss() }
-                        .padding(horizontal = 14.dp, vertical = 8.dp)
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = "Delete",
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MsgRed,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable { onConfirm() }
-                        .padding(horizontal = 14.dp, vertical = 8.dp)
-                )
-            }
-        }
-    }
 }
 
 /** Tap the top bar: only chat theme choices (saved in the chat, both people get the same theme). */
