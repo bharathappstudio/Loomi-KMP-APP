@@ -3,7 +3,8 @@ package com.echo.loomi
 import android.util.Base64
 
 object EncryptionUtils {
-    private const val KEY = "loomi_secret_key" // In a real app, this would be a per-user key exchange
+    // Legacy compatibility obfuscation only. It is not a cryptographic E2EE implementation.
+    private const val KEY = "loomi_secret_key"
 
     fun encrypt(text: String): String {
         val bytes = text.toByteArray()

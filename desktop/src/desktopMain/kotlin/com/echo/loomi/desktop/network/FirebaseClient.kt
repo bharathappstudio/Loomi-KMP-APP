@@ -21,7 +21,9 @@ object FirebaseClient {
     private val gson = Gson()
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
-    private const val FIREBASE_API_KEY = "AIzaSyBjC3-mCdWDP28kA293ZKEsWZPPnjRqr-0"
+    private fun firebaseApiKey(): String =
+        System.getenv("LOOMI_FIREBASE_API_KEY")?.takeIf { it.isNotBlank() }
+            ?: throw IllegalStateException("Firebase API configuration is not available")
 
     var authToken: String? = null
     var refreshToken: String? = null
@@ -30,7 +32,7 @@ object FirebaseClient {
     var onTokenRefreshed: ((idToken: String, refreshToken: String) -> Unit)? = null
 
     private val activeListeners = mutableMapOf<String, Job>()
-    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private var scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
     fun initAuth(token: String, uid: String, refresh: String? = null) {
         authToken = token
@@ -41,7 +43,7 @@ object FirebaseClient {
     suspend fun refreshAuthToken(): Boolean {
         val refresh = refreshToken ?: return false
         return withContext(Dispatchers.IO) {
-            val url = "https://securetoken.googleapis.com/v1/token?key=$FIREBASE_API_KEY"
+            val url = "https://securetoken.googleapis.com/v1/token?key=${firebaseApiKey()}"
             val body = FormBody.Builder()
                 .add("grant_type", "refresh_token")
                 .add("refresh_token", refresh)
@@ -295,5 +297,15 @@ object FirebaseClient {
     fun stopAll() {
         activeListeners.forEach { (_, job) -> job.cancel() }
         activeListeners.clear()
+        scope.cancel()
+    }
+
+    fun clearAuth() {
+        stopAll()
+        authToken = null
+        refreshToken = null
+        currentUid = null
+        onTokenRefreshed = null
+        scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     }
 }

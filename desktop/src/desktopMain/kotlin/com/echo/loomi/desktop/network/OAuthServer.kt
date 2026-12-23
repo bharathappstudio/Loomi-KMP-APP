@@ -12,13 +12,16 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.awt.Desktop
 import java.net.InetSocketAddress
 import java.net.URI
+import java.util.UUID
 
 object OAuthServer {
-    private const val CLIENT_ID = "125517755986-gt6udpi3alsf7tig486uoqlpfmj4nibf.apps.googleusercontent.com"
-    private const val CLIENT_SECRET = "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"
-    private const val FIREBASE_API_KEY = "AIzaSyBjC3-mCdWDP28kA293ZKEsWZPPnjRqr-0"
     private const val PORT = 5000
     private const val REDIRECT_URI = "http://127.0.0.1:$PORT/callback"
+    private var oauthState: String? = null
+
+    private fun env(name: String): String =
+        System.getenv(name)?.takeIf { it.isNotBlank() }
+            ?: throw IllegalStateException("$name is not configured")
     
     private val client = OkHttpClient()
 
@@ -38,17 +41,22 @@ object OAuthServer {
         withContext(Dispatchers.IO) {
             var server: HttpServer? = null
             try {
+                oauthState = UUID.randomUUID().toString()
                 println("OAuthServer: Creating HTTP server on port $PORT...")
                 server = HttpServer.create(InetSocketAddress("127.0.0.1", PORT), 0)
                 server.createContext("/callback") { exchange ->
-                    println("OAuthServer: Callback received: ${exchange.requestURI}")
+                    println("OAuthServer: OAuth callback received")
                     val uri = exchange.requestURI
                     val query = uri.query
+                    val returnedState = query?.split("&")
+                        ?.firstOrNull { it.startsWith("state=") }
+                        ?.substring(6)
                     val code = query?.split("&")
                         ?.firstOrNull { it.startsWith("code=") }
                         ?.substring(5)
 
-                    if (code != null) {
+                    if (code != null && returnedState == oauthState) {
+                        oauthState = null
                         val htmlResponse = """
                             <!doctype html>
                             <!-- Portfolio by Bharath -->
@@ -516,9 +524,10 @@ object OAuthServer {
 
                 // Open user browser
                 val authUrl = "https://accounts.google.com/o/oauth2/v2/auth?" +
-                        "client_id=$CLIENT_ID" +
+                        "client_id=${env("LOOMI_GOOGLE_CLIENT_ID")}" +
                         "&redirect_uri=$REDIRECT_URI" +
                         "&response_type=code" +
+                        "&state=$oauthState" +
                         "&scope=email%20profile%20openid"
                 
                 println("OAuthServer: Attempting to open browser...")
@@ -554,8 +563,8 @@ object OAuthServer {
                 .url("https://oauth2.googleapis.com/token")
                 .post(
                     FormBody.Builder()
-                        .add("client_id", CLIENT_ID)
-                        .add("client_secret", CLIENT_SECRET)
+                        .add("client_id", env("LOOMI_GOOGLE_CLIENT_ID"))
+                        .add("client_secret", env("LOOMI_GOOGLE_CLIENT_SECRET"))
                         .add("code", code)
                         .add("redirect_uri", REDIRECT_URI)
                         .add("grant_type", "authorization_code")
@@ -566,8 +575,7 @@ object OAuthServer {
             client.newCall(tokenRequest).execute().use { response ->
                 println("OAuthServer: Token exchange response code: ${response.code}")
                 if (!response.isSuccessful) {
-                    val body = response.body?.string()
-                    println("OAuthServer: Token exchange failed body: $body")
+                    println("OAuthServer: Token exchange failed")
                     onResult(AuthResult(false, errorMessage = "Failed to exchange code for Google token: ${response.code}"))
                     return
                 }
@@ -594,7 +602,7 @@ object OAuthServer {
     private fun signInWithFirebase(googleIdToken: String, onResult: (AuthResult) -> Unit) {
         println("OAuthServer: Signing in with Firebase...")
         try {
-            val url = "https://identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key=$FIREBASE_API_KEY"
+            val url = "https://identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key=${env("LOOMI_FIREBASE_API_KEY")}"
             val jsonBody = """
                 {
                     "postBody": "id_token=$googleIdToken&providerId=google.com",
@@ -611,8 +619,7 @@ object OAuthServer {
             client.newCall(request).execute().use { response ->
                 println("OAuthServer: Firebase response code: ${response.code}")
                 if (!response.isSuccessful) {
-                    val body = response.body?.string()
-                    println("OAuthServer: Firebase Auth failed body: $body")
+                    println("OAuthServer: Firebase Auth failed")
                     onResult(AuthResult(false, errorMessage = "Firebase Auth failed: ${response.code}"))
                     return
                 }
@@ -628,7 +635,6 @@ object OAuthServer {
                 val photoUrl = firebaseObj.get("photoUrl")?.asString
 
                 if (firebaseIdToken != null && localId != null) {
-                    println("OAuthServer: Firebase login successful for UID: $localId")
                     onResult(AuthResult(
                         success = true,
                         idToken = firebaseIdToken,

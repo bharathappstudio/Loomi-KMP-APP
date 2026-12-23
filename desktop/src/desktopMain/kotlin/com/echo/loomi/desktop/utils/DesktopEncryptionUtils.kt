@@ -3,6 +3,7 @@ package com.echo.loomi.desktop.utils
 import java.util.Base64
 
 object DesktopEncryptionUtils {
+    // Legacy compatibility obfuscation only. It is not a cryptographic E2EE implementation.
     private const val KEY = "loomi_secret_key"
 
     fun encrypt(text: String): String {

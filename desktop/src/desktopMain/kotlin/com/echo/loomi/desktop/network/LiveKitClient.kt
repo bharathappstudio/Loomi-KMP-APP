@@ -21,15 +21,19 @@ import io.livekit.server.RoomName
  * upgraded to full audio support on desktop as well.
  */
 object LiveKitClient {
-    private const val LIVEKIT_API_KEY = "APIBrf77AzhaNyr"
-    private const val LIVEKIT_API_SECRET = "i0rnVXJkC0cHiPjgVIYuSBDiXCGqnNi3UHlwJIXKjvF"
-    const val LIVEKIT_WS_URL = "wss://priya135-ue7efos2.livekit.cloud"
+    fun websocketUrl(): String =
+        System.getenv("LOOMI_LIVEKIT_WS_URL")?.takeIf { it.isNotBlank() }
+            ?: throw IllegalStateException("LiveKit WebSocket URL is not configured")
 
     /**
      * Generate a LiveKit JWT access token for the given room and participant.
      */
     fun generateToken(roomName: String, participantIdentity: String, participantName: String = participantIdentity): String {
-        val token = AccessToken(LIVEKIT_API_KEY, LIVEKIT_API_SECRET)
+        val apiKey = System.getenv("LOOMI_LIVEKIT_API_KEY")?.takeIf { it.isNotBlank() }
+            ?: throw IllegalStateException("LiveKit API key is not configured")
+        val apiSecret = System.getenv("LOOMI_LIVEKIT_API_SECRET")?.takeIf { it.isNotBlank() }
+            ?: throw IllegalStateException("LiveKit signing credentials must remain server-side")
+        val token = AccessToken(apiKey, apiSecret)
         token.identity = participantIdentity
         token.name = participantName
 

@@ -11,7 +11,6 @@ class LoomiFirebaseMessagingService : FirebaseMessagingService() {
 
     override fun onNewToken(token: String) {
         super.onNewToken(token)
-        Log.d("FCM", "New token: $token")
         val uid = FirebaseAuth.getInstance().currentUser?.uid
         if (uid != null) {
             val dbRef = FirebaseDatabase.getInstance("https://echo-loomi-app-default-rtdb.firebaseio.com/").reference
@@ -25,8 +24,6 @@ class LoomiFirebaseMessagingService : FirebaseMessagingService() {
 
     override fun onMessageReceived(message: RemoteMessage) {
         super.onMessageReceived(message)
-        
-        Log.d("FCM", "Message received from: ${message.from}")
 
         val powerManager = getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
         val wakeLock = powerManager.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "Loomi:FCMWakeLock")
@@ -40,9 +37,7 @@ class LoomiFirebaseMessagingService : FirebaseMessagingService() {
                 if (type == "call") {
                     if (!isAppInForeground) {
                         val callerId = data["callerId"] ?: ""
-                        val callerName = data["callerName"] ?: "Unknown"
-                        val callerImage = data["callerImage"] ?: ""
-                        NotificationHelper.showCallNotification(applicationContext, callerId, callerName, callerImage)
+                        NotificationHelper.showCallNotification(applicationContext, callerId, "Incoming call", "")
                     }
                 } else if (type == "screenshot") {
                     if (!isAppInForeground) {
@@ -60,20 +55,19 @@ class LoomiFirebaseMessagingService : FirebaseMessagingService() {
                     NotificationHelper.showSOSNotification(applicationContext, senderName, email, battery, deviceModel, lat, lon, timestamp)
                 } else {
                     if (!isAppInForeground) {
-                        val senderName = data["senderName"] ?: data["title"] ?: "New Message"
-                        val messageText = data["messageText"] ?: data["body"] ?: ""
+                        val senderName = "New Message"
                         val senderId = data["senderId"] ?: ""
                         val senderImage = data["senderImage"] ?: ""
                         val chatId = data["chatId"] ?: ""
                         if (senderId.isNotEmpty()) {
-                            NotificationHelper.showMessageNotification(applicationContext, senderId, senderName, senderImage, messageText, chatId)
+                            NotificationHelper.showMessageNotification(applicationContext, senderId, senderName, senderImage, "You have a new message", chatId)
                         }
                     }
                 }
             } else {
                 if (!isAppInForeground) {
                     message.notification?.let { notification ->
-                        NotificationHelper.showMessageNotification(applicationContext, "system", notification.title ?: "Loomi", "", notification.body ?: "", "system_chat")
+                        NotificationHelper.showMessageNotification(applicationContext, "system", "Loomi", "", "New notification", "system_chat")
                     }
                 }
             }
