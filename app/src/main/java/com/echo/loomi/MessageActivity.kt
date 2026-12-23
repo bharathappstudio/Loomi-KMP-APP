@@ -977,12 +977,7 @@ private fun msgQuickAvatar(img: String): MsgAvatar = when {
 
 private fun msgDecodeAvatar(img: String): MsgAvatar = try {
     val bytes = Base64.decode(img.substringAfter("base64,"), Base64.DEFAULT)
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-    var sample = 1
-    while (bounds.outWidth / (sample * 2) >= 200 && bounds.outHeight / (sample * 2) >= 200) sample *= 2
-    val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-    val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+    val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)   // full resolution
     if (bmp != null) MsgAvatar(bmp.asImageBitmap(), null) else MsgAvatar(null, R.drawable.logo)
 } catch (_: Throwable) {
     MsgAvatar(null, R.drawable.logo)
@@ -1011,7 +1006,10 @@ private fun MsgAvatarImage(avatar: MsgAvatar, modifier: Modifier = Modifier) {
         )
     } else {
         AsyncImage(
-            model = avatar.model,
+            model = coil.request.ImageRequest.Builder(androidx.compose.ui.platform.LocalContext.current)
+                .data(avatar.model)
+                .size(coil.size.Size.ORIGINAL)
+                .build(),
             contentDescription = null,
             modifier = modifier,
             contentScale = ContentScale.Crop,
@@ -1067,6 +1065,7 @@ fun MessageScreen(
     onBack: () -> Unit,
     onImageClick: (String) -> Unit
 ) {
+    RerollAvatarShapeOnOpen()
     val isDark = isSystemInDarkTheme()
     val auth = FirebaseAuth.getInstance()
     val currentUid = auth.currentUser?.uid ?: return
@@ -1983,7 +1982,7 @@ internal fun MessageTopBar(
                         avatar = avatarData,
                         modifier = Modifier
                             .size(38.dp)
-                            .clip(CircleShape)
+                            .clip(avatarShape())
                     )
 
                     Spacer(Modifier.width(10.dp))
@@ -2228,7 +2227,7 @@ private fun MsgTypingBubble(avatar: MsgAvatar, palette: MsgPalette) {
             avatar = avatar,
             modifier = Modifier
                 .size(30.dp)
-                .clip(CircleShape)
+                .clip(avatarShape())
         )
         Spacer(Modifier.width(8.dp))
         Box(
@@ -2635,7 +2634,7 @@ internal fun ChatBubble(
                     avatar = avatar,
                     modifier = Modifier
                         .size(30.dp)
-                        .clip(CircleShape)
+                        .clip(avatarShape())
                 )
             } else {
                 Spacer(Modifier.width(30.dp))

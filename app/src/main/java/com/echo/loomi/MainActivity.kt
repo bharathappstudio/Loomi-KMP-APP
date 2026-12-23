@@ -430,6 +430,7 @@ fun MainContent(
     onCameraClick: () -> Unit,
     onShortsClick: () -> Unit
 ) {
+    RerollAvatarShapeOnOpen()
     val isDark = isSystemInDarkTheme()
     val context = LocalContext.current
     // Seed instantly from the local cache so the chat list isn't blank while Firebase loads.
@@ -797,10 +798,10 @@ fun MainContent(
                                     modifier = Modifier
                                         .size(50.dp)
                                         .align(Alignment.CenterStart)
-                                        .clip(CircleShape)
+                                        .clip(avatarShape())
                                         .background(
                                             if (isDark) Color.White else Color(0xFFFFFCDC),
-                                            CircleShape
+                                            avatarShape()
                                         )
                                         .combinedClickable(
                                             onClick = {
@@ -865,7 +866,7 @@ fun MainContent(
                                                 ImageRequest.Builder(context)
                                                     .data(data)
                                                     .crossfade(true)
-                                                    .size(120, 120)
+                                                    .size(coil.size.Size.ORIGINAL)
                                                     .build()
                                             }
                                             AsyncImage(
@@ -874,7 +875,7 @@ fun MainContent(
                                                 modifier = Modifier
                                                     .fillMaxSize()
                                                     .padding(2.5.dp) // Ring effect
-                                                    .clip(CircleShape),
+                                                    .clip(avatarShape()),
                                                 contentScale = ContentScale.Crop,
                                                 error = painterResource(R.drawable.logo)
                                             )
@@ -1257,7 +1258,7 @@ fun SnapChatItem(user: SnapUser, onClick: () -> Unit, onLongClick: () -> Unit, i
         else if (isDark) Color.White.copy(alpha = 0.2f)
         else Color(0xFFFFD54F).copy(alpha = 0.5f)
 
-        Box(modifier = Modifier.size(50.dp).border(width = 2.dp, color = statusColor, shape = CircleShape).background(MaterialTheme.colorScheme.surface, CircleShape), contentAlignment = Alignment.Center) {
+        Box(modifier = Modifier.size(50.dp).border(width = 2.dp, color = statusColor, shape = avatarShape()).background(MaterialTheme.colorScheme.surface, avatarShape()), contentAlignment = Alignment.Center) {
             val context = LocalContext.current
             val imageRequest = remember(user.imageName) {
                 val data: Any = if (user.imageName.startsWith("data:image")) {
@@ -1278,13 +1279,13 @@ fun SnapChatItem(user: SnapUser, onClick: () -> Unit, onLongClick: () -> Unit, i
                 ImageRequest.Builder(context)
                     .data(data)
                     .crossfade(true)
-                    .size(150, 150)
+                    .size(coil.size.Size.ORIGINAL)
                     .build()
             }
             AsyncImage(
                 model = imageRequest,
                 contentDescription = null,
-                modifier = Modifier.padding(4.dp).clip(CircleShape),
+                modifier = Modifier.padding(4.dp).clip(avatarShape()),
                 contentScale = ContentScale.Crop,
                 error = painterResource(R.drawable.logo)
             )
@@ -1494,7 +1495,7 @@ private fun buildProfileImageRequest(
     return ImageRequest.Builder(context)
         .data(data)
         .crossfade(true)
-        .size(sizePx, sizePx)
+        .size(coil.size.Size.ORIGINAL)
         .build()
 }
 
@@ -1600,8 +1601,8 @@ fun UserActionOverlay(
                 contentDescription = null,
                 modifier = Modifier
                     .size(64.dp)
-                    .clip(CircleShape)
-                    .border(2.dp, Color.White.copy(alpha = if (isDark) 0.25f else 0.90f), CircleShape),
+                    .clip(avatarShape())
+                    .border(2.dp, Color.White.copy(alpha = if (isDark) 0.25f else 0.90f), avatarShape()),
                 contentScale = ContentScale.Crop,
                 error = painterResource(R.drawable.logo)
             )

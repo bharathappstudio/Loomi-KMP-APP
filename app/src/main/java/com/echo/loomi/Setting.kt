@@ -120,6 +120,7 @@ class Setting : ComponentActivity() {
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalAnimationApi::class)
 @Composable
 fun SettingUI(driveBackup: DriveBackupManager, onLogout: () -> Unit) {
+    RerollAvatarShapeOnOpen()
 
     val isDark = isSystemInDarkTheme()
     val context = LocalContext.current
@@ -271,12 +272,13 @@ fun SettingUI(driveBackup: DriveBackupManager, onLogout: () -> Unit) {
                         if (photoUrl != null) {
                             AsyncImage(
                                 model = photoUrl,
+                                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                                 contentDescription = null,
-                                modifier = Modifier.fillMaxSize().clip(CircleShape).border(1.dp, if (isDark) Color.White.copy(0.2f) else Color.Transparent, CircleShape)
+                                modifier = Modifier.fillMaxSize().clip(avatarShape()).border(1.dp, if (isDark) Color.White.copy(0.2f) else Color.Transparent, avatarShape())
                             )
                         } else {
                             Box(
-                                modifier = Modifier.fillMaxSize().clip(CircleShape).background(if (isDark) Color.White.copy(0.1f) else Color(0xFFF9FBE7)),
+                                modifier = Modifier.fillMaxSize().clip(avatarShape()).background(if (isDark) Color.White.copy(0.1f) else Color(0xFFF9FBE7)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(name.firstOrNull()?.toString() ?: "?", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
