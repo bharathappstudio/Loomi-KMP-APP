@@ -89,7 +89,7 @@ The responsive browser UI lives in `web/` and can be previewed locally with:
 python3 -m http.server 8000 --directory web
 ```
 
-Pushing changes to `web/` on `main` deploys the static site to GitHub Pages through `.github/workflows/web-deploy.yml`. If Pages has not been enabled for the repository, select **Settings → Pages → GitHub Actions** first.
+Pushing changes to `web/` on the default branch deploys the static site to GitHub Pages through `.github/workflows/web-deploy.yml`. GitHub Pages must use the **GitHub Actions** source under **Settings → Pages**.
 
 The current browser app is a local preview: sample conversations and messages are stored only in the browser and do not sync with Android or Desktop. Production sign-in, Firebase messaging, and audio calls are not wired up in the web client.
 

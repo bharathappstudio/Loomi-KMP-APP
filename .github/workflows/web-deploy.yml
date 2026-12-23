@@ -2,7 +2,7 @@ name: Deploy Loomi Web Preview
 
 on:
   push:
-    branches: [main]
+    branches: [audit/security-kmp-hardening]
     paths:
       - "web/**"
       - ".github/workflows/web-deploy.yml"
