@@ -92,3 +92,49 @@ KMP source inventory:
 - Review Firebase Realtime Database Rules and Storage Rules for UID ownership, membership, and rate limits.
 - Complete Android and desktop device QA for logout, room switch, reconnect, offline send, duplicate send, call teardown, and notification privacy.
 - Verify no backup, device transfer, crash report, or analytics sink exposes tokens or message content.
+
+## Edited and Added Files
+
+- `AUDIT_REPORT.md`
+- `settings.gradle.kts`
+- `gradlew`
+- `app/src/main/AndroidManifest.xml`
+- `app/src/main/res/xml/backup_rules.xml`
+- `app/src/main/res/xml/data_extraction_rules.xml`
+- `app/src/main/res/xml/network_security_config.xml`
+- `app/src/main/java/com/echo/loomi/EncryptionUtils.kt`
+- `app/src/main/java/com/echo/loomi/LiveKitManager.kt`
+- `app/src/main/java/com/echo/loomi/LoomiFirebaseMessagingService.kt`
+- `app/src/main/java/com/echo/loomi/ChatMessage.kt`
+- `app/src/main/java/com/echo/loomi/DirectReplyReceiver.kt`
+- `app/src/main/java/com/echo/loomi/MessageActivity.kt`
+- `desktop/build.gradle.kts`
+- `desktop/src/commonMain/kotlin/com/echo/loomi/common/MessagingSafety.kt`
+- `desktop/src/commonTest/kotlin/com/echo/loomi/common/MessagingSafetyTest.kt`
+- `desktop/src/desktopMain/kotlin/com/echo/loomi/desktop/Main.kt`
+- `desktop/src/desktopMain/kotlin/com/echo/loomi/desktop/network/DesktopAudioService.kt`
+- `desktop/src/desktopMain/kotlin/com/echo/loomi/desktop/network/FirebaseClient.kt`
+- `desktop/src/desktopMain/kotlin/com/echo/loomi/desktop/network/LiveKitClient.kt`
+- `desktop/src/desktopMain/kotlin/com/echo/loomi/desktop/network/OAuthServer.kt`
+- `desktop/src/desktopMain/kotlin/com/echo/loomi/desktop/ui/MainScreen.kt`
+- `desktop/src/desktopMain/kotlin/com/echo/loomi/desktop/utils/DesktopEncryptionUtils.kt`
+
+## Verification Commands
+
+- `./gradlew :app:compileDebugKotlin :desktop:compileKotlinDesktop`
+  - **FAIL**: wrapper was not executable in the cloned checkout (`Permission denied`).
+- `bash ./gradlew :app:compileDebugKotlin :desktop:compileKotlinDesktop`
+  - **FAIL**: Gradle attempted to auto-download JDK 21 through Foojay but the toolchain endpoint was unavailable.
+- `apt-get update -qq && apt-get install -y -qq openjdk-21-jdk`
+  - **PASS**: JDK 21 installed for local verification.
+- `JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64 bash ./gradlew :app:compileDebugKotlin :desktop:compileKotlinDesktop`
+  - **FAIL**: Foojay settings plugin could not be resolved in the available network environment.
+- After removing the now-unneeded Foojay settings plugin:
+  `JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64 bash ./gradlew :app:compileDebugKotlin :desktop:compileKotlinDesktop`
+  - **FAIL**: Android Gradle Plugin `9.5.3` could not be resolved from configured repositories.
+- `JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64 bash ./gradlew :desktop:allTests`
+  - **FAIL**: Android Gradle Plugin `9.5.3` resolution failed before source compilation/test execution.
+- Repository secret-pattern scan:
+  - **PASS** for removed OAuth, LiveKit, and private signing patterns outside `app/google-services.json`; the Firebase configuration in `google-services.json` remains public client configuration.
+
+No Gradle compile or test result is claimed as passing because plugin/dependency resolution was unavailable in this environment.
