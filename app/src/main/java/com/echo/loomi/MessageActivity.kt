@@ -1283,9 +1283,11 @@ fun MessageScreen(
         val off = database.child("chats").child(chatId).child("messageExtras").listen { snap ->
             val map = HashMap<String, MsgExtra>()
             // messages the other user deleted for everyone: wipe them from this phone too
+            val removedIds = HashSet<String>()
             for (d in snap.child("__deleted").children) {
                 val id = d.key ?: continue
                 if (deletedIds.add(id)) {
+                    removedIds.add(id)
                     messagesList.removeAll { it.id == id }
                     MsgImageCache.remove(id)
                     localStore.deleteAsync(chatId, id)
@@ -1293,6 +1295,7 @@ fun MessageScreen(
                     localExtras.remove(id)
                 }
             }
+            driveBackup.deleteMessages(chatId, removedIds)   // remove from Drive too
             for (child in snap.children) {
                 val key = child.key ?: continue
                 if (key == "__theme" || key == "__deleted") continue
@@ -1363,6 +1366,10 @@ fun MessageScreen(
                 }
                 // keep a copy on this phone; the cloud copy is deleted after 24 hours
                 val expired = System.currentTimeMillis() - msg.timestamp > MSG_CLOUD_TTL_MS
+                // back up received messages right away, and any message before its cloud copy is removed
+                val justReceived = msg.senderId == receiverUid &&
+                        System.currentTimeMillis() - msg.timestamp < 60_000L
+                if (justReceived || expired) driveBackup.backupMessage(chatId, msg)
                 localStore.upsertAsync(chatId, msg) {
                     if (expired) {
                         val chatRef = database.child("chats").child(chatId)
@@ -1378,6 +1385,8 @@ fun MessageScreen(
                 val idx = messagesList.indexOfFirst { it.id == msg.id }
                 if (idx >= 0 && messagesList[idx] != msg) messagesList[idx] = msg
                 localStore.upsertAsync(chatId, msg)
+                // the other person edited their message: update the Drive copy
+                if (msg.senderId == receiverUid) driveBackup.updateMessageText(chatId, msg.id, msg.message)
             }
 
             override fun onChildRemoved(snapshot: DataSnapshot) {

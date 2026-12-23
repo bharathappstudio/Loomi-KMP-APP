@@ -59,33 +59,39 @@ data class DriveStorageUsage(val totalBytes: Long, val usedBytes: Long, val appU
 class DriveBackupManager(private val activity: ComponentActivity) {
 
     private val driveScope = Scope("https://www.googleapis.com/auth/drive.appdata")
-    private val io = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
 
     @Volatile private var cachedToken: String? = null
     @Volatile private var tokenExpiresAtMs: Long = 0L
-    private var pendingConsentCallback: ((Boolean) -> Unit)? = null
+    private val pendingConsentCallbacks = mutableListOf<(Boolean) -> Unit>()
 
     companion object {
+        /** One queue for all screens, so two writes never overwrite each other. */
+        private val io = Executors.newSingleThreadExecutor()
+
         /** Google's standard free-tier quota, used only if Drive's own "limit" field is ever missing. */
         const val DEFAULT_TOTAL_BYTES = 15L * 1024 * 1024 * 1024
     }
 
     private val consentLauncher: ActivityResultLauncher<IntentSenderRequest> =
         activity.registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
-            val cb = pendingConsentCallback
-            pendingConsentCallback = null
             try {
                 val authResult = Identity.getAuthorizationClient(activity)
                     .getAuthorizationResultFromIntent(result.data)
                 cachedToken = authResult.accessToken
                 tokenExpiresAtMs = System.currentTimeMillis() + 50 * 60 * 1000L
-                cb?.invoke(cachedToken != null)
+                finishConsent(cachedToken != null)
             } catch (e: Exception) {
                 Log.e("DRIVE_BACKUP", "Drive consent failed/cancelled", e)
-                cb?.invoke(false)
+                finishConsent(false)
             }
         }
+
+    private fun finishConsent(granted: Boolean) {
+        val waiting = pendingConsentCallbacks.toList()
+        pendingConsentCallbacks.clear()
+        waiting.forEach { it(granted) }
+    }
 
     /**
      * Gets (silently refreshing if needed) or asks for Drive access.
@@ -101,19 +107,19 @@ class DriveBackupManager(private val activity: ComponentActivity) {
         Identity.getAuthorizationClient(activity).authorize(request)
             .addOnSuccessListener { authResult ->
                 if (authResult.hasResolution()) {
-                    pendingConsentCallback = onResult
+                    pendingConsentCallbacks.add(onResult)
+                    // the consent screen is already opening: just wait for it
+                    if (pendingConsentCallbacks.size > 1) return@addOnSuccessListener
                     try {
                         val sender = authResult.pendingIntent?.intentSender
                         if (sender == null) {
-                            pendingConsentCallback = null
-                            onResult(false)
+                            finishConsent(false)
                             return@addOnSuccessListener
                         }
                         consentLauncher.launch(IntentSenderRequest.Builder(sender).build())
                     } catch (e: Exception) {
                         Log.e("DRIVE_BACKUP", "Could not launch Drive consent", e)
-                        pendingConsentCallback = null
-                        onResult(false)
+                        finishConsent(false)
                     }
                 } else {
                     cachedToken = authResult.accessToken
@@ -140,7 +146,7 @@ class DriveBackupManager(private val activity: ComponentActivity) {
                 try {
                     val token = cachedToken ?: return@execute
                     val fileId = findOrCreateFile(token, chatId) ?: return@execute
-                    val arr = JSONArray(downloadFile(token, fileId) ?: "[]")
+                    val arr = JSONArray(downloadFile(token, fileId) ?: return@execute)
                     for (i in 0 until arr.length()) {
                         if (arr.getJSONObject(i).optString("id") == msg.id) return@execute // already backed up
                     }
@@ -214,6 +220,29 @@ class DriveBackupManager(private val activity: ComponentActivity) {
                     if (changed) updateFile(token, fileId, kept.toString())
                 } catch (e: Exception) {
                     Log.e("DRIVE_BACKUP", "deleteMessage($chatId) failed", e)
+                }
+            }
+        }
+    }
+
+    /** Removes several messages with one download + one upload. */
+    fun deleteMessages(chatId: String, msgIds: Set<String>) {
+        if (msgIds.isEmpty()) return
+        ensureAccess { granted ->
+            if (!granted) return@ensureAccess
+            io.execute {
+                try {
+                    val token = cachedToken ?: return@execute
+                    val fileId = findFile(token, chatId) ?: return@execute
+                    val arr = JSONArray(downloadFile(token, fileId) ?: return@execute)
+                    val kept = JSONArray()
+                    for (i in 0 until arr.length()) {
+                        val o = arr.getJSONObject(i)
+                        if (o.optString("id") !in msgIds) kept.put(o)
+                    }
+                    if (kept.length() != arr.length()) updateFile(token, fileId, kept.toString())
+                } catch (e: Exception) {
+                    Log.e("DRIVE_BACKUP", "deleteMessages($chatId) failed", e)
                 }
             }
         }
@@ -322,33 +351,29 @@ class DriveBackupManager(private val activity: ComponentActivity) {
     private fun fetchAppDataUsageBytes(token: String): Long {
         var total = 0L
         var pageToken: String? = null
-        try {
-            do {
-                val pageParam = pageToken?.let { "&pageToken=${URLEncoder.encode(it, "UTF-8")}" } ?: ""
-                val url = URL(
-                    "https://www.googleapis.com/drive/v3/files?spaces=appDataFolder" +
-                        "&fields=nextPageToken,files(size)&pageSize=1000$pageParam"
-                )
-                val conn = (url.openConnection() as HttpURLConnection).apply {
-                    requestMethod = "GET"
-                    setRequestProperty("Authorization", "Bearer $token")
-                }
-                try {
-                    if (conn.responseCode != 200) break
-                    val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
-                    json.optJSONArray("files")?.let { files ->
-                        for (i in 0 until files.length()) {
-                            total += files.getJSONObject(i).optString("size").toLongOrNull() ?: 0L
-                        }
+        do {
+            val pageParam = pageToken?.let { "&pageToken=${URLEncoder.encode(it, "UTF-8")}" } ?: ""
+            val url = URL(
+                "https://www.googleapis.com/drive/v3/files?spaces=appDataFolder" +
+                    "&fields=nextPageToken,files(size)&pageSize=1000$pageParam"
+            )
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                setRequestProperty("Authorization", "Bearer $token")
+            }
+            try {
+                if (conn.responseCode != 200) throw java.io.IOException("files.list HTTP ${conn.responseCode}")
+                val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+                json.optJSONArray("files")?.let { files ->
+                    for (i in 0 until files.length()) {
+                        total += files.getJSONObject(i).optString("size").toLongOrNull() ?: 0L
                     }
-                    pageToken = json.optString("nextPageToken").ifBlank { null }
-                } finally {
-                    conn.disconnect()
                 }
-            } while (pageToken != null)
-        } catch (e: Exception) {
-            Log.e("DRIVE_BACKUP", "appDataFolder usage query failed", e)
-        }
+                pageToken = json.optString("nextPageToken").ifBlank { null }
+            } finally {
+                conn.disconnect()
+            }
+        } while (pageToken != null)
         return total
     }
 
@@ -362,13 +387,10 @@ class DriveBackupManager(private val activity: ComponentActivity) {
             setRequestProperty("Authorization", "Bearer $token")
         }
         return try {
-            if (conn.responseCode != 200) return null
+            if (conn.responseCode != 200) throw java.io.IOException("findFile HTTP ${conn.responseCode}")
             val body = conn.inputStream.bufferedReader().use { it.readText() }
             val files = JSONObject(body).optJSONArray("files")
             if (files != null && files.length() > 0) files.getJSONObject(0).optString("id") else null
-        } catch (e: Exception) {
-            Log.e("DRIVE_BACKUP", "findFile failed", e)
-            null
         } finally {
             conn.disconnect()
         }
