@@ -106,10 +106,10 @@ sudo pacman -S dpkg fakeroot
 ./gradlew :desktop:createDistributable
 
 # 3. Convert to Arch package using debtap
-debtap desktop/build/compose/binaries/main/deb/loomi_1.0.0_amd64.deb
+debtap desktop/build/compose/binaries/main/deb/loomi_1.7.0_amd64.deb
 
 # 4. Install the package
-sudo pacman -U loomi-1.0.0-1-x86_64.pkg.tar.zst
+sudo pacman -U loomi-1.7.0-1-x86_64.pkg.tar.zst
 ```
 
 ### 🍎 iOS (Requires Mac + Xcode)

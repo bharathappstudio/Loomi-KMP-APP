@@ -149,7 +149,7 @@ compose.desktop {
                 org.jetbrains.compose.desktop.application.dsl.TargetFormat.Deb
             )
             packageName = "Loomi"
-            packageVersion = "1.0.0"
+            packageVersion = "1.7.0"
             
             // macOS specific
             macOS {
