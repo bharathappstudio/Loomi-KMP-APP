@@ -19,11 +19,15 @@ import androidx.graphics.shapes.Morph
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.delay
+import kotlin.math.PI
+import kotlin.math.sin
 import kotlin.random.Random
 
 private const val COUNT = 6
 private const val CYCLE_MS = 5000L   // change every 5 seconds
 private const val MORPH_MS = 800L    // length of the change animation
+
+private val MAX_BLUR = 8.dp       // raise for more blur
 
 private var startIndex by mutableIntStateOf(Random.nextInt(COUNT))
 private var now by mutableLongStateOf(SystemClock.uptimeMillis())
@@ -36,6 +40,9 @@ private val morphs: List<Morph> by lazy {
     )
     List(COUNT) { Morph(shapes[it], shapes[(it + 1) % COUNT]) }
 }
+
+private fun morphProgress(): Float =
+    ((now % CYCLE_MS - (CYCLE_MS - MORPH_MS)).toFloat() / MORPH_MS).coerceIn(0f, 1f)
 
 private class MorphShape(private val morph: Morph, private val progress: Float) : Shape {
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
@@ -57,8 +64,7 @@ private class MorphShape(private val morph: Morph, private val progress: Float) 
 
 private fun currentShape(slot: Int): Shape {
     val index = ((startIndex + slot + now / CYCLE_MS) % COUNT).toInt()
-    val progress = ((now % CYCLE_MS - (CYCLE_MS - MORPH_MS)).toFloat() / MORPH_MS).coerceIn(0f, 1f)
-    return MorphShape(morphs[index], progress)
+    return MorphShape(morphs[index], morphProgress())
 }
 
 /** Clips to a shape that morphs every 5 seconds. Different slots show different shapes. */
@@ -67,6 +73,9 @@ fun Modifier.autoShape(slot: Int, ring: Color = Color.Transparent, ringWidth: Dp
         .graphicsLayer {
             shape = currentShape(slot)
             clip = true
+            // blur is strongest in the middle of the change (Android 12 and newer)
+            val radius = sin(morphProgress() * PI.toFloat()) * MAX_BLUR.toPx()
+            renderEffect = if (radius > 0.5f) BlurEffect(radius, radius, TileMode.Clamp) else null
         }
         .drawWithContent {
             drawContent()
