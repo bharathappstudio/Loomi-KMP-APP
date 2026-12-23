@@ -39,10 +39,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.withStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -400,6 +396,7 @@ fun DriveStorageCard(driveBackup: DriveBackupManager) {
     val messageColor = Color(0xFF81C784)   // light green — Message Data
     val otherColor = Color(0xFFFFCC80)     // light orange — Other Data
     val trackColor = if (isDark) Color.White.copy(alpha = 0.08f) else Color(0xFFE3E8EA)
+    val legendColor = if (isDark) Color.White.copy(0.75f) else Color(0xFF5B5B5B)
 
     fun formatBytes(bytes: Long): String {
         val gb = bytes / (1024.0 * 1024.0 * 1024.0)
@@ -419,14 +416,12 @@ fun DriveStorageCard(driveBackup: DriveBackupManager) {
         ) {
             Text(
                 formatBytes(usedBytes),
-                fontFamily = FontFamily.Monospace,
                 fontSize = 26.sp,
                 fontWeight = FontWeight.Medium,
                 color = MaterialTheme.colorScheme.onSurface
             )
             Text(
                 "${formatBytes(totalBytes)} total",
-                fontFamily = FontFamily.Monospace,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = if (isDark) Color.White.copy(0.6f) else Color(0xFF6B6B6B)
@@ -465,27 +460,17 @@ fun DriveStorageCard(driveBackup: DriveBackupManager) {
             Box(Modifier.size(8.dp).clip(CircleShape).background(messageColor))
             Spacer(Modifier.width(6.dp))
             Text(
-                buildAnnotatedString {
-                    append("Message Data  ")
-                    withStyle(SpanStyle(fontFamily = FontFamily.Monospace)) {
-                        append(String.format(Locale.US, "%05.2f%%", messageFraction * 100))
-                    }
-                },
+                "Message Data  " + String.format(Locale.US, "%05.2f%%", messageFraction * 100),
                 fontSize = 12.sp,
-                color = if (isDark) Color.White.copy(0.75f) else Color(0xFF5B5B5B)
+                color = legendColor
             )
             Spacer(Modifier.width(18.dp))
             Box(Modifier.size(8.dp).clip(CircleShape).background(otherColor))
             Spacer(Modifier.width(6.dp))
             Text(
-                buildAnnotatedString {
-                    append("Other Data  ")
-                    withStyle(SpanStyle(fontFamily = FontFamily.Monospace)) {
-                        append(String.format(Locale.US, "%05.2f%%", otherFraction * 100))
-                    }
-                },
+                "Other Data  " + String.format(Locale.US, "%05.2f%%", otherFraction * 100),
                 fontSize = 12.sp,
-                color = if (isDark) Color.White.copy(0.75f) else Color(0xFF5B5B5B)
+                color = legendColor
             )
         }
     }
