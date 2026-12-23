@@ -1509,6 +1509,7 @@ fun MessageScreen(
 
     fun sendPayload(payload: String) {
         val msgId = database.child("chats").child(chatId).push().key ?: return
+        if (knownIds.contains(msgId)) return
         val quoted = replyTo
         if (quoted != null) {
             // write the reply data first, so the quote is there the moment the message shows up
@@ -1525,7 +1526,8 @@ fun MessageScreen(
             senderId = currentUid,
             receiverId = receiverUid,
             message = payload,
-            timestamp = System.currentTimeMillis()
+            timestamp = System.currentTimeMillis(),
+            idempotencyKey = msgId
         )
         database.child("chats").child(chatId).child(msgId).setValue(message)
         driveBackup.backupMessage(chatId, message)
@@ -1534,7 +1536,7 @@ fun MessageScreen(
 
     fun sendText() {
         val text = input.trim()
-        if (text.isEmpty()) return
+        if (text.isEmpty() || text.length > 10_000) return
         val ed = editing
         if (ed != null) {
             val newEncrypted = EncryptionUtils.encrypt(text)

@@ -76,7 +76,8 @@ data class ChatMessage(
     val senderId: String = "",
     val receiverId: String = "",
     val message: String = "",
-    val timestamp: Long = 0
+    val timestamp: Long = 0,
+    val idempotencyKey: String = ""
 )
 
 data class CallData(
@@ -865,18 +866,22 @@ fun ChatPane(
     var input by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    val sentIdempotencyKeys = remember { mutableSetOf<String>() }
     
     val sendMessage = {
-        if (input.isNotBlank()) {
+        if (input.isNotBlank() && input.trim().length <= 10_000) {
             val uid = FirebaseClient.currentUid
             if (uid != null) {
                 val cid = if (uid < receiver.uid) "${uid}_${receiver.uid}" else "${receiver.uid}_$uid"
+                val idempotencyKey = UUID.randomUUID().toString()
+                sentIdempotencyKeys.add(idempotencyKey)
                 val msg = ChatMessage(
                     UUID.randomUUID().toString(),
                     uid,
                     receiver.uid,
                     DesktopEncryptionUtils.encrypt(input.trim()),
-                    System.currentTimeMillis()
+                    System.currentTimeMillis(),
+                    idempotencyKey
                 )
                 FirebaseClient.push("chats/$cid", msg) {}
                 input = ""

@@ -5,5 +5,6 @@ data class ChatMessage(
     val senderId: String = "",
     val receiverId: String = "",
     val message: String = "",
-    val timestamp: Long = 0
+    val timestamp: Long = 0,
+    val idempotencyKey: String = ""
 )

@@ -17,6 +17,7 @@ class DirectReplyReceiver : BroadcastReceiver() {
         val notificationId = intent.getIntExtra("notificationId", 0)
 
         if (!replyText.isNullOrBlank()) {
+            if (replyText.length > 10_000) return
             val auth = FirebaseAuth.getInstance()
             val currentUid = auth.currentUser?.uid ?: return
             val database = FirebaseDatabase.getInstance("https://echo-loomi-app-default-rtdb.firebaseio.com/").reference
@@ -30,7 +31,8 @@ class DirectReplyReceiver : BroadcastReceiver() {
                 senderId = currentUid,
                 receiverId = receiverUid,
                 message = encryptedMessage,
-                timestamp = System.currentTimeMillis()
+                timestamp = System.currentTimeMillis(),
+                idempotencyKey = msgId
             )
             
             database.child("chats").child(chatId).child(msgId).setValue(message)

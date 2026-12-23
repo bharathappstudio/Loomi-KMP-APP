@@ -147,8 +147,7 @@ fun startApp() = application {
                                     }
                                     SESSION_FILE.delete()
                                     session = null
-                                    FirebaseClient.authToken = null
-                                    FirebaseClient.currentUid = null
+                                    FirebaseClient.clearAuth()
                                     currentScreen = SCREEN_LOGIN
                                 }
                             },

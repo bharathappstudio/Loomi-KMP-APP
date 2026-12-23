@@ -10,7 +10,7 @@ object DesktopAudioService {
     private var targetDataLine: TargetDataLine? = null
     private var sourceDataLine: SourceDataLine? = null
     private var isRunning = false
-    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private var scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
     fun startCallAudio() {
         if (isRunning) return
@@ -52,6 +52,8 @@ object DesktopAudioService {
 
     fun stopCallAudio() {
         isRunning = false
+        scope.cancel()
+        scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
         try {
             targetDataLine?.stop()
             targetDataLine?.close()
