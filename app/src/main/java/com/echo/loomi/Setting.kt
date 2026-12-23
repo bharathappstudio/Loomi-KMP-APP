@@ -143,7 +143,7 @@ fun SettingUI(driveBackup: DriveBackupManager, onLogout: () -> Unit) {
     val isPreviewing = isChipPressed || isSliderPressed || isSliderDragged
 
     val prefs = remember { context.getSharedPreferences("echo_prefs", Context.MODE_PRIVATE) }
-    val userBlurValue by remember { mutableFloatStateOf(prefs.getFloat("user_blur", 40f).takeIf { it > 0f } ?: 40f) }
+    var userBlurValue by remember { mutableFloatStateOf(prefs.getFloat("user_blur", 40f).takeIf { it > 0f } ?: 40f) }
 
     val animatedUserBlur by animateFloatAsState(
         targetValue = if (isPreviewing) userBlurValue else 0f,
@@ -160,7 +160,7 @@ fun SettingUI(driveBackup: DriveBackupManager, onLogout: () -> Unit) {
     val view = androidx.compose.ui.platform.LocalView.current
     if (!view.isInEditMode) {
         SideEffect {
-            val window = (context as ComponentActivity).window
+            val window = (context as androidx.activity.ComponentActivity).window
             val insetsController = WindowCompat.getInsetsController(window, view)
             insetsController.isAppearanceLightStatusBars = !isDark
             insetsController.isAppearanceLightNavigationBars = !isDark
@@ -224,112 +224,117 @@ fun SettingUI(driveBackup: DriveBackupManager, onLogout: () -> Unit) {
                 .padding(16.dp)
         ) {
 
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    Icons.Default.ArrowBack,
-                    contentDescription = "Back",
-                    modifier = Modifier.clickable { (context as? ComponentActivity)?.finish() },
-                    tint = MaterialTheme.colorScheme.onSurface
-                )
-                Spacer(Modifier.width(16.dp))
-                Text("Settings", fontSize = 20.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface)
-            }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                Icons.Default.ArrowBack,
+                contentDescription = null,
+                modifier = Modifier.clickable { (context as? ComponentActivity)?.finish() },
+                tint = MaterialTheme.colorScheme.onSurface
+            )
+            Spacer(Modifier.width(16.dp))
+            Text("Settings", fontSize = 20.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface)
+        }
 
-            Spacer(Modifier.height(28.dp))
+        Spacer(Modifier.height(28.dp))
 
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
 
-                Box(
-                    modifier = Modifier.size(55.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    AnimatedContent(
-                        targetState = isProfileLoading,
-                        transitionSpec = {
-                            (fadeIn(tween(600)) + scaleIn(initialScale = 0.8f))
-                                .togetherWith(fadeOut(tween(600)))
-                        },
-                        label = "profile"
-                    ) { loading ->
-                        if (loading) {
-                            LoadingIndicator(
-                                modifier = Modifier
-                                    .size(56.dp)
-                                    .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-                                    .drawWithContent {
-                                        drawContent()
-                                        drawRect(
-                                            brush = Brush.linearGradient(colors = listOf(c1, c2, c3)),
-                                            blendMode = BlendMode.SrcAtop
-                                        )
-                                    },
-                                color = Color.White
+            Box(
+                modifier = Modifier.size(55.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                AnimatedContent(
+                    targetState = isProfileLoading,
+                    transitionSpec = {
+                        (fadeIn(tween(600)) + scaleIn(initialScale = 0.8f))
+                            .togetherWith(fadeOut(tween(600)))
+                    },
+                    label = ""
+                ) { loading ->
+                    if (loading) {
+                        // ✅ FIX: Using c1, c2, c3 which match the defined variables above
+                        LoadingIndicator(
+                            modifier = Modifier
+                                .size(56.dp)
+                                .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                                .drawWithContent {
+                                    drawContent()
+                                    drawRect(
+                                        brush = Brush.linearGradient(
+                                            colors = listOf(c1, c2, c3)
+                                        ),
+                                        blendMode = BlendMode.SrcAtop
+                                    )
+                                },
+                            color = Color.White
+                        )
+                    } else {
+                        if (photoUrl != null) {
+                            AsyncImage(
+                                model = photoUrl,
+                                contentDescription = null,
+                                modifier = Modifier.fillMaxSize().clip(CircleShape).border(1.dp, if (isDark) Color.White.copy(0.2f) else Color.Transparent, CircleShape)
                             )
                         } else {
-                            if (photoUrl != null) {
-                                AsyncImage(
-                                    model = photoUrl,
-                                    contentDescription = null,
-                                    modifier = Modifier.fillMaxSize().clip(CircleShape).border(1.dp, if (isDark) Color.White.copy(0.2f) else Color.Transparent, CircleShape)
-                                )
-                            } else {
-                                Box(
-                                    modifier = Modifier.fillMaxSize().clip(CircleShape).background(if (isDark) Color.White.copy(0.1f) else Color(0xFFF9FBE7)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(name.firstOrNull()?.toString() ?: "?", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                                }
+                            Box(
+                                modifier = Modifier.fillMaxSize().clip(CircleShape).background(if (isDark) Color.White.copy(0.1f) else Color(0xFFF9FBE7)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(name.firstOrNull()?.toString() ?: "?", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
                             }
                         }
                     }
                 }
-
-                Spacer(Modifier.width(16.dp))
-
-                Column {
-                    Text(name, fontSize = 18.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface)
-                    Text(email, fontSize = 14.sp, color = if (isDark) Color.White.copy(0.6f) else Color(0xFF6B6B6B))
-                }
             }
 
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.width(16.dp))
 
-            // Bubble Animation Logic
-            val transition = rememberInfiniteTransition(label = "bubbles")
-            val up1 by transition.animateFloat(-120f, 120f, infiniteRepeatable(tween(7000, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "up1")
-            val up2 by transition.animateFloat(120f, -120f, infiniteRepeatable(tween(9000, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "up2")
-            val side1 by transition.animateFloat(-50f, 50f, infiniteRepeatable(tween(8000, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "side1")
-            val side2 by transition.animateFloat(50f, -50f, infiniteRepeatable(tween(10000, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "side2")
+            Column {
+                Text(name, fontSize = 18.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface)
+                Text(email, fontSize = 14.sp, color = if (isDark) Color.White.copy(0.6f) else Color(0xFF6B6B6B))
+            }
+        }
 
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(20.dp))
-                    .border(2.dp, if (isDark) Color.White.copy(0.1f) else Color.White, RoundedCornerShape(20.dp))
-                    .background(if (isDark) Color(0xFF1B1F1C) else Color(0xFFE8F5E9))
-            ) {
-                val bubbleColor = if (isDark) Color.White.copy(0.05f) else Color.White.copy(alpha = 0.75f)
-                // bubbles fill the card without changing its height
-                Box(Modifier.matchParentSize()) {
-                    Box(Modifier.size(22.dp).offset(30.dp + side1.dp, up1.dp).background(bubbleColor, CircleShape))
-                    Box(Modifier.size(18.dp).offset(70.dp, up2.dp).background(bubbleColor, CircleShape))
-                    Box(Modifier.size(14.dp).offset(120.dp + side2.dp, up1.dp + 30.dp).background(bubbleColor, CircleShape))
-                    Box(Modifier.size(26.dp).offset(160.dp, up2.dp + 50.dp).background(bubbleColor, CircleShape))
-                }
+        Spacer(Modifier.height(20.dp))
 
+        // Bubble Animation Logic
+        val transition = rememberInfiniteTransition(label = "bubbles")
+        val up1 by transition.animateFloat(-120f, 120f, infiniteRepeatable(tween(7000, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "")
+        val up2 by transition.animateFloat(120f, -120f, infiniteRepeatable(tween(9000, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "")
+        val side1 by transition.animateFloat(-50f, 50f, infiniteRepeatable(tween(8000, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "")
+        val side2 by transition.animateFloat(50f, -50f, infiniteRepeatable(tween(10000, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "")
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+                .border(2.dp, if (isDark) Color.White.copy(0.1f) else Color.White, RoundedCornerShape(20.dp))
+                .background(if (isDark) Color(0xFF1B1F1C) else Color(0xFFE8F5E9))
+        ) {
+            val bubbleColor = if (isDark) Color.White.copy(0.05f) else Color(0xFFFFFFFF).copy(alpha = 0.75f)
+            // bubbles fill the card without changing its height
+            Box(Modifier.matchParentSize()) {
+                Box(Modifier.size(22.dp).offset(30.dp + side1.dp, up1.dp).background(bubbleColor, CircleShape))
+                Box(Modifier.size(18.dp).offset(70.dp, up2.dp).background(bubbleColor, CircleShape))
+                Box(Modifier.size(14.dp).offset(120.dp + side2.dp, up1.dp + 30.dp).background(bubbleColor, CircleShape))
+                Box(Modifier.size(26.dp).offset(160.dp, up2.dp + 50.dp).background(bubbleColor, CircleShape))
+            }
+
+            Column(Modifier.fillMaxWidth()) {
                 DriveStorageCard(driveBackup)
             }
-
-            Spacer(Modifier.height(16.dp))
-            SettingRow("Permissions") { context.startActivity(Intent(context, PermissionsActivity::class.java)) }
-            SettingRow("APP-Release") { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://gitlab.com/jarvisvbharath11/Loomi/-/blob/release-apk/app/release/app-release.apk?ref_type=heads"))) }
-            SettingRow("Give feedback") { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://cal.com/ui-studio13"))) }
-            SettingRow("Call to Developer") { context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:+917094589909"))) }
-            SettingRow("About") { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/bharathappstudio"))) }
-            SettingRow("Updating LOOMI") { context.startActivity(Intent(context, EchoActivity::class.java)) }
-
-            Spacer(Modifier.height(100.dp)) // Space for Logout Button
         }
+
+        Spacer(Modifier.height(16.dp))
+        SettingRow("Permissions") { context.startActivity(Intent(context, PermissionsActivity::class.java)) }
+        SettingRow("APP-Release") { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://gitlab.com/jarvisvbharath11/Loomi/-/blob/release-apk/app/release/app-release.apk?ref_type=heads"))) }
+        SettingRow("Give feedback") { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://cal.com/ui-studio13"))) }
+        SettingRow("Call to Developer") { context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:+917094589909"))) }
+        SettingRow("About") { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/bharathappstudio"))) }
+        SettingRow("Updating LOOMI") { context.startActivity(Intent(context, EchoActivity::class.java)) }
+
+        Spacer(Modifier.height(100.dp)) // Space for Logout Button
+    }
 
         Button(
             onClick = onLogout,
@@ -352,14 +357,16 @@ fun SettingUI(driveBackup: DriveBackupManager, onLogout: () -> Unit) {
 }
 
 /**
- * Shows the real size of Loomi's message backup in the user's Google Drive.
- * Updates every 10 seconds while the screen is open.
+ * Google-Account-style storage card: total used / total available, with a
+ * single segmented progress bar — green for Loomi's own message backup,
+ * light orange for everything else in the account's Drive/Gmail/Photos quota.
  */
 @Composable
 fun DriveStorageCard(driveBackup: DriveBackupManager) {
     val isDark = isSystemInDarkTheme()
-    val activity = LocalContext.current as ComponentActivity
     var usage by remember { mutableStateOf<DriveStorageUsage?>(null) }
+
+    val activity = LocalContext.current as ComponentActivity
     var canRefresh by remember { mutableStateOf(false) }
 
     // first load (may show the Drive permission screen once)
@@ -370,7 +377,7 @@ fun DriveStorageCard(driveBackup: DriveBackupManager) {
         }
     }
 
-    // auto update, only after Drive access works (so no repeated permission popups)
+    // auto update every 10 seconds while this screen is open
     LaunchedEffect(canRefresh) {
         if (canRefresh) {
             activity.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -383,14 +390,20 @@ fun DriveStorageCard(driveBackup: DriveBackupManager) {
     }
 
     val totalBytes = usage?.totalBytes ?: DriveBackupManager.DEFAULT_TOTAL_BYTES
-    val messageBytes = usage?.appUsedBytes ?: 0L
-    val fraction = if (totalBytes > 0) (messageBytes.toFloat() / totalBytes).coerceIn(0f, 1f) else 0f
-    val animatedFraction by animateFloatAsState(fraction, tween(600), label = "msg_storage_frac")
+    val usedBytes = usage?.usedBytes ?: 0L
+    val messageBytes = (usage?.appUsedBytes ?: 0L).coerceAtMost(usedBytes)
+    val otherBytes = (usedBytes - messageBytes).coerceAtLeast(0L)
 
-    val messageColor = Color(0xFF81C784)
+    val messageFraction = if (totalBytes > 0) (messageBytes.toFloat() / totalBytes).coerceIn(0f, 1f) else 0f
+    val otherFraction = if (totalBytes > 0) (otherBytes.toFloat() / totalBytes).coerceIn(0f, 1f - messageFraction) else 0f
+
+    val animatedMessageFraction by animateFloatAsState(messageFraction, tween(600), label = "msg_storage_frac")
+    val animatedOtherFraction by animateFloatAsState(otherFraction, tween(600), label = "other_storage_frac")
+
+    val messageColor = Color(0xFF81C784)   // light green — Message Data
+    val otherColor = Color(0xFFFFCC80)     // light orange — Other Data
     val trackColor = if (isDark) Color.White.copy(alpha = 0.08f) else Color(0xFFE3E8EA)
 
-    // 00.00 style, unit changes automatically: KB -> MB -> GB
     fun formatBytes(bytes: Long): String {
         val kb = bytes / 1024.0
         val mb = kb / 1024.0
@@ -407,20 +420,8 @@ fun DriveStorageCard(driveBackup: DriveBackupManager) {
             .fillMaxWidth()
             .padding(16.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(8.dp).clip(CircleShape).background(messageColor))
-            Spacer(Modifier.width(8.dp))
-            Text(
-                "Message Data",
-                fontSize = 14.sp,
-                color = if (isDark) Color.White.copy(0.75f) else Color(0xFF5B5B5B)
-            )
-        }
-
-        Spacer(Modifier.height(6.dp))
-
         Text(
-            if (usage == null) "--" else formatBytes(messageBytes),
+            formatBytes(usedBytes),
             fontSize = 26.sp,
             fontWeight = FontWeight.Medium,
             color = MaterialTheme.colorScheme.onSurface
@@ -435,13 +436,32 @@ fun DriveStorageCard(driveBackup: DriveBackupManager) {
                 .clip(RoundedCornerShape(50))
                 .background(trackColor)
         ) {
-            // small data is still visible on the bar
-            val barWidth = if (messageBytes > 0) (maxWidth * animatedFraction).coerceAtLeast(4.dp) else 0.dp
-            Box(
-                Modifier
-                    .width(barWidth)
-                    .fillMaxHeight()
-                    .background(messageColor)
+            val totalWidth = maxWidth
+            Row(Modifier.fillMaxHeight()) {
+                Box(
+                    Modifier
+                        .width((totalWidth * animatedMessageFraction).coerceAtLeast(if (messageBytes > 0) 4.dp else 0.dp))
+                        .fillMaxHeight()
+                        .background(messageColor)
+                )
+                Box(
+                    Modifier
+                        .width((totalWidth * animatedOtherFraction).coerceAtLeast(0.dp))
+                        .fillMaxHeight()
+                        .background(otherColor)
+                )
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(8.dp).clip(CircleShape).background(messageColor))
+            Spacer(Modifier.width(6.dp))
+            Text(
+                "Message Data  ${formatBytes(messageBytes)}",
+                fontSize = 12.sp,
+                color = if (isDark) Color.White.copy(0.75f) else Color(0xFF5B5B5B)
             )
         }
     }
