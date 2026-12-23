@@ -152,7 +152,6 @@ class MainActivity : ComponentActivity() {
                 Box(modifier = Modifier.fillMaxSize().blur(blurValue)) {
                     LaunchedEffect(Unit) {
                         KeepAliveWorker.schedule(applicationContext)
-                        checkBatteryOptimizations()
                     }
                     SnapStyleScreen(
                         onLogout = {
@@ -279,26 +278,6 @@ class MainActivity : ComponentActivity() {
         startService(serviceIntent)
         KeepAliveWorker.schedule(this)
         SecurityWorker.schedule(this)
-    }
-
-    private fun checkBatteryOptimizations() {
-        val packageName = packageName
-        val pm = getSystemService(POWER_SERVICE) as android.os.PowerManager
-        if (!pm.isIgnoringBatteryOptimizations(packageName)) {
-            try {
-                val intent = Intent().apply {
-                    action = android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS
-                    data = android.net.Uri.parse("package:$packageName")
-                }
-                startActivity(intent)
-            } catch (e: Exception) {
-                // Fallback to battery settings if direct request fails
-                try {
-                    val intent = Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-                    startActivity(intent)
-                } catch (ex: Exception) {}
-            }
-        }
     }
 
     override fun onDestroy() {

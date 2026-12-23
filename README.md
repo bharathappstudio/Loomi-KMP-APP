@@ -81,6 +81,18 @@ Loomi/
 ./gradlew :desktop:createDistributable # Portable folder
 ```
 
+### 🌐 Web browser preview
+
+The responsive browser app lives in `web/`. It uses Firebase Google sign-in and reads/writes the same Realtime Database users and chat records as Android and Desktop. The static deployment uses the public Firebase client settings in `app/google-services.json`; it does not include server credentials.
+
+```bash
+python3 -m http.server 8000
+```
+
+Open `http://localhost:8000/web/` after starting the local server. Before Google sign-in works, enable Google under **Firebase Console → Authentication → Sign-in method** and add `localhost` and `bharathappstudio.github.io` under **Authorized domains**. Realtime Database rules must permit the signed-in user to read contacts/chats and update their own profile.
+
+Pushing changes to `web/` on the default branch deploys the static site to GitHub Pages through `.github/workflows/web-deploy.yml`. GitHub Pages must use the **GitHub Actions** source under **Settings → Pages**. Google login, live text/photo messages, and online presence use the existing Loomi Firebase account; LiveKit audio calls are not implemented in the browser app.
+
 ### 🐧 Arch Linux / Archcraft Setup
 To build and install on Arch-based systems:
 ```bash
