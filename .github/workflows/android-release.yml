@@ -4,7 +4,7 @@ on:
   push:
     branches: [ main ]
     tags:
-      - 'v1.6'
+      - 'v*'
   workflow_dispatch:
 
 permissions:
@@ -25,6 +25,36 @@ jobs:
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
+
+      - name: Set Android version from release tag
+        if: ${{ startsWith(github.ref, 'refs/tags/') }}
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          import sys
+
+          match = re.fullmatch(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:\.(0|[1-9][0-9]*))?", os.environ["RELEASE_TAG"])
+          if not match:
+              sys.exit("Release tags must use vMAJOR.MINOR or vMAJOR.MINOR.PATCH")
+
+          major, minor, patch = (int(value or 0) for value in match.groups())
+          if minor > 999 or patch > 999:
+              sys.exit("Release tag minor and patch versions must be between 0 and 999")
+
+          version_code = major * 1_000_000 + minor * 1_000 + patch
+          if version_code > 2_100_000_000:
+              sys.exit("Release tag produces an Android versionCode above the supported maximum")
+
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env_file:
+              env_file.write(f"APP_VERSION_NAME={match.group(1)}.{match.group(2)}")
+              if match.group(3) is not None:
+                  env_file.write(f".{match.group(3)}")
+              env_file.write(f"\nAPP_VERSION_CODE={version_code}\n")
+          print(f"Building Android app version {match.group(0)[1:]} (versionCode {version_code})")
+          PY
 
       # For pushes to main, keep the rolling "latest" tag on the newest commit
       - name: Move rolling latest tag
