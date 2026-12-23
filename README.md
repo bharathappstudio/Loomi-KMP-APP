@@ -12,7 +12,7 @@
 
 <br/>
 
-> **Loomi** is a high-performance, cross-platform messaging ecosystem built with **Compose Multiplatform** and **Kotlin Multiplatform (KMP)**. It provides a seamless, Snapchat-inspired experience across Android, Windows, macOS, Linux, and iOS — featuring real-time encrypted chats, WebRTC audio calls, and silky-smooth shared UI components.
+> **Loomi** is a cross-platform messaging ecosystem built with **Compose Multiplatform** and **Kotlin Multiplatform (KMP)**. It provides a Snapchat-inspired experience across Android, Windows, macOS, Linux, and iOS, with real-time chat and shared UI components.
 
 <br/>
 
@@ -21,7 +21,7 @@
 - 📱 **Multi-Platform Sync**: Truly native apps for Android and Desktop (JVM), with iOS support via KMP.
 - 💬 **Real-time Messaging**: Instant message delivery powered by Firebase Realtime Database.
 - 📞 **HD Audio Calls**: Low-latency peer-to-peer audio calls using WebRTC.
-- 🔐 **E2E Encryption**: End-to-end encrypted message payloads (XOR/Base64).
+- 🔐 **Security status**: Chat is not end-to-end encrypted; see [Security status](#security-status) before using it for sensitive content.
 - 🎨 **Shared UI Components**: 95% of the UI code is shared across all platforms using Compose Multiplatform.
 - 🖼️ **Dynamic Themes**: Beautiful dark/light modes with smooth gradient transitions.
 - 📦 **Native Installers**: Ready-to-use `.msi` (Windows), `.dmg` (macOS), and `.deb` (Linux) packages.
@@ -107,22 +107,13 @@ sudo pacman -U loomi-1.0.0-1-x86_64.pkg.tar.zst
 
 ---
 
-## 🔐 Security & Encryption
+## Security status
 
-Loomi uses a proprietary **Security Standard v1.0** for all communications:
+The current chat implementation is **not end-to-end encrypted**. Its fixed-key XOR/Base64 text transformation is obfuscation, not encryption, and media is not end-to-end encrypted. Do not rely on it to protect sensitive content.
 
-1. **Payload Encryption**: All text messages are XOR-encrypted and Base64-encoded before hitting the database.
-2. **Session Persistence**: Desktop sessions are securely stored in `~/.gemini/antigravity/loomi_session.json`.
-3. **Signaling**: WebRTC signaling data is encrypted to prevent man-in-the-middle attacks.
+LiveKit signing credentials and token minting currently reside in client code. A trusted token service with a defined, authenticated room-membership policy is required before calls can be considered safe. Do not treat calls as securely authorized.
 
-```kotlin
-// Example Payload
-{
-  "senderId": "user_123",
-  "message": "e2e:SGVsbG8gV29ybGQh", // Encrypted "Hello World!"
-  "timestamp": 1715432100
-}
-```
+These are known limitations, not security guarantees. A reviewed, maintained E2EE protocol with support for Android, JVM Desktop, and iOS, plus the required service-side authorization contract, must be selected and integrated before either feature can be described as secure.
 
 ---
 
