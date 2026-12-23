@@ -83,15 +83,15 @@ Loomi/
 
 ### 🌐 Web browser preview
 
-The responsive browser UI lives in `web/` and can be previewed locally with:
+The responsive browser app lives in `web/`. It uses Firebase Google sign-in and reads/writes the same Realtime Database users and chat records as Android and Desktop. The static deployment uses the public Firebase client settings in `app/google-services.json`; it does not include server credentials.
 
 ```bash
-python3 -m http.server 8000 --directory web
+python3 -m http.server 8000
 ```
 
-Pushing changes to `web/` on the default branch deploys the static site to GitHub Pages through `.github/workflows/web-deploy.yml`. GitHub Pages must use the **GitHub Actions** source under **Settings → Pages**.
+Open `http://localhost:8000/web/` after starting the local server. Before Google sign-in works, enable Google under **Firebase Console → Authentication → Sign-in method** and add `localhost` and `bharathappstudio.github.io` under **Authorized domains**. Realtime Database rules must permit the signed-in user to read contacts/chats and update their own profile.
 
-The current browser app is a local preview: sample conversations and messages are stored only in the browser and do not sync with Android or Desktop. Production sign-in, Firebase messaging, and audio calls are not wired up in the web client.
+Pushing changes to `web/` on the default branch deploys the static site to GitHub Pages through `.github/workflows/web-deploy.yml`. GitHub Pages must use the **GitHub Actions** source under **Settings → Pages**. Google login, live text/photo messages, and online presence use the existing Loomi Firebase account; LiveKit audio calls are not implemented in the browser app.
 
 ### 🐧 Arch Linux / Archcraft Setup
 To build and install on Arch-based systems:

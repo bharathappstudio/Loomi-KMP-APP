@@ -19,6 +19,7 @@
 }
 
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 
 body {
   min-width: 320px;
@@ -32,6 +33,60 @@ body {
 
 button, input { font: inherit; }
 button { color: inherit; }
+button:focus-visible, input:focus-visible { outline: 2px solid #96bf56; outline-offset: 3px; }
+
+.auth-screen {
+  display: grid;
+  min-height: calc(100vh - clamp(0px, 4.6vw, 64px));
+  padding: 24px;
+  place-items: center;
+}
+.auth-card {
+  display: flex;
+  width: min(460px, 100%);
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: clamp(26px, 7vw, 52px);
+  background: var(--surface);
+  border: 1px solid rgb(38 48 39 / 7%);
+  border-radius: 24px;
+  box-shadow: var(--shadow);
+}
+.auth-eyebrow {
+  margin-top: 52px;
+  color: #858e80;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1.5px;
+}
+.auth-card h1 {
+  margin: 11px 0 8px;
+  font: 700 clamp(26px, 7vw, 36px) "Segoe UI", system-ui, sans-serif;
+  letter-spacing: -1.2px;
+}
+.auth-description { width: 100%; margin: 0 0 26px; color: var(--muted); font-size: 13px; line-height: 1.6; }
+.google-button {
+  display: flex;
+  width: 100%;
+  min-height: 50px;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  color: #202520;
+  background: #fff;
+  border: 1px solid #dfe3dd;
+  border-radius: 12px;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+}
+.google-button:hover:not(:disabled) { background: #f7f8f6; border-color: #b7c1b2; }
+.google-button:disabled { cursor: progress; opacity: .7; }
+.google-mark { font: 700 17px Arial, sans-serif; color: #4285f4; }
+.auth-message { width: 100%; min-height: 20px; margin: 15px 0 0; color: #697366; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.auth-message.is-error { color: #b23c3c; }
+.auth-footnote { width: 100%; margin: 24px 0 0; padding-top: 18px; color: #969c94; border-top: 1px solid var(--line); font-size: 11px; line-height: 1.6; }
 
 .app-shell {
   display: flex;
@@ -158,6 +213,13 @@ button { color: inherit; }
   background: #78cf7a;
   border-radius: 50%;
 }
+.presence-dot {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  margin: 0;
+  border: 2px solid var(--surface);
+}
 
 .conversation-list {
   flex: 1;
@@ -188,7 +250,9 @@ button { color: inherit; }
   color: #30362f;
   border-radius: 50%;
   font: 700 13px "Segoe UI", system-ui, sans-serif;
+  overflow: hidden;
 }
+.avatar img, .profile-avatar img { width: 100%; height: 100%; object-fit: cover; }
 .avatar-rose { background: #f7dedb; }
 .avatar-blue { background: #d8e6f4; }
 .avatar-gold { background: #f3e5c7; }
@@ -259,6 +323,8 @@ button { color: inherit; }
 .preview-notice > span { color: #728c4e; font-size: 14px; }
 .preview-notice p { margin: 0; line-height: 1.45; }
 .preview-notice strong { color: #39452d; font-weight: 700; }
+.preview-notice.is-error { color: #8d3939; background: #fff4f1; border-color: #f2dfda; }
+.preview-notice.is-error strong { color: #8d3939; }
 .message-area { position: relative; display: flex; flex: 1; min-height: 0; overflow: auto; }
 .empty-state {
   display: flex;
@@ -310,6 +376,7 @@ button { color: inherit; }
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
+.message-photo { display: block; width: min(320px, 65vw); max-height: 360px; border-radius: 10px; object-fit: cover; }
 .mine .message-bubble { color: #253021; background: #def1bd; border-radius: 15px 15px 4px 15px; }
 .message-time { display: block; margin-top: 5px; color: #929991; font-size: 9px; text-align: right; }
 .composer {
@@ -340,6 +407,7 @@ button { color: inherit; }
 }
 .send-button:disabled { cursor: not-allowed; opacity: .4; }
 .send-button:not(:disabled):hover { transform: translateY(-2px); }
+.attach-button { width: 34px; height: 34px; font-size: 23px; }
 .mobile-nav { display: none; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
 
@@ -358,8 +426,12 @@ body.dark {
 }
 body.dark .preview-notice { color: #b6c3a5; background: #293123; border-color: #353f2b; }
 body.dark .preview-notice strong { color: #d9e8c1; }
+body.dark .preview-notice.is-error { color: #efb4aa; background: #382624; border-color: #4b302d; }
+body.dark .preview-notice.is-error strong { color: #efb4aa; }
 body.dark .empty-hint { color: #b1bb9d; background: #293123; }
 body.dark .mine .message-bubble { color: #253021; }
+body.dark .google-button { color: #202520; }
+body.dark .auth-footnote { border-color: var(--line); }
 
 @media (max-width: 760px) {
   body { padding: 0; background: var(--surface); }

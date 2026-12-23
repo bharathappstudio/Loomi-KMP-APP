@@ -8,10 +8,28 @@
     <title>Loomi — Messages</title>
     <link rel="icon" href="favicon.svg" type="image/svg+xml">
     <link rel="stylesheet" href="styles.css">
-    <script src="app.js" defer></script>
+    <script type="module" src="app.js"></script>
   </head>
   <body>
-    <main class="app-shell">
+    <section class="auth-screen" id="auth-screen" aria-labelledby="auth-title">
+      <div class="auth-card">
+        <a class="brand" href="./" aria-label="Loomi home">
+          <span class="brand-mark" aria-hidden="true">l.</span>
+          <span>Loomi</span>
+        </a>
+        <span class="auth-eyebrow">YOUR SPACE, EVERYWHERE</span>
+        <h1 id="auth-title">Welcome back.</h1>
+        <p class="auth-description">Sign in with the Google account you use for Loomi on Android or Desktop.</p>
+        <button class="google-button" id="google-login" type="button" disabled>
+          <span class="google-mark" aria-hidden="true">G</span>
+          <span id="google-login-label">Connecting securely…</span>
+        </button>
+        <p class="auth-message" id="auth-message" role="status" aria-live="polite">Starting Loomi sign-in…</p>
+        <p class="auth-footnote">Your account is authenticated by Firebase. Your contacts and chats are loaded directly from Loomi.</p>
+      </div>
+    </section>
+
+    <main class="app-shell" id="app-shell" hidden>
       <aside class="sidebar" aria-label="Conversations">
         <header class="sidebar-header">
           <a class="brand" href="./" aria-label="Loomi home">
@@ -29,17 +47,18 @@
 
         <div class="section-heading">
           <span>MESSAGES</span>
-          <span class="online-label"><i></i> 3 online</span>
+          <span class="online-label"><i></i> <span id="online-count">0 online</span></span>
         </div>
         <nav class="conversation-list" id="conversation-list" aria-label="Message list"></nav>
 
         <footer class="sidebar-footer">
-          <div class="profile-avatar avatar-you" aria-hidden="true">Y</div>
+          <div class="profile-avatar avatar-you" id="current-avatar" aria-hidden="true">?</div>
           <div class="profile-copy">
-            <strong>You</strong>
-            <span>Preview account</span>
+            <strong id="current-name">Loading profile</strong>
+            <span id="current-email">Connecting</span>
           </div>
           <button class="icon-button theme-toggle" id="theme-toggle" type="button" aria-label="Switch color theme" title="Switch color theme">◐</button>
+          <button class="icon-button" id="sign-out" type="button" aria-label="Sign out" title="Sign out">↪</button>
         </footer>
       </aside>
 
@@ -49,7 +68,7 @@
           <div class="avatar header-avatar" id="header-avatar" aria-hidden="true"></div>
           <div class="header-person">
             <strong id="chat-name">Choose a conversation</strong>
-            <span id="chat-presence">Your messages stay in this browser</span>
+            <span id="chat-presence">Live Loomi conversations</span>
           </div>
           <div class="header-actions">
             <button class="icon-button" id="call-button" type="button" aria-label="Audio calls are not available in preview" title="Audio calls are not available in preview" disabled>☎</button>
@@ -57,22 +76,24 @@
           </div>
         </header>
 
-        <div class="preview-notice" role="status">
+        <div class="preview-notice" id="connection-notice" role="status" aria-live="polite">
           <span aria-hidden="true">ⓘ</span>
-          <p><strong>Browser preview</strong> Messages are saved on this device only and do not sync with Android or Desktop.</p>
+          <p><strong id="connection-title">Connected to Loomi</strong> <span id="connection-copy">Your account data and conversations sync with Android and Desktop.</span></p>
         </div>
 
         <div class="message-area" id="message-area" aria-live="polite">
           <div class="empty-state" id="empty-state">
             <div class="empty-art" aria-hidden="true"><span>l.</span><i>✦</i></div>
             <h1>Your people, one message away.</h1>
-            <p>Pick a conversation to see how Loomi feels on the web.</p>
-            <span class="empty-hint">A local preview — not connected to your Loomi account</span>
+            <p>Choose a contact to open your live conversation.</p>
+            <span class="empty-hint">Messages sync with your Loomi devices</span>
           </div>
           <div class="message-thread" id="message-thread" hidden></div>
         </div>
 
         <form class="composer" id="composer">
+          <button class="icon-button attach-button" id="photo-button" type="button" aria-label="Send a photo" title="Send a photo" disabled>＋</button>
+          <input class="sr-only" id="photo-input" type="file" accept="image/*">
           <label class="composer-input">
             <span class="sr-only">Write a message</span>
             <input id="message-input" type="text" maxlength="10000" placeholder="Select a conversation to start chatting" disabled autocomplete="off">
@@ -80,7 +101,6 @@
           <span class="composer-hint">Enter to send</span>
           <button class="send-button" id="send-button" type="submit" aria-label="Send message" disabled>↑</button>
         </form>
-        <div class="mobile-nav" aria-hidden="true"><span>◉</span><span>◌</span><span>◎</span></div>
       </section>
     </main>
   </body>
