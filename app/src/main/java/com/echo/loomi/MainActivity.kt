@@ -76,6 +76,7 @@ import android.util.Base64
 import android.graphics.BitmapFactory
 import androidx.compose.ui.graphics.asImageBitmap
 import coil.compose.AsyncImage
+import androidx.compose.foundation.lazy.itemsIndexed
 import coil.request.ImageRequest
 import com.echo.loomi.ui.theme.LoomiTheme
 import kotlinx.coroutines.delay
@@ -798,11 +799,8 @@ fun MainContent(
                                     modifier = Modifier
                                         .size(50.dp)
                                         .align(Alignment.CenterStart)
-                                        .clip(avatarShape())
-                                        .background(
-                                            if (isDark) Color.White else Color(0xFFFFFCDC),
-                                            avatarShape()
-                                        )
+                                        .autoShape(5)
+                                        .background(if (isDark) Color.White else Color(0xFFFFFCDC))
                                         .combinedClickable(
                                             onClick = {
                                                 context.startActivity(
@@ -875,7 +873,7 @@ fun MainContent(
                                                 modifier = Modifier
                                                     .fillMaxSize()
                                                     .padding(2.5.dp) // Ring effect
-                                                    .clip(avatarShape()),
+                                                    .autoShape(5),
                                                 contentScale = ContentScale.Crop,
                                                 error = painterResource(R.drawable.logo)
                                             )
@@ -1037,7 +1035,7 @@ fun MainContent(
                                                 contentPadding = PaddingValues(horizontal = 16.dp),
                                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                                             ) {
-                                                items(storiesList, key = { it.id }) { story ->
+                                                itemsIndexed(storiesList, key = { _, s -> s.id }) { index, story ->
                                                     Column(
                                                         horizontalAlignment = Alignment.CenterHorizontally,
                                                         modifier = Modifier.clickable {
@@ -1047,14 +1045,9 @@ fun MainContent(
                                                         Box(
                                                             modifier = Modifier
                                                                 .size(68.dp)
-                                                                .clip(CircleShape)
-                                                                .border(
-                                                                    2.dp,
-                                                                    Color(0xFF81C995),
-                                                                    CircleShape
-                                                                )
+                                                                .autoShape(index, Color(0xFF81C995))
                                                                 .padding(3.dp)
-                                                                .clip(CircleShape)
+                                                                .autoShape(index)
                                                                 .background(
                                                                     Color.Gray.copy(
                                                                         alpha = 0.1f
@@ -1258,7 +1251,7 @@ fun SnapChatItem(user: SnapUser, onClick: () -> Unit, onLongClick: () -> Unit, i
         else if (isDark) Color.White.copy(alpha = 0.2f)
         else Color(0xFFFFD54F).copy(alpha = 0.5f)
 
-        Box(modifier = Modifier.size(50.dp).border(width = 2.dp, color = statusColor, shape = avatarShape()).background(MaterialTheme.colorScheme.surface, avatarShape()), contentAlignment = Alignment.Center) {
+        Box(modifier = Modifier.size(50.dp).border(width = 2.dp, color = statusColor, shape = cloverShape()).background(MaterialTheme.colorScheme.surface, cloverShape()), contentAlignment = Alignment.Center) {
             val context = LocalContext.current
             val imageRequest = remember(user.imageName) {
                 val data: Any = if (user.imageName.startsWith("data:image")) {
@@ -1285,7 +1278,7 @@ fun SnapChatItem(user: SnapUser, onClick: () -> Unit, onLongClick: () -> Unit, i
             AsyncImage(
                 model = imageRequest,
                 contentDescription = null,
-                modifier = Modifier.padding(4.dp).clip(avatarShape()),
+                modifier = Modifier.padding(4.dp).clip(cloverShape()),
                 contentScale = ContentScale.Crop,
                 error = painterResource(R.drawable.logo)
             )
@@ -1601,8 +1594,8 @@ fun UserActionOverlay(
                 contentDescription = null,
                 modifier = Modifier
                     .size(64.dp)
-                    .clip(avatarShape())
-                    .border(2.dp, Color.White.copy(alpha = if (isDark) 0.25f else 0.90f), avatarShape()),
+                    .clip(cloverShape())
+                    .border(2.dp, Color.White.copy(alpha = if (isDark) 0.25f else 0.90f), cloverShape()),
                 contentScale = ContentScale.Crop,
                 error = painterResource(R.drawable.logo)
             )

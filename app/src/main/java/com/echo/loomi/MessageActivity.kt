@@ -1982,7 +1982,7 @@ internal fun MessageTopBar(
                         avatar = avatarData,
                         modifier = Modifier
                             .size(38.dp)
-                            .clip(avatarShape())
+                            .autoShape(4)
                     )
 
                     Spacer(Modifier.width(10.dp))
@@ -2227,7 +2227,7 @@ private fun MsgTypingBubble(avatar: MsgAvatar, palette: MsgPalette) {
             avatar = avatar,
             modifier = Modifier
                 .size(30.dp)
-                .clip(avatarShape())
+                .clip(cloverShape())
         )
         Spacer(Modifier.width(8.dp))
         Box(
@@ -2634,7 +2634,7 @@ internal fun ChatBubble(
                     avatar = avatar,
                     modifier = Modifier
                         .size(30.dp)
-                        .clip(avatarShape())
+                        .clip(cloverShape())
                 )
             } else {
                 Spacer(Modifier.width(30.dp))

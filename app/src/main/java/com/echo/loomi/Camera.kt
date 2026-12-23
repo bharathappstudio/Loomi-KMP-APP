@@ -163,6 +163,7 @@ fun CameraScreen(isActive: Boolean, onBack: () -> Unit) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CameraView(isActive: Boolean, onBack: () -> Unit, onImageCaptured: (Uri) -> Unit, currentUserImageAsset: String) {
+    RerollAvatarShapeOnOpen()
     val isDark = isSystemInDarkTheme()
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -284,13 +285,8 @@ fun CameraView(isActive: Boolean, onBack: () -> Unit, onImageCaptured: (Uri) -> 
                 Box(
                     modifier = Modifier
                         .size(200.dp)
-                        .clip(CircleShape)
+                        .autoShape(2, if (isDark) Color.White.copy(0.2f) else Color.Transparent)
                         .background(Color.Black)
-                        .border(
-                            2.dp,
-                            if (isDark) Color.White.copy(0.2f) else Color.Transparent,
-                            CircleShape
-                        )
                 ) {
                     if (selectedPreviewUri != null) {
                         val previewModel = remember(selectedPreviewUri) {
