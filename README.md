@@ -81,6 +81,18 @@ Loomi/
 ./gradlew :desktop:createDistributable # Portable folder
 ```
 
+### 🌐 Web browser preview
+
+The responsive browser UI lives in `web/` and can be previewed locally with:
+
+```bash
+python3 -m http.server 8000 --directory web
+```
+
+Pushing changes to `web/` on `main` deploys the static site to GitHub Pages through `.github/workflows/web-deploy.yml`. If Pages has not been enabled for the repository, select **Settings → Pages → GitHub Actions** first.
+
+The current browser app is a local preview: sample conversations and messages are stored only in the browser and do not sync with Android or Desktop. Production sign-in, Firebase messaging, and audio calls are not wired up in the web client.
+
 ### 🐧 Arch Linux / Archcraft Setup
 To build and install on Arch-based systems:
 ```bash

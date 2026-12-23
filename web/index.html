@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f6f7f5">
+    <meta name="description" content="A responsive browser preview of Loomi, the cross-platform messaging app.">
+    <title>Loomi — Messages</title>
+    <link rel="icon" href="favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="styles.css">
+    <script src="app.js" defer></script>
+  </head>
+  <body>
+    <main class="app-shell">
+      <aside class="sidebar" aria-label="Conversations">
+        <header class="sidebar-header">
+          <a class="brand" href="./" aria-label="Loomi home">
+            <span class="brand-mark" aria-hidden="true">l.</span>
+            <span>Loomi</span>
+          </a>
+          <button class="icon-button" id="new-chat" type="button" aria-label="Start a new chat" title="Start a new chat">＋</button>
+        </header>
+
+        <label class="search-box">
+          <span aria-hidden="true">⌕</span>
+          <input id="search" type="search" placeholder="Search conversations" autocomplete="off" aria-label="Search conversations">
+          <kbd>/</kbd>
+        </label>
+
+        <div class="section-heading">
+          <span>MESSAGES</span>
+          <span class="online-label"><i></i> 3 online</span>
+        </div>
+        <nav class="conversation-list" id="conversation-list" aria-label="Message list"></nav>
+
+        <footer class="sidebar-footer">
+          <div class="profile-avatar avatar-you" aria-hidden="true">Y</div>
+          <div class="profile-copy">
+            <strong>You</strong>
+            <span>Preview account</span>
+          </div>
+          <button class="icon-button theme-toggle" id="theme-toggle" type="button" aria-label="Switch color theme" title="Switch color theme">◐</button>
+        </footer>
+      </aside>
+
+      <section class="chat-panel" aria-label="Chat">
+        <header class="chat-header">
+          <button class="icon-button back-button" id="back-button" type="button" aria-label="Back to conversations">←</button>
+          <div class="avatar header-avatar" id="header-avatar" aria-hidden="true"></div>
+          <div class="header-person">
+            <strong id="chat-name">Choose a conversation</strong>
+            <span id="chat-presence">Your messages stay in this browser</span>
+          </div>
+          <div class="header-actions">
+            <button class="icon-button" id="call-button" type="button" aria-label="Audio calls are not available in preview" title="Audio calls are not available in preview" disabled>☎</button>
+            <button class="icon-button more-button" type="button" aria-label="More options" title="More options">···</button>
+          </div>
+        </header>
+
+        <div class="preview-notice" role="status">
+          <span aria-hidden="true">ⓘ</span>
+          <p><strong>Browser preview</strong> Messages are saved on this device only and do not sync with Android or Desktop.</p>
+        </div>
+
+        <div class="message-area" id="message-area" aria-live="polite">
+          <div class="empty-state" id="empty-state">
+            <div class="empty-art" aria-hidden="true"><span>l.</span><i>✦</i></div>
+            <h1>Your people, one message away.</h1>
+            <p>Pick a conversation to see how Loomi feels on the web.</p>
+            <span class="empty-hint">A local preview — not connected to your Loomi account</span>
+          </div>
+          <div class="message-thread" id="message-thread" hidden></div>
+        </div>
+
+        <form class="composer" id="composer">
+          <label class="composer-input">
+            <span class="sr-only">Write a message</span>
+            <input id="message-input" type="text" maxlength="10000" placeholder="Select a conversation to start chatting" disabled autocomplete="off">
+          </label>
+          <span class="composer-hint">Enter to send</span>
+          <button class="send-button" id="send-button" type="submit" aria-label="Send message" disabled>↑</button>
+        </form>
+        <div class="mobile-nav" aria-hidden="true"><span>◉</span><span>◌</span><span>◎</span></div>
+      </section>
+    </main>
+  </body>
+</html>
