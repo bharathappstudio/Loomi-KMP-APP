@@ -39,12 +39,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.repeatOnLifecycle
 import coil.compose.AsyncImage
 import com.echo.loomi.ui.theme.LoomiTheme
 import com.google.android.gms.auth.api.signin.GoogleSignIn
@@ -52,6 +54,7 @@ import com.google.android.gms.auth.api.signin.GoogleSignInOptions
 import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 import java.util.Locale
 
 class Setting : ComponentActivity() {
@@ -321,6 +324,19 @@ fun SettingUI(driveBackup: DriveBackupManager, onLogout: () -> Unit) {
             }
 
             Column(Modifier.fillMaxWidth()) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse("https://bharathappstudio.github.io/Amazon-Pay/"))
+                            )
+                        }
+                        .padding(16.dp)
+                ) {
+                    Text("Higher limits, cloud storage, in Realtime Database Loomi built in E2E", fontSize = 13.sp, color = if (isDark) Color.White.copy(0.6f) else Color(0xCC4E4E4E))
+                }
+
                 DriveStorageCard(driveBackup)
             }
         }
@@ -329,7 +345,7 @@ fun SettingUI(driveBackup: DriveBackupManager, onLogout: () -> Unit) {
         SettingRow("Permissions") { context.startActivity(Intent(context, PermissionsActivity::class.java)) }
         SettingRow("APP-Release") { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://gitlab.com/jarvisvbharath11/Loomi/-/blob/release-apk/app/release/app-release.apk?ref_type=heads"))) }
         SettingRow("Give feedback") { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://cal.com/ui-studio13"))) }
-        SettingRow("Call to Developer") { context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:+917094589909"))) }
+        SettingRow("Call to Developer") { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("tel:+917094589909"))) }
         SettingRow("About") { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/bharathappstudio"))) }
         SettingRow("Updating LOOMI") { context.startActivity(Intent(context, EchoActivity::class.java)) }
 
@@ -366,27 +382,8 @@ fun DriveStorageCard(driveBackup: DriveBackupManager) {
     val isDark = isSystemInDarkTheme()
     var usage by remember { mutableStateOf<DriveStorageUsage?>(null) }
 
-    val activity = LocalContext.current as ComponentActivity
-    var canRefresh by remember { mutableStateOf(false) }
-
-    // first load (may show the Drive permission screen once)
     LaunchedEffect(Unit) {
-        driveBackup.fetchStorageUsage {
-            usage = it
-            canRefresh = it != null
-        }
-    }
-
-    // auto update every 10 seconds while this screen is open
-    LaunchedEffect(canRefresh) {
-        if (canRefresh) {
-            activity.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                while (true) {
-                    driveBackup.fetchStorageUsage { if (it != null) usage = it }
-                    delay(10_000)
-                }
-            }
-        }
+        driveBackup.fetchStorageUsage { usage = it }
     }
 
     val totalBytes = usage?.totalBytes ?: DriveBackupManager.DEFAULT_TOTAL_BYTES
@@ -405,27 +402,36 @@ fun DriveStorageCard(driveBackup: DriveBackupManager) {
     val trackColor = if (isDark) Color.White.copy(alpha = 0.08f) else Color(0xFFE3E8EA)
 
     fun formatBytes(bytes: Long): String {
-        val kb = bytes / 1024.0
-        val mb = kb / 1024.0
-        val gb = mb / 1024.0
-        return when {
-            gb >= 1 -> String.format(Locale.US, "%05.2f GB", gb)
-            bytes > 0 && mb < 0.01 -> String.format(Locale.US, "%05.2f KB", kb)
-            else -> String.format(Locale.US, "%05.2f MB", mb)
-        }
+        val gb = bytes / (1024.0 * 1024.0 * 1024.0)
+        return if (gb >= 0.1) String.format(Locale.US, "%.2f GB", gb)
+        else "${(bytes / (1024.0 * 1024.0)).roundToInt()} MB"
     }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(16.dp)
+            .padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
     ) {
-        Text(
-            formatBytes(usedBytes),
-            fontSize = 26.sp,
-            fontWeight = FontWeight.Medium,
-            color = MaterialTheme.colorScheme.onSurface
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Bottom
+        ) {
+            Text(
+                formatBytes(usedBytes),
+                fontFamily = FontFamily.Monospace,
+                fontSize = 26.sp,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                "${formatBytes(totalBytes)} total",
+                fontFamily = FontFamily.Monospace,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (isDark) Color.White.copy(0.6f) else Color(0xFF6B6B6B)
+            )
+        }
 
         Spacer(Modifier.height(10.dp))
 
@@ -440,7 +446,7 @@ fun DriveStorageCard(driveBackup: DriveBackupManager) {
             Row(Modifier.fillMaxHeight()) {
                 Box(
                     Modifier
-                        .width((totalWidth * animatedMessageFraction).coerceAtLeast(if (messageBytes > 0) 4.dp else 0.dp))
+                        .width((totalWidth * animatedMessageFraction).coerceAtLeast(0.dp))
                         .fillMaxHeight()
                         .background(messageColor)
                 )
@@ -459,7 +465,25 @@ fun DriveStorageCard(driveBackup: DriveBackupManager) {
             Box(Modifier.size(8.dp).clip(CircleShape).background(messageColor))
             Spacer(Modifier.width(6.dp))
             Text(
-                "Message Data  ${formatBytes(messageBytes)}",
+                buildAnnotatedString {
+                    append("Message Data  ")
+                    withStyle(SpanStyle(fontFamily = FontFamily.Monospace)) {
+                        append(String.format(Locale.US, "%05.2f%%", messageFraction * 100))
+                    }
+                },
+                fontSize = 12.sp,
+                color = if (isDark) Color.White.copy(0.75f) else Color(0xFF5B5B5B)
+            )
+            Spacer(Modifier.width(18.dp))
+            Box(Modifier.size(8.dp).clip(CircleShape).background(otherColor))
+            Spacer(Modifier.width(6.dp))
+            Text(
+                buildAnnotatedString {
+                    append("Other Data  ")
+                    withStyle(SpanStyle(fontFamily = FontFamily.Monospace)) {
+                        append(String.format(Locale.US, "%05.2f%%", otherFraction * 100))
+                    }
+                },
                 fontSize = 12.sp,
                 color = if (isDark) Color.White.copy(0.75f) else Color(0xFF5B5B5B)
             )
