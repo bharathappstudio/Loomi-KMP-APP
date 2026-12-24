@@ -49,7 +49,6 @@ private const val APK_FILE_NAME = "app-release.apk"
 class EchoActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // transparent system bars with white icons on the green screen
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
@@ -73,55 +72,44 @@ fun HelloWorld() {
 
     val currentVersion = remember { getCurrentVersionName(context) }
 
-    // States (saveable: rotating the phone does not restart the download)
     var downloadId by rememberSaveable { mutableLongStateOf(-1L) }
     var progress by rememberSaveable { mutableFloatStateOf(0f) }
     var isDownloading by rememberSaveable { mutableStateOf(false) }
+    var isUpToDate by rememberSaveable { mutableStateOf(false) }
     var askedPermission by rememberSaveable { mutableStateOf(false) }
     var latestTag by rememberSaveable { mutableStateOf("") }
-    var statusMessage by rememberSaveable { mutableStateOf("Checking latest tag...") }
-    var speed by remember { mutableFloatStateOf(0f) } // bytes per second
+    var speed by remember { mutableFloatStateOf(0f) }
 
     val backgroundGreen = Color(0xFF66BB6A)
     val white = Color(0xFFFFFFFF)
 
     suspend fun checkTagAndStartDownload() {
         try {
-            statusMessage = "Checking latest tag..."
-            val tag = fetchLatestTagOnly()
-            if (tag == null) {
-                isDownloading = false
-                statusMessage = "No tag found"
-                return
-            }
-
+            val tag = fetchLatestTagOnly() ?: return
             latestTag = tag
 
             if (!isNewerVersion(latest = tag, current = currentVersion)) {
                 isDownloading = false
-                statusMessage = "Up to date • Latest tag: $tag"
+                isUpToDate = true
                 return
             }
 
-            statusMessage = "New tag found: $tag"
+            isUpToDate = false
             progress = 0f
             downloadId = startDownload(context, downloadManager, tag)
             isDownloading = true
         } catch (e: Exception) {
             isDownloading = false
-            statusMessage = "Tag check failed"
             Toast.makeText(context, "Tag check failed: ${e.message}", Toast.LENGTH_SHORT).show()
         }
     }
 
-    // starts the download check when the user comes back from the permission screen
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) {
         askedPermission = true
     }
 
-    // AUTO-START TRIGGER
     LaunchedEffect(askedPermission) {
         if (downloadId != -1L) return@LaunchedEffect
         if (canInstall(context)) {
@@ -137,7 +125,6 @@ fun HelloWorld() {
         }
     }
 
-    // REAL-TIME PROGRESS + SPEED POLLING
     LaunchedEffect(downloadId) {
         if (downloadId == -1L || !isDownloading) return@LaunchedEffect
 
@@ -163,20 +150,17 @@ fun HelloWorld() {
             val now = SystemClock.elapsedRealtime()
             if (lastBytes >= 0 && now > lastTime) {
                 val current = (downloaded - lastBytes).coerceAtLeast(0L) * 1000f / (now - lastTime)
-                speed = if (speed == 0f) current else speed * 0.6f + current * 0.4f // smooth
+                speed = if (speed == 0f) current else speed * 0.6f + current * 0.4f
             }
             lastBytes = downloaded
             lastTime = now
 
             if (status == DownloadManager.STATUS_SUCCESSFUL) {
                 isDownloading = false
-                statusMessage = "Ready to install • Tag: $latestTag"
                 installApk(context)
             } else if (!found || status == DownloadManager.STATUS_FAILED) {
-                // failed, or cancelled from the notification
                 isDownloading = false
                 downloadId = -1L
-                statusMessage = "Download failed • Tag: $latestTag"
                 Toast.makeText(context, "Download Failed", Toast.LENGTH_SHORT).show()
             }
             delay(500)
@@ -189,50 +173,19 @@ fun HelloWorld() {
         modifier = Modifier
             .fillMaxSize()
             .background(backgroundGreen)
-            // keeps the content clear of the status bar, navigation bar and notch
             .windowInsetsPadding(WindowInsets.safeDrawing)
     ) {
-        // Main Content Area (Centers LoadingIndicator + auto-updated tag/version text)
+        // Center indicator only (no centered text)
         Box(
             modifier = Modifier
                 .weight(30f)
                 .fillMaxWidth(),
             contentAlignment = Alignment.Center
         ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.padding(horizontal = 24.dp)
-            ) {
-                LoadingIndicator(color = white)
-                Spacer(modifier = Modifier.height(18.dp))
-                Text(
-                    text = if (latestTag.isNotBlank()) "Latest Tag: $latestTag" else "Latest Tag: ...",
-                    color = white,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = FontFamily.Monospace,
-                    textAlign = TextAlign.Center
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = "Installed: ${currentVersion.ifBlank { "unknown" }}",
-                    color = white.copy(alpha = 0.9f),
-                    fontSize = 13.sp,
-                    fontFamily = FontFamily.Monospace,
-                    textAlign = TextAlign.Center
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = statusMessage,
-                    color = white.copy(alpha = 0.95f),
-                    fontSize = 13.sp,
-                    fontFamily = FontFamily.Monospace,
-                    textAlign = TextAlign.Center
-                )
-            }
+            LoadingIndicator(color = white)
         }
 
-        // BOTTOM UPDATE UI (Automatically appears during download)
+        // Bottom download progress UI
         AnimatedVisibility(visible = isDownloading) {
             Column(
                 modifier = Modifier
@@ -257,7 +210,21 @@ fun HelloWorld() {
             }
         }
 
-        // Your Original Footer
+        // Small bottom-only up-to-date notice
+        if (isUpToDate && !isDownloading) {
+            Text(
+                text = "You already have the latest version",
+                fontSize = 11.sp,
+                color = white.copy(alpha = 0.9f),
+                fontFamily = FontFamily.Monospace,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp)
+            )
+        }
+
+        // Footer
         Text(
             text = "UI Was Developing By Bharath",
             fontSize = 12.sp,
@@ -267,7 +234,7 @@ fun HelloWorld() {
             textAlign = TextAlign.Center,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 24.dp, bottom = 32.dp)
+                .padding(top = 16.dp, bottom = 32.dp)
         )
     }
 }
