@@ -1,6 +1,5 @@
 package com.echo.loomi
 
-import android.os.Build
 import android.os.SystemClock
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialShapes
@@ -19,7 +18,6 @@ import androidx.compose.ui.unit.dp
 import androidx.graphics.shapes.Morph
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.cos
@@ -27,94 +25,51 @@ import kotlin.math.sin
 import kotlin.random.Random
 
 private const val COUNT = 6
-private const val CYCLE_MS = 8000L          // change once every 8 seconds
-private const val MORPH_MS = 2200L          // duration of the morph + spin
-private const val ROTATION_TURNS = 0.5f     // M3 Expressive subtle spin per morph
+private const val CYCLE_MS = 8000L   // change every 8 seconds
+private const val MORPH_MS = 1500L   // length of the change animation
 
-private val MAX_BLUR = 10.dp                // subtle mid-morph blur (Android 12+)
+private val MAX_BLUR = 14.dp      // raise for more blur
 
 private var startIndex by mutableIntStateOf(Random.nextInt(COUNT))
 private var now by mutableLongStateOf(SystemClock.uptimeMillis())
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
-private val shapes: List<androidx.graphics.shapes.RoundedPolygon> by lazy {
-    listOf(
-        MaterialShapes.Cookie4Sided,
-        MaterialShapes.Clover8Leaf,
-        MaterialShapes.Bun,
-        MaterialShapes.Arrow,
-        MaterialShapes.Clover4Leaf,
-        MaterialShapes.Pentagon
-    )
-}
-
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 private val morphs: List<Morph> by lazy {
-    List(COUNT) { i -> Morph(shapes[i], shapes[(i + 1) % COUNT]) }
+    val shapes = listOf(
+        MaterialShapes.Cookie4Sided, MaterialShapes.Clover8Leaf, MaterialShapes.Bun,
+        MaterialShapes.Arrow, MaterialShapes.Clover4Leaf, MaterialShapes.Pentagon
+    )
+    List(COUNT) { Morph(shapes[it], shapes[(it + 1) % COUNT]) }
 }
 
-// Quintic smootherstep (0 -> 1) for M3-like deceleration
-private fun smootherStep(t: Float): Float {
-    val x = t.coerceIn(0f, 1f)
-    return x * x * x * (x * (x * 6f - 15f) + 10f)
+// 0 -> 1 with a very soft start and end
+private fun morphProgress(): Float {
+    val t = ((now % CYCLE_MS - (CYCLE_MS - MORPH_MS)).toFloat() / MORPH_MS).coerceIn(0f, 1f)
+    return t * t * t * (t * (t * 6f - 15f) + 10f)
 }
 
-private fun morphProgress(cycleTimeMs: Long): Float {
-    val elapsedInCycle = cycleTimeMs % CYCLE_MS
-    val morphStart = CYCLE_MS - MORPH_MS
-    if (elapsedInCycle < morphStart) return 0f
-    val raw = (elapsedInCycle - morphStart).toFloat() / MORPH_MS.toFloat()
-    return smootherStep(raw)
-}
-
-// 0 -> 1 -> 0 envelope for subtle scale/blur during the morph window
-private fun morphPulse(progress: Float): Float {
-    if (progress <= 0f || progress >= 1f) return 0f
-    val s = sin(progress * PI.toFloat())
+// 0 -> 1 -> 0 during a change, used for blur and size
+private fun morphPulse(): Float {
+    val s = sin(morphProgress() * PI.toFloat())
     return s * s
 }
 
-private class MorphShape(
-    private val morph: Morph,
-    private val progress: Float,
-    private val rotationTurns: Float = ROTATION_TURNS
-) : Shape {
-    override fun createOutline(
-        size: Size,
-        layoutDirection: LayoutDirection,
-        density: Density
-    ): Outline {
-        val angle = progress * rotationTurns * 2f * PI.toFloat()
+private class MorphShape(private val morph: Morph, private val progress: Float) : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+        // the outline spins one full turn while it changes; the photo stays upright
+        val angle = progress * 2f * PI.toFloat()
         val cosA = cos(angle)
         val sinA = sin(angle)
-
-        fun rotX(px: Float, py: Float): Float {
-            val dx = px - 0.5f
-            val dy = py - 0.5f
-            return (0.5f + dx * cosA - dy * sinA) * size.width
-        }
-
-        fun rotY(px: Float, py: Float): Float {
-            val dx = px - 0.5f
-            val dy = py - 0.5f
-            return (0.5f + dx * sinA + dy * cosA) * size.height
-        }
+        fun x(px: Float, py: Float) = (0.5f + (px - 0.5f) * cosA - (py - 0.5f) * sinA) * size.width
+        fun y(px: Float, py: Float) = (0.5f + (px - 0.5f) * sinA + (py - 0.5f) * cosA) * size.height
 
         val path = Path()
-        val cubics = morph.asCubics(progress)
-        cubics.forEachIndexed { i, c ->
-            if (i == 0) {
-                path.moveTo(rotX(c.anchor0X, c.anchor0Y), rotY(c.anchor0X, c.anchor0Y).let {
-                    rotY(c.anchor0X, c.anchor0Y)
-                })
-                // Fix: use anchor0Y for Y
-                path.reset()
-                path.moveTo(rotX(c.anchor0X, c.anchor0Y), rotY(c.anchor0X, c.anchor0Y))
-            }
+        morph.asCubics(progress).forEachIndexed { i, c ->
+            if (i == 0) path.moveTo(x(c.anchor0X, c.anchor0Y), y(c.anchor0X, c.anchor0Y))
             path.cubicTo(
-                rotX(c.control0X, c.control0Y), rotY(c.control0X, c.control0Y),
-                rotX(c.control1X, c.control1Y), rotY(c.control1X, c.control1Y),
-                rotX(c.anchor1X, c.anchor1Y), rotY(c.anchor1X, c.anchor1Y)
+                x(c.control0X, c.control0Y), y(c.control0X, c.control0Y),
+                x(c.control1X, c.control1Y), y(c.control1X, c.control1Y),
+                x(c.anchor1X, c.anchor1Y), y(c.anchor1X, c.anchor1Y)
             )
         }
         path.close()
@@ -122,84 +77,56 @@ private class MorphShape(
     }
 }
 
-private fun currentShape(slot: Int, currentTimeMs: Long): Shape {
-    val cycleCount = currentTimeMs / CYCLE_MS
-    val progress = morphProgress(currentTimeMs)
-    val morphIndex = ((startIndex + slot + cycleCount) % COUNT).toInt()
-    return MorphShape(morphs[morphIndex], progress)
+private fun currentShape(slot: Int): Shape {
+    val index = ((startIndex + slot + now / CYCLE_MS) % COUNT).toInt()
+    return MorphShape(morphs[index], morphProgress())
 }
 
-/** Clips to a shape that morphs smoothly once every 8 seconds. */
-fun Modifier.autoShape(
-    slot: Int,
-    ring: Color = Color.Transparent,
-    ringWidth: Dp = 2.dp
-): Modifier = this
-    .graphicsLayer {
-        val t = now
-        val progress = morphProgress(t)
-        val pulse = morphPulse(progress)
-
-        shape = currentShape(slot, t)
-        clip = true
-
-        val scale = 1f - 0.05f * pulse
-        scaleX = scale
-        scaleY = scale
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+/** Clips to a shape that morphs every 8 seconds. Different slots show different shapes. */
+fun Modifier.autoShape(slot: Int, ring: Color = Color.Transparent, ringWidth: Dp = 2.dp): Modifier =
+    this
+        .graphicsLayer {
+            shape = currentShape(slot)
+            clip = true
+            // blur is strongest in the middle of the change (Android 12 and newer)
+            val pulse = morphPulse()
+            scaleX = 1f - 0.08f * pulse   // small "breathe" in and out
+            scaleY = 1f - 0.08f * pulse
             val radius = pulse * MAX_BLUR.toPx()
-            renderEffect = if (radius > 0.5f) {
-                BlurEffect(radius, radius, TileMode.Clamp)
-            } else {
-                null
+            renderEffect = if (radius > 0.5f) BlurEffect(radius, radius, TileMode.Clamp) else null
+        }
+        .drawWithContent {
+            drawContent()
+            if (ring != Color.Transparent) {
+                // drawn double width because the outer half is clipped off
+                val outline = currentShape(slot).createOutline(size, layoutDirection, this)
+                drawOutline(outline, ring, style = Stroke(ringWidth.toPx() * 2))
             }
         }
-    }
-    .drawWithContent {
-        drawContent()
-        if (ring != Color.Transparent) {
-            val outline = currentShape(slot, now).createOutline(size, layoutDirection, this)
-            drawOutline(outline, ring, style = Stroke(ringWidth.toPx() * 2f))
-        }
-    }
 
 /** Fixed 8-leaf clover, for chat users. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun cloverShape(): Shape = MaterialShapes.Clover8Leaf.toShape()
 
-/** Call once per screen: picks a new start shape on open and drives the 8-second clock. */
+/** Call once per screen: new start shape on each open, and runs the 8 second timer. */
 @Composable
 fun RerollAvatarShapeOnOpen() {
     val owner = LocalLifecycleOwner.current
-
     DisposableEffect(owner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_START) {
                 startIndex = (startIndex + 1 + Random.nextInt(COUNT - 1)) % COUNT
-                now = SystemClock.uptimeMillis()
             }
         }
         owner.lifecycle.addObserver(observer)
         onDispose { owner.lifecycle.removeObserver(observer) }
     }
-
-    LaunchedEffect(owner) {
-        owner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            while (true) {
-                val current = SystemClock.uptimeMillis()
-                now = current
-
-                val elapsed = current % CYCLE_MS
-                val morphStart = CYCLE_MS - MORPH_MS
-
-                if (elapsed >= morphStart) {
-                    withFrameNanos { }
-                } else {
-                    delay(morphStart - elapsed)
-                }
-            }
+    LaunchedEffect(Unit) {
+        while (true) {
+            now = SystemClock.uptimeMillis()
+            val wait = CYCLE_MS - MORPH_MS - now % CYCLE_MS
+            if (wait > 0) delay(wait) else withFrameNanos { }
         }
     }
 }
