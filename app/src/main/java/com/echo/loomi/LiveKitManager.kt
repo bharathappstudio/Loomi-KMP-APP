@@ -41,14 +41,17 @@ class LiveKitManager(
                     val call = FirebaseFunctions.getInstance("us-central1")
                         .getHttpsCallable("livekitToken")
                         .call(hashMapOf("room" to roomName))
-                    Tasks.await(call, 20, TimeUnit.SECONDS).data as Map<*, *>
+                    Tasks.await(call, 20, TimeUnit.SECONDS).data as? Map<*, *>
+                        ?: error("LiveKit token response was invalid")
                 }
+                val url = data["url"] as? String ?: error("LiveKit server URL was missing")
+                val token = data["token"] as? String ?: error("LiveKit access token was missing")
 
                 // 2. join the room and turn on the microphone
                 val newRoom = LiveKit.create(context.applicationContext)
                 room = newRoom
                 launch { watch(newRoom) }
-                newRoom.connect(data["url"] as String, data["token"] as String)
+                newRoom.connect(url, token)
                 newRoom.localParticipant.setMicrophoneEnabled(true)
                 listener.onConnected()
             } catch (e: CancellationException) {

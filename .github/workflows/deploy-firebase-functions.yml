@@ -1,0 +1,44 @@
+name: Deploy Loomi Firebase functions
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Deploy notifyMessage and livekitToken
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Read Firebase project ID
+        id: project
+        run: |
+          project_id="$(jq -er '.project_info.project_id' app/google-services.json)"
+          echo "project_id=$project_id" >> "$GITHUB_OUTPUT"
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          project_id: ${{ steps.project.outputs.project_id }}
+          create_credentials_file: true
+          export_environment_variables: true
+
+      - name: Deploy only the requested functions
+        working-directory: loomi-push
+        env:
+          PROJECT_ID: ${{ steps.project.outputs.project_id }}
+        run: |
+          npx --yes firebase-tools deploy \
+            --only functions:notifyMessage,functions:livekitToken \
+            --project "$PROJECT_ID" \
+            --non-interactive
