@@ -89,25 +89,30 @@ class Setting : ComponentActivity() {
                         val serviceIntent = Intent(this@Setting, MessageListenerService::class.java)
                         stopService(serviceIntent)
 
+                        val signOutNow = {
+                            auth.signOut()
+                            googleSignInClient.signOut().addOnCompleteListener {
+                                prefs.edit().clear().apply()
+                                startActivity(
+                                    Intent(this@Setting, MainActivity::class.java).apply {
+                                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+                                    }
+                                )
+                                finish()
+                            }
+                            Unit
+                        }
                         if (uid != null) {
                             val database = com.google.firebase.database.FirebaseDatabase.getInstance("https://echo-loomi-app-default-rtdb.firebaseio.com/").reference
-                            database.child("users").child(uid).child("name").get().addOnSuccessListener { s ->
-                                if (s.exists()) {
+                            database.child("users").child(uid).child("name").get().addOnCompleteListener { task ->
+                                if (task.isSuccessful && task.result.exists()) {
                                     database.child("users").child(uid).child("status").setValue("Offline")
                                     database.child("users").child(uid).child("lastSeen").setValue(com.google.firebase.database.ServerValue.TIMESTAMP)
                                 }
+                                signOutNow()
                             }
-                        }
-
-                        auth.signOut()
-                        googleSignInClient.signOut().addOnCompleteListener {
-                            prefs.edit().clear().apply()
-                            startActivity(
-                                Intent(this@Setting, MainActivity::class.java).apply {
-                                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
-                                }
-                            )
-                            finish()
+                        } else {
+                            signOutNow()
                         }
                     }
                 )

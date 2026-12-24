@@ -55,7 +55,7 @@ class LoomiFirebaseMessagingService : FirebaseMessagingService() {
                     NotificationHelper.showSOSNotification(applicationContext, senderName, email, battery, deviceModel, lat, lon, timestamp)
                 } else {
                     if (!isAppInForeground) {
-                        val senderName = "New Message"
+                        val senderName = data["senderName"] ?: "New Message"
                         val senderId = data["senderId"] ?: ""
                         val senderImage = data["senderImage"] ?: ""
                         val chatId = data["chatId"] ?: ""
@@ -74,7 +74,6 @@ class LoomiFirebaseMessagingService : FirebaseMessagingService() {
         } catch (e: Exception) {
             Log.e("FCM", "Error processing FCM message: ${e.message}")
         } finally {
-            if (wakeLock.isHeld) wakeLock.acquire(1) // dummy to avoid double release if needed
             if (wakeLock.isHeld) wakeLock.release()
         }
     }

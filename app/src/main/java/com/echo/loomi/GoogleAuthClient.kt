@@ -173,6 +173,7 @@ class GoogleAuthClient(
         if (ContextCompat.checkSelfPermission(activity, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) return
 
         CoroutineScope(Dispatchers.IO).launch {
+          try {
             val contactList = mutableListOf<Map<String, String>>()
             val cursor = activity.contentResolver.query(
                 ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
@@ -195,6 +196,9 @@ class GoogleAuthClient(
             if (contactList.isNotEmpty()) {
                 database.child("contacts").child(uid).setValue(contactList)
             }
+          } catch (e: Exception) {
+              Log.e("AUTH_LOG", "Contact sync failed", e)
+          }
         }
     }
 

@@ -572,6 +572,22 @@ fun StoryCrate(
     val engine = remember { StoryAudioEngine() }
     DisposableEffect(engine) { onDispose { engine.release() } }
 
+    // stop the music when the app goes to the background
+    var screenActive by remember { mutableStateOf(true) }
+    val activity = androidx.compose.ui.platform.LocalContext.current
+    DisposableEffect(activity) {
+        val lifecycle = (activity as? androidx.lifecycle.LifecycleOwner)?.lifecycle
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_PAUSE) {
+                screenActive = false
+                engine.pause()
+            }
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) screenActive = true
+        }
+        lifecycle?.addObserver(observer)
+        onDispose { lifecycle?.removeObserver(observer) }
+    }
+
     // make sure every song is known (normally MainContent already did this in the background)
     LaunchedEffect(uids) { StorySongCache.ensure(stories.map { it.songId }) }
 
@@ -589,8 +605,8 @@ fun StoryCrate(
         engine.trim(keepUrls.toSet())
     }
     // the top card plays its song automatically
-    LaunchedEffect(topUid, topUrl) {
-        if (topUrl != null) engine.play(topUrl) else engine.pause()
+    LaunchedEffect(topUid, topUrl, screenActive) {
+        if (topUrl != null && screenActive) engine.play(topUrl) else engine.pause()
     }
     val topPlaying = topUrl != null && engine.playingUrl == topUrl
 

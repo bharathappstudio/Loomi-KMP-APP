@@ -100,18 +100,21 @@ fun CameraScreen(isActive: Boolean, onBack: () -> Unit) {
     var capturedImageUri by remember { mutableStateOf<Uri?>(null) }
     var currentUserImage by remember { mutableStateOf("") }
 
-    LaunchedEffect(Unit) {
+    DisposableEffect(Unit) {
         val database = FirebaseDatabase.getInstance("https://echo-loomi-app-default-rtdb.firebaseio.com/").reference
         val currentUser = FirebaseAuth.getInstance().currentUser
-        val uid = currentUser?.uid ?: return@LaunchedEffect
+        val uid = currentUser?.uid ?: return@DisposableEffect onDispose {}
 
         // Fetch current user's asset image name
-        database.child("users").child(uid).child("imageName").addValueEventListener(object : ValueEventListener {
+        val imageRef = database.child("users").child(uid).child("imageName")
+        val imageListener = object : ValueEventListener {
             override fun onDataChange(snapshot: DataSnapshot) {
                 currentUserImage = snapshot.getValue(String::class.java) ?: ""
             }
             override fun onCancelled(error: DatabaseError) {}
-        })
+        }
+        imageRef.addValueEventListener(imageListener)
+        onDispose { imageRef.removeEventListener(imageListener) }
     }
 
     var hasCameraPermission by remember {
@@ -811,9 +814,7 @@ private suspend fun uploadToStory(context: Context, uri: Uri, songId: Long?, son
                 BitmapFactory.decodeByteArray(decodedString, 0, decodedString.size)
             } else {
                 // Local file or content URI
-                context.contentResolver.openInputStream(uri)?.use {
-                    BitmapFactory.decodeStream(it)
-                }
+                decodeUpright(context, uri, 1080)
             }
 
             if (bitmap == null) {

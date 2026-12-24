@@ -77,6 +77,7 @@ fun HelloWorld() {
     var isDownloading by rememberSaveable { mutableStateOf(false) }
     var isUpToDate by rememberSaveable { mutableStateOf(false) }
     var askedPermission by rememberSaveable { mutableStateOf(false) }
+    var permissionReturns by remember { mutableIntStateOf(0) }
     var latestTag by rememberSaveable { mutableStateOf("") }
     var speed by remember { mutableFloatStateOf(0f) }
 
@@ -108,9 +109,10 @@ fun HelloWorld() {
         ActivityResultContracts.StartActivityForResult()
     ) {
         askedPermission = true
+        permissionReturns++
     }
 
-    LaunchedEffect(askedPermission) {
+    LaunchedEffect(askedPermission, permissionReturns) {
         if (downloadId != -1L) return@LaunchedEffect
         if (canInstall(context)) {
             checkTagAndStartDownload()

@@ -432,9 +432,7 @@ fun WelcomeScreen(onFinish: () -> Unit) {
                                                         null
                                                     }
                                                 } else {
-                                                    context.contentResolver.openInputStream(Uri.parse(currentImageSource))?.use {
-                                                        BitmapFactory.decodeStream(it)
-                                                    }
+                                                    decodeUpright(context, Uri.parse(currentImageSource), 512)
                                                 }
 
                                                 if (bitmap != null) {
@@ -466,10 +464,14 @@ fun WelcomeScreen(onFinish: () -> Unit) {
                                             )
 
                                             database.child("users").child(user.uid).updateChildren(userUpdates)
-                                                .addOnCompleteListener {
+                                                .addOnSuccessListener {
                                                     val prefs = context.getSharedPreferences("echo_prefs", android.content.Context.MODE_PRIVATE)
                                                     prefs.edit().putBoolean("profile_done", true).apply()
                                                     onFinish()
+                                                }
+                                                .addOnFailureListener {
+                                                    Toast.makeText(context, "Failed to save profile", Toast.LENGTH_SHORT).show()
+                                                    isLoading = false
                                                 }
                                         } catch (e: Exception) {
                                             withContext(Dispatchers.Main) {

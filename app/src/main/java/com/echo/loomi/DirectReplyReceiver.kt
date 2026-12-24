@@ -35,11 +35,18 @@ class DirectReplyReceiver : BroadcastReceiver() {
                 idempotencyKey = msgId
             )
             
+            // keep the receiver alive until the message is sent (8 seconds at most)
+            val pending = goAsync()
+            var finished = false
+            val finish = { if (!finished) { finished = true; pending.finish() } }
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ finish() }, 8000)
+
             database.child("chats").child(chatId).child(msgId).setValue(message)
                 .addOnSuccessListener {
                     val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                     manager.cancel(notificationId)
                 }
+                .addOnCompleteListener { finish() }
         }
     }
 }

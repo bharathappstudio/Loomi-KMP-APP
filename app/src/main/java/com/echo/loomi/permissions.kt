@@ -214,10 +214,11 @@ fun PermissionsUI(
         // ---- HEADER ----
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) {
-                Icon(Icons.Default.ArrowBack, contentDescription = null)
+                Icon(Icons.Default.ArrowBack, contentDescription = null, tint = Color.Black)
             }
             Text(
                 text = "Permissions",
+                color = Color.Black,
                 fontSize = 20.sp,
                 fontWeight = FontWeight.Medium
             )
@@ -317,6 +318,7 @@ fun PermissionItem(
         ) {
             Text(
                 text = title,
+                color = Color.Black,
                 fontSize = 16.sp,
                 fontWeight = FontWeight.Medium
             )

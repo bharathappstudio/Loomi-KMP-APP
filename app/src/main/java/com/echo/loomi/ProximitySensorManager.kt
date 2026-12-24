@@ -15,9 +15,9 @@ class ProximitySensorManager(private val context: Context) : SensorEventListener
     private var wakeLock: PowerManager.WakeLock? = null
 
     init {
-        val field = PowerManager::class.java.getDeclaredField("PROXIMITY_SCREEN_OFF_WAKE_LOCK")
-        val proximityScreenOffWakeLock = field.get(null) as Int
-        wakeLock = powerManager.newWakeLock(proximityScreenOffWakeLock, "Loomi:ProximityWakeLock")
+        if (powerManager.isWakeLockLevelSupported(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK)) {
+            wakeLock = powerManager.newWakeLock(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK, "Loomi:ProximityWakeLock")
+        }
     }
 
     fun start() {

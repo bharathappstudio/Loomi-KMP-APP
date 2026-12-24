@@ -177,11 +177,11 @@ fun CallScreenContent(
     }
 
     // Listen for call changes via Firebase signaling
-    LaunchedEffect(Unit) {
+    DisposableEffect(Unit) {
         val targetUid = if (isIncoming) currentUid else receiverUid
         val callRef = database.child("calls").child(targetUid)
         
-        callRef.addValueEventListener(object : ValueEventListener {
+        val callListener = object : ValueEventListener {
             override fun onDataChange(snapshot: DataSnapshot) {
                 if (!snapshot.exists()) {
                     Log.d("CallActivity", "Call data removed from cloud, finishing call UI.")
@@ -213,7 +213,9 @@ fun CallScreenContent(
             override fun onCancelled(error: DatabaseError) {
                 Log.e("CallActivity", "Database error: ${error.message}")
             }
-        })
+        }
+        callRef.addValueEventListener(callListener)
+        onDispose { callRef.removeEventListener(callListener) }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
