@@ -3,6 +3,7 @@ package com.echo.loomi
 import android.app.DownloadManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.*
 import android.provider.Settings
@@ -31,9 +32,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import androidx.core.net.toUri
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.Locale
+
+private const val GITHUB_TAGS_API =
+    "https://api.github.com/repos/bharathappstudio/Loomi-KMP-APP/tags"
+
+private const val APK_FILE_NAME = "app-release.apk"
 
 class EchoActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -56,44 +67,73 @@ class EchoActivity : ComponentActivity() {
 @Composable
 fun HelloWorld() {
     val context = LocalContext.current
-    val downloadManager = remember { context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager }
+    val downloadManager = remember {
+        context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+    }
+
+    val currentVersion = remember { getCurrentVersionName(context) }
 
     // States (saveable: rotating the phone does not restart the download)
     var downloadId by rememberSaveable { mutableLongStateOf(-1L) }
     var progress by rememberSaveable { mutableFloatStateOf(0f) }
     var isDownloading by rememberSaveable { mutableStateOf(false) }
     var askedPermission by rememberSaveable { mutableStateOf(false) }
+    var latestTag by rememberSaveable { mutableStateOf("") }
+    var statusMessage by rememberSaveable { mutableStateOf("Checking latest tag...") }
     var speed by remember { mutableFloatStateOf(0f) } // bytes per second
 
     val backgroundGreen = Color(0xFF66BB6A)
     val white = Color(0xFFFFFFFF)
 
-    fun beginDownload() {
+    suspend fun checkTagAndStartDownload() {
         try {
+            statusMessage = "Checking latest tag..."
+            val tag = fetchLatestTagOnly()
+            if (tag == null) {
+                isDownloading = false
+                statusMessage = "No tag found"
+                return
+            }
+
+            latestTag = tag
+
+            if (!isNewerVersion(latest = tag, current = currentVersion)) {
+                isDownloading = false
+                statusMessage = "Up to date • Latest tag: $tag"
+                return
+            }
+
+            statusMessage = "New tag found: $tag"
             progress = 0f
-            downloadId = startDownload(context, downloadManager)
+            downloadId = startDownload(context, downloadManager, tag)
             isDownloading = true
         } catch (e: Exception) {
-            Toast.makeText(context, "Download Failed", Toast.LENGTH_SHORT).show()
+            isDownloading = false
+            statusMessage = "Tag check failed"
+            Toast.makeText(context, "Tag check failed: ${e.message}", Toast.LENGTH_SHORT).show()
         }
     }
 
-    // starts the download when the user comes back from the permission screen
-    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        if (canInstall(context)) beginDownload()
+    // starts the download check when the user comes back from the permission screen
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        askedPermission = true
     }
 
     // AUTO-START TRIGGER
-    LaunchedEffect(Unit) {
-        if (downloadId == -1L) {
-            if (canInstall(context)) {
-                beginDownload()
-            } else if (!askedPermission) {
-                askedPermission = true
-                permissionLauncher.launch(
-                    Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "package:${context.packageName}".toUri())
+    LaunchedEffect(askedPermission) {
+        if (downloadId != -1L) return@LaunchedEffect
+        if (canInstall(context)) {
+            checkTagAndStartDownload()
+        } else if (!askedPermission) {
+            askedPermission = true
+            permissionLauncher.launch(
+                Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    "package:${context.packageName}".toUri()
                 )
-            }
+            )
         }
     }
 
@@ -130,11 +170,13 @@ fun HelloWorld() {
 
             if (status == DownloadManager.STATUS_SUCCESSFUL) {
                 isDownloading = false
+                statusMessage = "Ready to install • Tag: $latestTag"
                 installApk(context)
             } else if (!found || status == DownloadManager.STATUS_FAILED) {
                 // failed, or cancelled from the notification
                 isDownloading = false
                 downloadId = -1L
+                statusMessage = "Download failed • Tag: $latestTag"
                 Toast.makeText(context, "Download Failed", Toast.LENGTH_SHORT).show()
             }
             delay(500)
@@ -150,14 +192,44 @@ fun HelloWorld() {
             // keeps the content clear of the status bar, navigation bar and notch
             .windowInsetsPadding(WindowInsets.safeDrawing)
     ) {
-        // Main Content Area (Centers your original LoadingIndicator)
+        // Main Content Area (Centers LoadingIndicator + auto-updated tag/version text)
         Box(
             modifier = Modifier
                 .weight(30f)
                 .fillMaxWidth(),
             contentAlignment = Alignment.Center
         ) {
-            LoadingIndicator(color = white)
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.padding(horizontal = 24.dp)
+            ) {
+                LoadingIndicator(color = white)
+                Spacer(modifier = Modifier.height(18.dp))
+                Text(
+                    text = if (latestTag.isNotBlank()) "Latest Tag: $latestTag" else "Latest Tag: ...",
+                    color = white,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Installed: ${currentVersion.ifBlank { "unknown" }}",
+                    color = white.copy(alpha = 0.9f),
+                    fontSize = 13.sp,
+                    fontFamily = FontFamily.Monospace,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = statusMessage,
+                    color = white.copy(alpha = 0.95f),
+                    fontSize = 13.sp,
+                    fontFamily = FontFamily.Monospace,
+                    textAlign = TextAlign.Center
+                )
+            }
         }
 
         // BOTTOM UPDATE UI (Automatically appears during download)
@@ -169,7 +241,7 @@ fun HelloWorld() {
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
-                    text = "Updating Echo: ${(progress * 100).toInt()}%  •  ${formatSpeed(speed)}",
+                    text = "Updating Echo ($latestTag): ${(progress * 100).toInt()}%  •  ${formatSpeed(speed)}",
                     color = white,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Medium,
@@ -202,6 +274,61 @@ fun HelloWorld() {
 
 // --- LOGIC FUNCTIONS ---
 
+private suspend fun fetchLatestTagOnly(): String? = withContext(Dispatchers.IO) {
+    val connection = (URL(GITHUB_TAGS_API).openConnection() as HttpURLConnection).apply {
+        requestMethod = "GET"
+        setRequestProperty("Accept", "application/vnd.github+json")
+        setRequestProperty("User-Agent", "Loomi-Updater")
+        connectTimeout = 15_000
+        readTimeout = 15_000
+    }
+
+    try {
+        if (connection.responseCode !in 200..299) {
+            throw IllegalStateException("GitHub Tags API HTTP ${connection.responseCode}")
+        }
+        val body = connection.inputStream.bufferedReader().use { it.readText() }
+        val tags = JSONArray(body)
+        if (tags.length() == 0) return@withContext null
+        tags.optJSONObject(0)?.optString("name")?.takeIf { it.isNotBlank() }
+    } finally {
+        connection.disconnect()
+    }
+}
+
+private fun getCurrentVersionName(context: Context): String =
+    try {
+        val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            context.packageManager.getPackageInfo(
+                context.packageName,
+                PackageManager.PackageInfoFlags.of(0)
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            context.packageManager.getPackageInfo(context.packageName, 0)
+        }
+        info.versionName.orEmpty()
+    } catch (_: Exception) {
+        ""
+    }
+
+private fun isNewerVersion(latest: String, current: String): Boolean {
+    val latestParts = latest.removePrefix("v").removePrefix("V")
+        .split("-", "+").first().split(".")
+        .map { it.toIntOrNull() ?: 0 }
+    val currentParts = current.removePrefix("v").removePrefix("V")
+        .split("-", "+").first().split(".")
+        .map { it.toIntOrNull() ?: 0 }
+
+    val maxLen = maxOf(latestParts.size, currentParts.size)
+    for (i in 0 until maxLen) {
+        val l = latestParts.getOrElse(i) { 0 }
+        val c = currentParts.getOrElse(i) { 0 }
+        if (l != c) return l > c
+    }
+    return false
+}
+
 private fun canInstall(context: Context): Boolean =
     Build.VERSION.SDK_INT < Build.VERSION_CODES.O || context.packageManager.canRequestPackageInstalls()
 
@@ -209,14 +336,14 @@ private fun formatSpeed(bytesPerSecond: Float): String =
     if (bytesPerSecond >= 1024 * 1024) String.format(Locale.US, "%.1f MB/s", bytesPerSecond / (1024 * 1024))
     else String.format(Locale.US, "%.0f KB/s", bytesPerSecond / 1024)
 
-private fun startDownload(context: Context, manager: DownloadManager): Long {
-    val url = "https://github.com/bharathappstudio/Loomi-KMP-APP/releases/download/latest/app-release.apk"
+private fun startDownload(context: Context, manager: DownloadManager, tag: String): Long {
+    val url = "https://github.com/bharathappstudio/Loomi-KMP-APP/releases/download/$tag/$APK_FILE_NAME"
     val file = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "update.apk")
     if (file.exists()) file.delete()
 
     val request = DownloadManager.Request(Uri.parse(url))
-        .setTitle("Echo Update")
-        .setDescription("Downloading new version...")
+        .setTitle("Echo Update ($tag)")
+        .setDescription("Downloading $APK_FILE_NAME...")
         .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
         .setDestinationUri(Uri.fromFile(file))
         .setAllowedOverMetered(true)
