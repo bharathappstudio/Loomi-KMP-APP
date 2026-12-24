@@ -20,9 +20,17 @@ import coil.request.SuccessResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import java.io.InputStream
+import android.graphics.BitmapShader
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.Shader
+import android.util.Base64
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.MaterialShapes
 
 object NotificationHelper {
+    private const val ICON_SIZE = 384
     private const val CHANNEL_ID = "loomi_messages"
     private const val CHANNEL_NAME = "Loomi Messages"
     private const val CALL_CHANNEL_ID = "loomi_calls_v2"
@@ -32,6 +40,10 @@ object NotificationHelper {
     private const val SOS_CHANNEL_ID = "loomi_sos_alerts"
     private const val SOS_CHANNEL_NAME = "Emergency SOS Alerts"
     const val KEY_TEXT_REPLY = "key_text_reply"
+
+    /** The chat that is on screen now. No notification is shown for it. */
+    @Volatile
+    var openChatUid: String? = null
 
     fun createNotificationChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -189,17 +201,15 @@ object NotificationHelper {
         messageText: String,
         chatId: String
     ) {
+        if (senderId == openChatUid) return
+        createNotificationChannel(context)
         val notificationId = senderId.hashCode()
 
         CoroutineScope(Dispatchers.IO).launch {
-            val largeIcon = getLargeIcon(context, senderImage)
+            val largeIcon = getLargeIcon(context, EncryptionUtils.decrypt(senderImage))?.let { cloverBitmap(it) }
             
-            // Decrypt message if it's E2E encrypted
-            val displayText = if (messageText.startsWith("e2e:")) {
-                EncryptionUtils.decrypt(messageText)
-            } else {
-                messageText
-            }
+            val plain = EncryptionUtils.decrypt(messageText)
+            val displayText = if (plain.startsWith("img:")) "Sent a photo" else plain
 
             val intent = Intent(context, MessageActivity::class.java).apply {
                 putExtra("receiverUid", senderId)
@@ -238,20 +248,20 @@ object NotificationHelper {
                 }
                 .build()
 
-            val messagingStyle = NotificationCompat.MessagingStyle(user)
+            // "me" must be a different person from the sender, or the sender shows as "You"
+            val me = Person.Builder().setName("You").build()
+            val messagingStyle = NotificationCompat.MessagingStyle(me)
                 .addMessage(displayText, System.currentTimeMillis(), user)
-                .setConversationTitle(senderName)
-                .setGroupConversation(false)
 
             val notification = NotificationCompat.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_launcher_foreground)
                 .setStyle(messagingStyle)
+                .setLargeIcon(largeIcon)
                 .setAutoCancel(true)
                 .setPriority(NotificationCompat.PRIORITY_MAX)
                 .setDefaults(NotificationCompat.DEFAULT_ALL)
                 .setCategory(NotificationCompat.CATEGORY_MESSAGE)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-                .setFullScreenIntent(pendingIntent, false)
                 .setContentIntent(pendingIntent)
                 .build()
 
@@ -304,20 +314,50 @@ object NotificationHelper {
 
     private suspend fun getLargeIcon(context: Context, senderImage: String): Bitmap? {
         return try {
-            if (senderImage.startsWith("http")) {
-                val loader = ImageLoader(context)
-                val request = ImageRequest.Builder(context)
-                    .data(senderImage)
-                    .allowHardware(false)
-                    .build()
-                val result = (loader.execute(request) as? SuccessResult)?.drawable
-                (result as? android.graphics.drawable.BitmapDrawable)?.bitmap
-            } else {
-                val inputStream: InputStream = context.assets.open(senderImage)
-                BitmapFactory.decodeStream(inputStream)
+            when {
+                senderImage.startsWith("data:image") -> {
+                    val bytes = Base64.decode(senderImage.substringAfter("base64,"), Base64.DEFAULT)
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                }
+                senderImage.startsWith("http") -> {
+                    val request = ImageRequest.Builder(context)
+                        .data(senderImage)
+                        .size(ICON_SIZE)
+                        .allowHardware(false)
+                        .build()
+                    val result = (ImageLoader(context).execute(request) as? SuccessResult)?.drawable
+                    (result as? android.graphics.drawable.BitmapDrawable)?.bitmap
+                }
+                else -> context.assets.open(senderImage).use { BitmapFactory.decodeStream(it) }
             }
         } catch (e: Exception) {
             null
         }
+    }
+
+    /** Sharp square photo cut into the 8-leaf clover shape. */
+    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
+    private fun cloverBitmap(source: Bitmap): Bitmap {
+        val side = minOf(source.width, source.height)
+        val square = Bitmap.createBitmap(source, (source.width - side) / 2, (source.height - side) / 2, side, side)
+        val scaled = Bitmap.createScaledBitmap(square, ICON_SIZE, ICON_SIZE, true)
+
+        val s = ICON_SIZE.toFloat()
+        val path = Path()
+        MaterialShapes.Clover8Leaf.cubics.forEachIndexed { i, c ->
+            if (i == 0) path.moveTo(c.anchor0X * s, c.anchor0Y * s)
+            path.cubicTo(
+                c.control0X * s, c.control0Y * s,
+                c.control1X * s, c.control1Y * s,
+                c.anchor1X * s, c.anchor1Y * s
+            )
+        }
+        path.close()
+
+        val output = Bitmap.createBitmap(ICON_SIZE, ICON_SIZE, Bitmap.Config.ARGB_8888)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        paint.shader = BitmapShader(scaled, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+        Canvas(output).drawPath(path, paint)
+        return output
     }
 }

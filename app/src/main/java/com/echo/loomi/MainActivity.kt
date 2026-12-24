@@ -1,5 +1,9 @@
 package com.echo.loomi
 
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.DeviceFontFamilyName
 import android.content.Intent
 import android.os.Bundle
 import android.os.Build
@@ -137,6 +141,7 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             LoomiTheme {
+            MinimalFont {
                 val prefs = remember { getSharedPreferences("echo_prefs", MODE_PRIVATE) }
                 LaunchedEffect(Unit) {
                     globalUserBlur.value = prefs.getFloat("user_blur", 20f).takeIf { it > 0f } ?: 20f
@@ -208,6 +213,7 @@ class MainActivity : ComponentActivity() {
                 }
 
                 CallOverlay()
+                }
             }
         }
 
@@ -275,6 +281,14 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun startMainServices() {
+        NotificationHelper.createNotificationChannel(this)
+        // Android 13 and newer: the user must allow notifications
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 101)
+        }
         val serviceIntent = Intent(this, MessageListenerService::class.java)
         startService(serviceIntent)
         KeepAliveWorker.schedule(this)
@@ -441,6 +455,8 @@ fun MainContent(
     var longPressedUser by remember { mutableStateOf<SnapUser?>(null) }
     // true while the pin/block/report menu is open (false = it is playing its exit animation)
     var userMenuOpen by remember { mutableStateOf(false) }
+    var viewerUser by remember { mutableStateOf<SnapUser?>(null) }
+    var viewerOpen by remember { mutableStateOf(false) }
     val pullRefreshState = rememberPullToRefreshState()
     var isStoryReadyToShow by remember { mutableStateOf(false) }
 
@@ -467,9 +483,10 @@ fun MainContent(
     val scope = rememberCoroutineScope()
     var isRefreshing by remember { mutableStateOf(false) }
 
-    BackHandler(enabled = selectedStoryForSheet != null || isSearchVisible || isStoriesVisible || longPressedUser != null) {
+    BackHandler(enabled = selectedStoryForSheet != null || isSearchVisible || isStoriesVisible || longPressedUser != null || viewerUser != null) {
         when {
             selectedStoryForSheet != null -> selectedStoryForSheet = null
+            viewerUser != null -> viewerOpen = false
             longPressedUser != null -> userMenuOpen = false
             isSearchVisible -> isSearchVisible = false
             isStoriesVisible -> isStoriesVisible = false
@@ -518,8 +535,8 @@ fun MainContent(
     }
 
     val blurProgress by animateFloatAsState(
-        targetValue = if (selectedStoryForSheet != null || userMenuOpen) 1f else 0f,
-        animationSpec = tween(420, easing = FastOutSlowInEasing),
+        targetValue = if (selectedStoryForSheet != null || userMenuOpen || viewerOpen) 1f else 0f,
+        animationSpec = tween(600, easing = FastOutSlowInEasing),
         label = "sheet_blur"
     )
 
@@ -1045,8 +1062,6 @@ fun MainContent(
                                                         Box(
                                                             modifier = Modifier
                                                                 .size(68.dp)
-                                                                .autoShape(index, Color(0xFF81C995))
-                                                                .padding(3.dp)
                                                                 .autoShape(index)
                                                                 .background(
                                                                     Color.Gray.copy(
@@ -1116,6 +1131,9 @@ fun MainContent(
                                                 putExtra("receiverImage", user.imageName)
                                             }
                                         context.startActivity(intent)
+                                    }, onAvatarClick = {
+                                        viewerUser = user
+                                        viewerOpen = true
                                     }, onLongClick = {
                                         longPressedUser = user
                                         userMenuOpen = true
@@ -1184,6 +1202,15 @@ fun MainContent(
                 }
             }
 
+            if (viewerUser != null) {
+                ProfileViewer(
+                    user = viewerUser!!,
+                    visible = viewerOpen,
+                    onDismiss = { viewerOpen = false },
+                    onExited = { if (!viewerOpen) viewerUser = null }
+                )
+            }
+
             if (longPressedUser != null) {
                 UserActionOverlay(
                     user = longPressedUser!!,
@@ -1214,7 +1241,7 @@ fun MainContent(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun SnapChatItem(user: SnapUser, onClick: () -> Unit, onLongClick: () -> Unit, isAnimating: Boolean = false) {
+fun SnapChatItem(user: SnapUser, onClick: () -> Unit, onLongClick: () -> Unit, isAnimating: Boolean = false, onAvatarClick: () -> Unit = {}) {
     val isDark = isSystemInDarkTheme()
 
     val scale = remember { Animatable(1f) }
@@ -1251,7 +1278,7 @@ fun SnapChatItem(user: SnapUser, onClick: () -> Unit, onLongClick: () -> Unit, i
         else if (isDark) Color.White.copy(alpha = 0.2f)
         else Color(0xFFFFD54F).copy(alpha = 0.5f)
 
-        Box(modifier = Modifier.size(50.dp).border(width = 2.dp, color = statusColor, shape = cloverShape()).background(MaterialTheme.colorScheme.surface, cloverShape()), contentAlignment = Alignment.Center) {
+        Box(modifier = Modifier.size(50.dp).combinedClickable(onClick = onAvatarClick, onLongClick = onLongClick).border(width = 2.dp, color = statusColor, shape = cloverShape()).background(MaterialTheme.colorScheme.surface, cloverShape()), contentAlignment = Alignment.Center) {
             val context = LocalContext.current
             val imageRequest = remember(user.imageName) {
                 val data: Any = if (user.imageName.startsWith("data:image")) {
@@ -1559,9 +1586,6 @@ fun UserActionOverlay(
         modifier = Modifier
             .fillMaxSize()
             .zIndex(20f)
-            .drawBehind {
-                drawRect(Color.Black.copy(alpha = 0.30f * progress.value.coerceIn(0f, 1f)))
-            }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null
@@ -1638,5 +1662,85 @@ fun UserActionOverlay(
                 onDismiss()
             }
         }
+    }
+}
+
+// ---------- Minimal font for this screen (built into Android, no font file) ----------
+private val MinimalFontFamily = FontFamily(
+    Font(DeviceFontFamilyName("sans-serif-light"), FontWeight.Normal),
+    Font(DeviceFontFamilyName("sans-serif"), FontWeight.Medium),
+    Font(DeviceFontFamilyName("sans-serif-medium"), FontWeight.Bold)
+)
+
+@Composable
+private fun MinimalFont(content: @Composable () -> Unit) {
+    val t = MaterialTheme.typography
+    fun TextStyle.minimal() = copy(fontFamily = MinimalFontFamily)
+    MaterialTheme(
+        colorScheme = MaterialTheme.colorScheme,
+        shapes = MaterialTheme.shapes,
+        typography = Typography(
+            displayLarge = t.displayLarge.minimal(), displayMedium = t.displayMedium.minimal(),
+            displaySmall = t.displaySmall.minimal(), headlineLarge = t.headlineLarge.minimal(),
+            headlineMedium = t.headlineMedium.minimal(), headlineSmall = t.headlineSmall.minimal(),
+            titleLarge = t.titleLarge.minimal(), titleMedium = t.titleMedium.minimal(),
+            titleSmall = t.titleSmall.minimal(), bodyLarge = t.bodyLarge.minimal(),
+            bodyMedium = t.bodyMedium.minimal(), bodySmall = t.bodySmall.minimal(),
+            labelLarge = t.labelLarge.minimal(), labelMedium = t.labelMedium.minimal(),
+            labelSmall = t.labelSmall.minimal()
+        ),
+        content = content
+    )
+}
+
+// ---------- Tap a profile photo: blurred background, big animated photo in the centre ----------
+@Composable
+private fun ProfileViewer(user: SnapUser, visible: Boolean, onDismiss: () -> Unit, onExited: () -> Unit) {
+    val context = LocalContext.current
+    val progress = remember { Animatable(0f) }
+    val currentOnExited by rememberUpdatedState(onExited)
+
+    LaunchedEffect(visible) {
+        if (visible) {
+            progress.animateTo(1f, spring(dampingRatio = 0.8f, stiffness = 300f))
+        } else {
+            progress.animateTo(0f, tween(260, easing = FastOutSlowInEasing))
+            currentOnExited()
+        }
+    }
+
+    val imageRequest = remember(user.imageName) { buildProfileImageRequest(context, user.imageName, 0) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .zIndex(30f)
+            // phones older than Android 12 cannot blur: dim instead
+            .background(
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) Color.Black.copy(alpha = 0.6f)
+                else Color.Transparent
+            )
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) { onDismiss() },
+        contentAlignment = Alignment.Center
+    ) {
+        AsyncImage(
+            model = imageRequest,
+            contentDescription = user.name,
+            modifier = Modifier
+                .fillMaxWidth(0.5f)
+                .aspectRatio(1f)
+                .graphicsLayer {
+                    val p = progress.value
+                    scaleX = 0.4f + 0.6f * p
+                    scaleY = 0.4f + 0.6f * p
+                    alpha = p.coerceIn(0f, 1f)
+                }
+                .autoShape(1),
+            contentScale = ContentScale.Crop,
+            error = painterResource(R.drawable.logo)
+        )
     }
 }

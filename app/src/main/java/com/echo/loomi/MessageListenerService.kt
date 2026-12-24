@@ -328,10 +328,15 @@ class MessageListenerService : Service() {
 
                         val listener = object : ValueEventListener {
                             private var firstLoad = true
+                            private var lastKey: String? = null
                             override fun onDataChange(chatSnapshot: DataSnapshot) {
                                 if (chatSnapshot.exists()) {
-                                    val lastMsgObj = chatSnapshot.children.lastOrNull()?.getValue(ChatMessage::class.java)
-                                    if (lastMsgObj != null && lastMsgObj.senderId != myUid) {
+                                    val last = chatSnapshot.children.lastOrNull()
+                                    val lastMsgObj = last?.getValue(ChatMessage::class.java)
+                                    // "seen" updates call this again: notify once per message
+                                    val isNew = last?.key != lastKey
+                                    lastKey = last?.key
+                                    if (isNew && lastMsgObj != null && lastMsgObj.senderId != myUid) {
                                         val now = System.currentTimeMillis()
                                         val isRecent = (now - lastMsgObj.timestamp) < 30000
                                         if (!firstLoad || isRecent) {

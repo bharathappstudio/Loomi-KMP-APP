@@ -1224,8 +1224,16 @@ fun MessageScreen(
         val lifecycle = (context as? ComponentActivity)?.lifecycle
         val observer = object : LifecycleEventObserver {
             override fun onStateChanged(source: LifecycleOwner, event: Lifecycle.Event) {
-                if (event == Lifecycle.Event.ON_RESUME) isResumed = true
-                if (event == Lifecycle.Event.ON_PAUSE) isResumed = false
+                if (event == Lifecycle.Event.ON_RESUME) {
+                    isResumed = true
+                    NotificationHelper.openChatUid = receiverUid
+                    (context.getSystemService(android.content.Context.NOTIFICATION_SERVICE) as android.app.NotificationManager)
+                        .cancel(receiverUid.hashCode())
+                }
+                if (event == Lifecycle.Event.ON_PAUSE) {
+                    isResumed = false
+                    NotificationHelper.openChatUid = null
+                }
             }
         }
         lifecycle?.addObserver(observer)
