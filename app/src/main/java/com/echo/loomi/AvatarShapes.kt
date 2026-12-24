@@ -25,7 +25,7 @@ import kotlin.math.sin
 import kotlin.random.Random
 
 private const val COUNT = 6
-private const val CYCLE_MS = 8000L   // change every 8 seconds
+private const val CYCLE_MS = 5000L   // change every 5 seconds
 private const val MORPH_MS = 1500L   // length of the change animation
 
 private val MAX_BLUR = 14.dp      // raise for more blur
@@ -82,7 +82,7 @@ private fun currentShape(slot: Int): Shape {
     return MorphShape(morphs[index], morphProgress())
 }
 
-/** Clips to a shape that morphs every 8 seconds. Different slots show different shapes. */
+/** Clips to a shape that morphs every 5 seconds. Different slots show different shapes. */
 fun Modifier.autoShape(slot: Int, ring: Color = Color.Transparent, ringWidth: Dp = 2.dp): Modifier =
     this
         .graphicsLayer {
@@ -109,7 +109,7 @@ fun Modifier.autoShape(slot: Int, ring: Color = Color.Transparent, ringWidth: Dp
 @Composable
 fun cloverShape(): Shape = MaterialShapes.Clover8Leaf.toShape()
 
-/** Call once per screen: new start shape on each open, and runs the 8 second timer. */
+/** Call once per screen: new start shape on each open, and runs the 5 second timer. */
 @Composable
 fun RerollAvatarShapeOnOpen() {
     val owner = LocalLifecycleOwner.current

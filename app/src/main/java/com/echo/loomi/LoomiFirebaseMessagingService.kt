@@ -27,7 +27,7 @@ class LoomiFirebaseMessagingService : FirebaseMessagingService() {
 
         val powerManager = getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
         val wakeLock = powerManager.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "Loomi:FCMWakeLock")
-        wakeLock.acquire(5000)
+        wakeLock.acquire(10000)
 
         try {
             val data = message.data
@@ -55,12 +55,24 @@ class LoomiFirebaseMessagingService : FirebaseMessagingService() {
                     NotificationHelper.showSOSNotification(applicationContext, senderName, email, battery, deviceModel, lat, lon, timestamp)
                 } else {
                     if (!isAppInForeground) {
-                        val senderName = data["senderName"] ?: "New Message"
                         val senderId = data["senderId"] ?: ""
-                        val senderImage = data["senderImage"] ?: ""
                         val chatId = data["chatId"] ?: ""
+                        val text = data["text"].takeUnless { it.isNullOrEmpty() } ?: "You have a new message"
                         if (senderId.isNotEmpty()) {
-                            NotificationHelper.showMessageNotification(applicationContext, senderId, senderName, senderImage, "You have a new message", chatId)
+                            // name and photo are too big for a push, so read them here
+                            val user = try {
+                                com.google.android.gms.tasks.Tasks.await(
+                                    FirebaseDatabase.getInstance("https://echo-loomi-app-default-rtdb.firebaseio.com/")
+                                        .reference.child("users").child(senderId).get(),
+                                    8, java.util.concurrent.TimeUnit.SECONDS
+                                )
+                            } catch (e: Exception) {
+                                Log.e("FCM", "Could not load sender: ${e.message}")
+                                null
+                            }
+                            val senderName = user?.child("name")?.getValue(String::class.java) ?: "New Message"
+                            val senderImage = user?.child("imageName")?.getValue(String::class.java) ?: ""
+                            NotificationHelper.showMessageNotification(applicationContext, senderId, senderName, senderImage, text, chatId)
                         }
                     }
                 }
