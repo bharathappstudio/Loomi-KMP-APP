@@ -7,3 +7,5 @@ build/
 local.properties
 *.klib
 *.jks
+
+node_modules/
