@@ -1,4 +1,4 @@
-name: Release Loomi Android APK
+name: Release Loomi App & Desktop Packages
 
 on:
   push:
@@ -11,7 +11,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: android-release-${{ github.ref }}
+  group: loomi-release-${{ github.ref }}
   cancel-in-progress: false
 
 env:
@@ -19,8 +19,27 @@ env:
   RELEASE_NAME: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || (startsWith(github.ref_name, 'v') && github.ref_name) || 'latest' }}
 
 jobs:
+  prepare-release:
+    name: Prepare Release Tag
+    runs-on: ubuntu-latest
+    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Move rolling latest tag
+        env:
+          RELEASE_TAG: ${{ env.RELEASE_TAG }}
+        run: |
+          git tag -f "$RELEASE_TAG"
+          git push -f origin "refs/tags/$RELEASE_TAG"
+
   build-android:
-    name: Build Android Release APK
+    name: Build Signed Android Release APK
+    needs: [ prepare-release ]
+    if: always() && (needs.prepare-release.result == 'success' || needs.prepare-release.result == 'skipped')
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Code
@@ -55,13 +74,6 @@ jobs:
               env_file.write(f"\nAPP_VERSION_CODE={version_code}\n")
           print(f"Building Android app version {match.group(0)[1:]} (versionCode {version_code})")
           PY
-
-      # For pushes to main, keep the rolling "latest" tag on the newest commit
-      - name: Move rolling latest tag
-        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
-        run: |
-          git tag -f "$RELEASE_TAG"
-          git push -f origin "refs/tags/$RELEASE_TAG"
 
       - name: Set up JDK 17
         uses: actions/setup-java@v5
@@ -113,7 +125,18 @@ jobs:
           echo "::error::Android release build failed after 3 attempts"
           exit 1
 
-      - name: Upload Release APK to GitHub Release
+      - name: Stage Android APK & SHA-256
+        run: |
+          set -euo pipefail
+          mkdir -p dist/android
+          cp -f app/build/outputs/apk/release/*.apk dist/android/
+          (
+            cd dist/android
+            sha256sum *.apk > android-apks.sha256
+            cat android-apks.sha256
+          )
+
+      - name: Upload Android Release Assets
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
@@ -125,6 +148,86 @@ jobs:
           make_latest: 'true'
           fail_on_unmatched_files: true
           files: |
-            app/build/outputs/apk/release/*.apk
+            dist/android/*.apk
+            dist/android/*.sha256
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  build-desktop:
+    name: Build Desktop on ${{ matrix.os }}
+    needs: [ prepare-release ]
+    if: always() && (needs.prepare-release.result == 'success' || needs.prepare-release.result == 'skipped')
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ ubuntu-latest, windows-latest, macos-latest ]
+        include:
+          - os: ubuntu-latest
+            tasks: ":desktop:packageDeb"
+            artifact_dir: "dist/desktop-linux"
+          - os: windows-latest
+            tasks: ":desktop:packageExe :desktop:packageMsi"
+            artifact_dir: "dist/desktop-windows"
+          - os: macos-latest
+            tasks: ":desktop:packageDmg"
+            artifact_dir: "dist/desktop-macos"
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          java-version: '17'
+          distribution: 'zulu'
+          cache: 'gradle'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Make gradlew executable (Unix)
+        if: runner.os != 'Windows'
+        run: chmod +x ./gradlew
+
+      - name: Build Desktop Packages
+        shell: bash
+        run: ./gradlew ${{ matrix.tasks }}
+
+      - name: Stage Desktop Packages & SHA-256
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "${{ matrix.artifact_dir }}"
+          find desktop/build/compose/binaries/main -type f \( -name "*.deb" -o -name "*.exe" -o -name "*.msi" -o -name "*.dmg" \) -exec cp -f {} "${{ matrix.artifact_dir }}/" \;
+          ls -la "${{ matrix.artifact_dir }}"
+          (
+            cd "${{ matrix.artifact_dir }}"
+            shopt -s nullglob
+            files=(*.deb *.exe *.msi *.dmg)
+            if [ "${#files[@]}" -gt 0 ]; then
+              sha256sum "${files[@]}" > desktop-${{ runner.os }}.sha256
+              cat desktop-${{ runner.os }}.sha256
+            fi
+          )
+
+      - name: Upload Desktop Release Assets
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          target_commitish: ${{ github.sha }}
+          name: ${{ env.RELEASE_NAME }}
+          prerelease: false
+          draft: false
+          generate_release_notes: true
+          make_latest: 'true'
+          fail_on_unmatched_files: true
+          files: |
+            ${{ matrix.artifact_dir }}/*.deb
+            ${{ matrix.artifact_dir }}/*.exe
+            ${{ matrix.artifact_dir }}/*.msi
+            ${{ matrix.artifact_dir }}/*.dmg
+            ${{ matrix.artifact_dir }}/*.sha256
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
