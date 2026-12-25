@@ -1,5 +1,6 @@
 package com.echo.loomi
 
+import androidx.compose.ui.draw.blur
 import android.content.Context
 import android.graphics.BitmapFactory
 import android.media.AudioAttributes
@@ -173,6 +174,8 @@ object MusicPlayer {
 
     private fun move(step: Int) {
         if (tracks.isEmpty()) return
+        // end of list: shuffle again so the music never stops
+        if (step > 0 && index == tracks.lastIndex) tracks = tracks.shuffled()
         index = (index + step + tracks.size) % tracks.size
         playing = true
         open()
@@ -325,148 +328,76 @@ object MusicPlayer {
     }
 }
 
-/** The floating player pill. Colours auto-tint from the current song's artwork. */
+/** Keeps music running: effects + notification. Draws nothing. */
 @Composable
-fun MusicMiniPlayer(modifier: Modifier = Modifier) {
+fun MusicHost() {
     MusicEffects()
-
     val context = LocalContext.current
     LaunchedEffect(MusicPlayer.visible) {
-        if (MusicPlayer.visible) {
-            MusicNotificationService.start(context)
-        } else {
-            MusicNotificationService.stop(context)
-        }
+        if (MusicPlayer.visible) MusicNotificationService.start(context)
+        else MusicNotificationService.stop(context)
     }
+}
 
-    AnimatedVisibility(
-        visible = MusicPlayer.visible,
-        enter = fadeIn() + slideInVertically { it / 2 },
-        exit = fadeOut() + slideOutVertically { it / 2 },
-        modifier = modifier
-    ) {
-        val colors = MaterialTheme.colorScheme
-        val track = MusicPlayer.current
-        val pill = RoundedCornerShape(50)
+/** Player shown inside the nav bar, on a blurred album-art background. */
+@Composable
+fun MusicNavPlayer(onInteract: () -> Unit) {
+    val track = MusicPlayer.current
+    val ring = MusicPlayer.dominantColor ?: MaterialTheme.colorScheme.primary
+    val glass = Color.White.copy(alpha = 0.18f)
 
-        // Song-art colour (already a light pastel tone from fetchDominantColor),
-        // animating smoothly whenever the song changes.
-        val themeColor by animateColorAsState(
-            targetValue = MusicPlayer.dominantColor ?: colors.primaryContainer,
-            animationSpec = tween(600),
-            label = "music_theme_color"
+    Box(Modifier.fillMaxSize().background(Color(0xFF202020))) {
+        AsyncImage(
+            model = track?.image,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.matchParentSize().blur(24.dp)
         )
-        val onThemeColor by animateColorAsState(
-            targetValue = MusicPlayer.dominantColor?.let { contrastingOn(themeColor) } ?: colors.onPrimaryContainer,
-            animationSpec = tween(600),
-            label = "music_theme_on_color"
-        )
+        Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.5f)))
 
         Row(
-            modifier = Modifier
-                .padding(horizontal = 16.dp)
-                .widthIn(max = 440.dp)
-                .fillMaxWidth()
-                .height(68.dp)
-                .shadow(
-                    elevation = 10.dp,
-                    shape = pill,
-                    ambientColor = themeColor.copy(alpha = 0.55f),
-                    spotColor = themeColor.copy(alpha = 0.75f)
-                )
-                .clip(pill)
-                .background(themeColor)
-                // taps on the pill must not reach the list behind it
-                .clickable(enabled = true, onClick = {})
-                .padding(horizontal = 10.dp),
+            Modifier.fillMaxSize().padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            AnimatedContent(
-                targetState = track?.id,
-                transitionSpec = {
-                    (fadeIn(tween(260)) + scaleIn(initialScale = 0.55f, animationSpec = spring(dampingRatio = 0.7f, stiffness = 360f)))
-                        .togetherWith(fadeOut(tween(150)) + scaleOut(targetScale = 0.55f, animationSpec = tween(150)))
-                },
-                label = "album_art"
-            ) { _ ->
-                val request = remember(track?.id, track?.image) {
-                    ImageRequest.Builder(context)
-                        .data(track?.image)
-                        .crossfade(true)
-                        // keyed by track id so a new song never shows the old artwork
-                        .memoryCacheKey(track?.id?.toString())
-                        .build()
-                }
-                AsyncImage(
-                    model = request,
-                    contentDescription = track?.movie,
-                    contentScale = ContentScale.Crop,
-                    // same morphing clover/flower animation as AvatarShapes.kt, with a
-                    // ring in the song's own pastel colour instead of a plain shadow
-                    modifier = Modifier
-                        .size(48.dp)
-                        .autoShape(MUSIC_ART_SLOT, ring = themeColor, ringWidth = 2.dp)
-                        .background(colors.surface)
-                )
-            }
-            Spacer(Modifier.width(10.dp))
+            AsyncImage(
+                model = track?.image,
+                contentDescription = track?.movie,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.size(46.dp).autoShape(MUSIC_ART_SLOT, ring = ring, ringWidth = 2.dp)
+            )
+            Spacer(Modifier.width(8.dp))
             Column(Modifier.weight(1f).fadingEdges()) {
-                MovingText(
-                    text = track?.song ?: MusicPlayer.message,
-                    size = 15,
-                    weight = FontWeight.Bold,
-                    color = onThemeColor
-                )
+                MovingText(track?.song ?: MusicPlayer.message, 14, FontWeight.Bold, Color.White)
                 if (track != null) {
                     MovingText(
-                        text = MusicPlayer.message.ifEmpty { "${track.movie}  •  ${track.artist}" },
-                        size = 12,
-                        weight = FontWeight.Normal,
-                        color = onThemeColor.copy(alpha = 0.7f)
+                        MusicPlayer.message.ifEmpty { "${track.movie}  •  ${track.artist}" },
+                        11, FontWeight.Normal, Color.White.copy(alpha = 0.75f)
                     )
                 }
             }
-            Spacer(Modifier.width(8.dp))
-            RoundButton(
-                label = "Previous song",
-                background = colors.surface,
-                shape = fourLeafCloverShape(),
-                width = 40.dp,
-                onClick = MusicPlayer::previous
-            ) {
-                SkipIcon(colors.onSurface, forward = false)
+            Spacer(Modifier.width(6.dp))
+            RoundButton("Previous song", glass, fourLeafCloverShape(), 34.dp,
+                onClick = { onInteract(); MusicPlayer.previous() }) {
+                SkipIcon(Color.White, forward = false)
             }
-            Spacer(Modifier.width(8.dp))
-            RoundButton(
-                label = if (MusicPlayer.playing) "Pause" else "Play",
-                background = colors.primary,
-                shape = pill,
-                width = 58.dp,
-                height = 44.dp,
-                onClick = MusicPlayer::playPause
-            ) {
-                PlayPauseIcon(colors.onPrimary, MusicPlayer.playing)
+            Spacer(Modifier.width(6.dp))
+            RoundButton(if (MusicPlayer.playing) "Pause" else "Play", Color.White, CircleShape, 40.dp,
+                onClick = { onInteract(); MusicPlayer.playPause() }) {
+                PlayPauseIcon(Color.Black, MusicPlayer.playing)
             }
-            Spacer(Modifier.width(8.dp))
-            RoundButton(
-                label = "Next song",
-                background = colors.surface,
-                shape = fourLeafCloverShape(),
-                width = 40.dp,
-                onClick = MusicPlayer::next
-            ) {
-                SkipIcon(colors.onSurface, forward = true)
+            Spacer(Modifier.width(6.dp))
+            RoundButton("Next song", glass, fourLeafCloverShape(), 34.dp,
+                onClick = { onInteract(); MusicPlayer.next() }) {
+                SkipIcon(Color.White, forward = true)
             }
         }
     }
 }
 
-/** Pauses for calls, for other apps' audio, and when the whole app goes to the background. */
+/** Pauses for calls and other apps' audio. Keeps playing in the background. */
 @Composable
 private fun MusicEffects() {
     val context = LocalContext.current
-    val owner = LocalLifecycleOwner.current
-    val scope = rememberCoroutineScope()
     val callActive = isCallActiveGlobal.value
     val playing = MusicPlayer.playing
 
@@ -481,19 +412,6 @@ private fun MusicEffects() {
             @Suppress("DEPRECATION")
             audio.abandonAudioFocus(focus)
         }
-    }
-
-    DisposableEffect(owner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) {
-                scope.launch {
-                    delay(700)   // opening a chat also stops this screen, so wait a moment
-                    if (!isAppInForeground) MusicPlayer.pause()
-                }
-            }
-        }
-        owner.lifecycle.addObserver(observer)
-        onDispose { owner.lifecycle.removeObserver(observer) }
     }
 }
 
@@ -522,13 +440,6 @@ private fun Modifier.fadingEdges(): Modifier = this
             blendMode = BlendMode.DstIn
         )
     }
-
-// Picks readable text/icon colour (near-black or near-white) for whatever
-// background colour the theming landed on.
-private fun contrastingOn(background: Color): Color {
-    val luminance = 0.299f * background.red + 0.587f * background.green + 0.114f * background.blue
-    return if (luminance > 0.6f) Color.Black.copy(alpha = 0.87f) else Color.White
-}
 
 // The mini-player's skip buttons use the smaller 4-leaf clover from the same
 // Material expressive shape set that cloverShape() (8-leaf) already uses.

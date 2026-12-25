@@ -188,7 +188,7 @@ class MusicNotificationService : Service() {
         )
 
         return NotificationCompat.Builder(this, NotificationHelper.MUSIC_CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_notif_blank)
             .setContentTitle(track?.song ?: "Loomi Music")
             .setContentText(track?.let { "${it.movie} • ${it.artist}" } ?: MusicPlayer.message)
             .setLargeIcon(lastArt)

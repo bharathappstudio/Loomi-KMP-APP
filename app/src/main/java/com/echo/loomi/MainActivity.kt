@@ -1,5 +1,10 @@
 package com.echo.loomi
 
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.Font
@@ -422,7 +427,7 @@ fun SnapStyleScreen(onLogout: () -> Unit, onAddAccount: () -> Unit) {
                             pagerState.animateScrollToPage(0)
                         }
                     },
-                    onShortsClick = { MusicPlayer.toggle() }
+                    onShortsClick = { if (!MusicPlayer.visible) MusicPlayer.toggle() }
                 )
             }
         }
@@ -1148,10 +1153,7 @@ fun MainContent(
                     isStoryActive = isStoriesVisible,
                     modifier = Modifier.align(Alignment.BottomCenter)
                 )
-                MusicMiniPlayer(
-                    modifier = Modifier.align(Alignment.BottomCenter)
-                        .navigationBarsPadding().padding(bottom = 70.dp)
-                )
+                MusicHost()
             }
 
             if (selectedStoryForSheet != null && isStoryReadyToShow) {
@@ -1333,13 +1335,15 @@ fun SnapChatItem(user: SnapUser, onClick: () -> Unit, onLongClick: () -> Unit, i
 //  COMPACT MODERN NAV BAR — Smaller 50dp fixed-width pill dock centered at the bottom,
 //  with subtle shadow, hairline border, animated active pill, icon scale, and haptics.
 // =====================================================================================
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun RowScope.ModernNavItem(
     iconRes: Int,
     contentDescription: String,
     selected: Boolean,
     isDark: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null
 ) {
     val haptic = LocalHapticFeedback.current
 
@@ -1377,9 +1381,10 @@ private fun RowScope.ModernNavItem(
         modifier = Modifier
             .weight(1f)
             .fillMaxHeight()
-            .clickable(
+            .combinedClickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
+                onLongClick = onLongClick,
                 onClick = {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onClick()
@@ -1425,6 +1430,19 @@ fun AppBottomNavBar(
     val dockBg = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.96f)
     val dockBorder = if (isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.06f)
 
+    // nav bar turns into the player, then turns back after 3s without a touch
+    var showPlayer by remember { mutableStateOf(false) }
+    var touches by remember { mutableIntStateOf(0) }
+    LaunchedEffect(showPlayer, touches) {
+        if (showPlayer) {
+            delay(3000)
+            showPlayer = false
+        }
+    }
+    val expanded = showPlayer && MusicPlayer.visible
+    val dockWidth by animateDpAsState(if (expanded) 344.dp else 268.dp, spring(dampingRatio = 0.75f), label = "dock_w")
+    val dockHeight by animateDpAsState(if (expanded) 66.dp else 50.dp, spring(dampingRatio = 0.75f), label = "dock_h")
+
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -1432,10 +1450,10 @@ fun AppBottomNavBar(
             .padding(bottom = 10.dp),
         contentAlignment = Alignment.Center
     ) {
-        Row(
+        Box(
             modifier = Modifier
-                .width(268.dp)
-                .height(50.dp)
+                .width(dockWidth)
+                .height(dockHeight)
                 .shadow(
                     elevation = if (isDark) 12.dp else 8.dp,
                     shape = dockShape,
@@ -1445,10 +1463,20 @@ fun AppBottomNavBar(
                 .clip(dockShape)
                 .background(dockBg)
                 .border(1.dp, dockBorder, dockShape)
-                .padding(horizontal = 6.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically
         ) {
+            AnimatedContent(
+                targetState = expanded,
+                transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(120)) },
+                label = "dock_content"
+            ) { player ->
+            if (player) {
+                MusicNavPlayer(onInteract = { touches++ })
+            } else {
+            Row(
+                Modifier.fillMaxSize().padding(horizontal = 6.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
             ModernNavItem(
                 iconRes = R.drawable.camera,
                 contentDescription = "Camera",
@@ -1468,7 +1496,12 @@ fun AppBottomNavBar(
                 contentDescription = "Shorts",
                 selected = MusicPlayer.visible,
                 isDark = isDark,
-                onClick = onShortsClick
+                onClick = {
+                    onShortsClick()
+                    showPlayer = true
+                    touches++
+                },
+                onLongClick = { MusicPlayer.stop() }
             )
             ModernNavItem(
                 iconRes = R.drawable.heart,
@@ -1477,6 +1510,9 @@ fun AppBottomNavBar(
                 isDark = isDark,
                 onClick = onStoryClick
             )
+            }
+            }
+            }
         }
     }
 }
