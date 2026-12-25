@@ -85,7 +85,7 @@ data class Track(
     val released: String
 )
 
-/** Plays 30 second previews of Tamil songs. Music only, no video. */
+/** Plays full Tamil songs from Audius. Music only, no video. */
 object MusicPlayer {
     var visible by mutableStateOf(false)
         private set
@@ -237,47 +237,40 @@ object MusicPlayer {
         player = null
     }
 
-    // newest Tamil love and hit songs from the Apple iTunes search (free, no key)
+    // full songs from the free Audius API (uploads by independent artists)
     private fun fetchTracks(): List<Track> {
-        val terms = listOf("tamil love songs", "latest tamil songs", "tamil trending hits", "anirudh tamil", "sai abhyankkar")
-        val all = mutableListOf<Pair<Track, String>>()
+        val terms = listOf("tamil", "tamil song", "tamil love", "tamil melody", "kollywood")
+        val all = mutableListOf<Track>()
         terms.forEach { term ->
             try {
                 val url = URL(
-                    "https://itunes.apple.com/search?country=IN&media=music&entity=song&limit=100&term=" +
+                    "https://api.audius.co/v1/tracks/search?app_name=Loomi&query=" +
                         URLEncoder.encode(term, "UTF-8")
                 )
                 val connection = url.openConnection() as HttpURLConnection
                 connection.connectTimeout = 10_000
                 connection.readTimeout = 10_000
                 val body = connection.inputStream.bufferedReader().use { it.readText() }
-                val results = JSONObject(body).getJSONArray("results")
+                val results = JSONObject(body).getJSONArray("data")
                 for (i in 0 until results.length()) {
                     val item = results.getJSONObject(i)
-                    val preview = item.optString("previewUrl")
-                    if (preview.isEmpty()) continue
+                    val id = item.optString("id")
+                    if (id.isEmpty() || !item.optBoolean("is_streamable", true)) continue
                     all += Track(
-                        id = item.optLong("trackId"),
-                        song = item.optString("trackName").substringBefore(" (From"),
-                        movie = item.optString("collectionName")
-                            .substringBefore(" (Original").substringBefore(" - "),
-                        artist = item.optString("artistName"),
-                        image = item.optString("artworkUrl100").replace("100x100", "600x600"),
-                        preview = preview,
-                        released = item.optString("releaseDate")
-                    ) to item.optString("primaryGenreName")
+                        id = id.hashCode().toLong(),
+                        song = item.optString("title"),
+                        movie = item.optString("genre").ifEmpty { "Audius" },
+                        artist = item.optJSONObject("user")?.optString("name").orEmpty(),
+                        image = item.optJSONObject("artwork")?.optString("480x480").orEmpty(),
+                        preview = "https://api.audius.co/v1/tracks/$id/stream?app_name=Loomi",
+                        released = item.optString("release_date")
+                    )
                 }
             } catch (e: Exception) {
                 // try the next search
             }
         }
-        val tamil = all.filter { it.second.contains("Tamil", ignoreCase = true) }
-        // random pick across the love + trending searches, instead of always the newest first
-        return (tamil.ifEmpty { all })
-            .map { it.first }
-            .distinctBy { it.id }
-            .shuffled()
-            .take(100)
+        return all.distinctBy { it.id }.shuffled().take(100)
     }
 
     // Downloads a small version of the artwork and averages its pixels into one
@@ -344,17 +337,15 @@ fun MusicHost() {
 fun MusicNavPlayer(onInteract: () -> Unit) {
     val track = MusicPlayer.current
     val ring = MusicPlayer.dominantColor ?: MaterialTheme.colorScheme.primary
-    val glass = Color.White.copy(alpha = 0.18f)
+    // light background taken from the song image colour
+    val light by androidx.compose.animation.animateColorAsState(
+        androidx.compose.ui.graphics.lerp(ring, Color.White, 0.72f),
+        label = "music_bar_colour"
+    )
+    val dark = Color(0xFF1C1B1F)
+    val glass = dark.copy(alpha = 0.08f)
 
-    Box(Modifier.fillMaxSize().background(Color(0xFF202020))) {
-        AsyncImage(
-            model = track?.image,
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.matchParentSize().blur(24.dp)
-        )
-        Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.5f)))
-
+    Box(Modifier.fillMaxSize().background(light)) {
         Row(
             Modifier.fillMaxSize().padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -367,28 +358,28 @@ fun MusicNavPlayer(onInteract: () -> Unit) {
             )
             Spacer(Modifier.width(8.dp))
             Column(Modifier.weight(1f).fadingEdges()) {
-                MovingText(track?.song ?: MusicPlayer.message, 14, FontWeight.Bold, Color.White)
+                MovingText(track?.song ?: MusicPlayer.message, 14, FontWeight.Bold, dark)
                 if (track != null) {
                     MovingText(
                         MusicPlayer.message.ifEmpty { "${track.movie}  •  ${track.artist}" },
-                        11, FontWeight.Normal, Color.White.copy(alpha = 0.75f)
+                        11, FontWeight.Normal, dark.copy(alpha = 0.7f)
                     )
                 }
             }
             Spacer(Modifier.width(6.dp))
             RoundButton("Previous song", glass, fourLeafCloverShape(), 34.dp,
                 onClick = { onInteract(); MusicPlayer.previous() }) {
-                SkipIcon(Color.White, forward = false)
+                SkipIcon(dark, forward = false)
             }
             Spacer(Modifier.width(6.dp))
-            RoundButton(if (MusicPlayer.playing) "Pause" else "Play", Color.White, CircleShape, 40.dp,
+            RoundButton(if (MusicPlayer.playing) "Pause" else "Play", dark, CircleShape, 40.dp,
                 onClick = { onInteract(); MusicPlayer.playPause() }) {
-                PlayPauseIcon(Color.Black, MusicPlayer.playing)
+                PlayPauseIcon(Color.White, MusicPlayer.playing)
             }
             Spacer(Modifier.width(6.dp))
             RoundButton("Next song", glass, fourLeafCloverShape(), 34.dp,
                 onClick = { onInteract(); MusicPlayer.next() }) {
-                SkipIcon(Color.White, forward = true)
+                SkipIcon(dark, forward = true)
             }
         }
     }
