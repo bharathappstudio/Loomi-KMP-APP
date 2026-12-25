@@ -20,7 +20,7 @@ android {
         minSdk = 24
         targetSdk = 36
         versionCode = providers.environmentVariable("APP_VERSION_CODE").orElse("3").get().toInt()
-        versionName = providers.environmentVariable("APP_VERSION_NAME").orElse("1.9").get()
+        versionName = providers.environmentVariable("APP_VERSION_NAME").orElse("2.0").get()
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
