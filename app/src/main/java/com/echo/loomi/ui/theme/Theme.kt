@@ -9,6 +9,8 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 
@@ -39,13 +41,25 @@ private val LightColorScheme = lightColorScheme(
 @Composable
 fun LoomiTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
-    // Dynamic color is available on Android 12+
-    dynamicColor: Boolean = false, // Set to false to force our custom True Dark colors
+    // Dynamic color is available on Android 12+. Used for the "Default (Dynamic)"
+    // theme preset; every other preset below is a fixed palette instead.
+    dynamicColor: Boolean = true,
     content: @Composable () -> Unit
 ) {
+    val context = LocalContext.current
+
+    // Load the saved preset once per process; after that `selectedThemePreset`
+    // drives every recomposition, so picking a theme re-themes the app live.
+    LaunchedEffect(Unit) {
+        selectedThemePreset.value = loadSavedThemePreset(context)
+    }
+    val preset by selectedThemePreset
+
     val colorScheme = when {
+        preset != ThemePresetId.DEFAULT_DYNAMIC ->
+            fixedPresetColorScheme(preset, darkTheme) ?: if (darkTheme) DarkColorScheme else LightColorScheme
+
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            val context = LocalContext.current
             if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
 
