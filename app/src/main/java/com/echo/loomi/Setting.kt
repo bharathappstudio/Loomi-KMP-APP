@@ -45,6 +45,9 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import coil.compose.AsyncImage
 import com.echo.loomi.ui.theme.LoomiTheme
+import com.echo.loomi.ui.theme.ThemePickerBottomSheet
+import com.echo.loomi.ui.theme.selectedThemePreset
+import com.echo.loomi.ui.theme.saveThemePreset
 import com.google.android.gms.auth.api.signin.GoogleSignIn
 import com.google.android.gms.auth.api.signin.GoogleSignInOptions
 import com.google.firebase.auth.FirebaseAuth
@@ -149,6 +152,10 @@ fun SettingUI(driveBackup: DriveBackupManager, onLogout: () -> Unit) {
 
     val prefs = remember { context.getSharedPreferences("echo_prefs", Context.MODE_PRIVATE) }
     var userBlurValue by remember { mutableFloatStateOf(prefs.getFloat("user_blur", 40f).takeIf { it > 0f } ?: 40f) }
+
+    // --- Theme preset picker ---
+    var showThemeSheet by remember { mutableStateOf(false) }
+    val currentTheme by selectedThemePreset
 
     val animatedUserBlur by animateFloatAsState(
         targetValue = if (isPreviewing) userBlurValue else 0f,
@@ -346,6 +353,7 @@ fun SettingUI(driveBackup: DriveBackupManager, onLogout: () -> Unit) {
 
         Spacer(Modifier.height(16.dp))
         SettingRow("Permissions") { context.startActivity(Intent(context, PermissionsActivity::class.java)) }
+        SettingRow("Theme") { showThemeSheet = true }
         SettingRow("APP-Release") { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://gitlab.com/jarvisvbharath11/Loomi/-/blob/release-apk/app/release/app-release.apk?ref_type=heads"))) }
         SettingRow("Give feedback") { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://cal.com/ui-studio13"))) }
         SettingRow("Call to Developer") { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("tel:+917094589909"))) }
@@ -371,6 +379,14 @@ fun SettingUI(driveBackup: DriveBackupManager, onLogout: () -> Unit) {
             )
         ) {
             Text("Logout", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        }
+
+        if (showThemeSheet) {
+            ThemePickerBottomSheet(
+                selected = currentTheme,
+                onSelect = { preset -> saveThemePreset(context, preset) },
+                onDismiss = { showThemeSheet = false }
+            )
         }
     }
 }
