@@ -39,6 +39,8 @@ object NotificationHelper {
     private const val SERVICE_CHANNEL_NAME = "Sync Process"
     private const val SOS_CHANNEL_ID = "loomi_sos_alerts"
     private const val SOS_CHANNEL_NAME = "Emergency SOS Alerts"
+    const val MUSIC_CHANNEL_ID = "loomi_music_playback"
+    private const val MUSIC_CHANNEL_NAME = "Music playback"
     const val KEY_TEXT_REPLY = "key_text_reply"
 
     /** The chat that is on screen now. No notification is shown for it. */
@@ -104,6 +106,18 @@ object NotificationHelper {
                 lightColor = android.graphics.Color.RED
             }
             manager.createNotificationChannel(sosChannel)
+
+            // 5. Music playback transport controls (play/pause/next/previous)
+            val musicChannel = NotificationChannel(
+                MUSIC_CHANNEL_ID,
+                MUSIC_CHANNEL_NAME,
+                NotificationManager.IMPORTANCE_LOW // shows without a sound/heads-up popup
+            ).apply {
+                description = "Playback controls for the in-app music player"
+                setShowBadge(false)
+                setSound(null, null)
+            }
+            manager.createNotificationChannel(musicChannel)
         }
     }
 
@@ -335,9 +349,9 @@ object NotificationHelper {
         }
     }
 
-    /** Sharp square photo cut into the 8-leaf clover shape. */
+    /** Sharp square photo cut into the 8-leaf clover shape. Also used by MusicNotificationService. */
     @OptIn(ExperimentalMaterial3ExpressiveApi::class)
-    private fun cloverBitmap(source: Bitmap): Bitmap {
+    fun cloverBitmap(source: Bitmap): Bitmap {
         val side = minOf(source.width, source.height)
         val square = Bitmap.createBitmap(source, (source.width - side) / 2, (source.height - side) / 2, side, side)
         val scaled = Bitmap.createScaledBitmap(square, ICON_SIZE, ICON_SIZE, true)

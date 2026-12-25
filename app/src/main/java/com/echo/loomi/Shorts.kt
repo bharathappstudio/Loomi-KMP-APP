@@ -9,6 +9,7 @@ import android.net.Uri
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -23,7 +24,8 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -67,6 +69,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+
+// Which autoShape() slot the mini-player's own artwork cycles through -- kept
+// different from the slots MainActivity already uses (profile = 5, viewer = 1).
+private const val MUSIC_ART_SLOT = 3
 
 data class Track(
     val id: Long,
@@ -306,11 +312,13 @@ object MusicPlayer {
             bitmap.recycle()
             if (count == 0L) return@withContext null
 
-            Color(
-                red = (rSum / count) / 255f,
-                green = (gSum / count) / 255f,
-                blue = (bSum / count) / 255f
-            )
+            // Keep the song art's hue, but always land on a light pastel tone --
+            // never the dark/muddy colour a plain pixel average can give.
+            val hsv = FloatArray(3)
+            android.graphics.Color.RGBToHSV((rSum / count).toInt(), (gSum / count).toInt(), (bSum / count).toInt(), hsv)
+            hsv[1] = hsv[1].coerceIn(0.18f, 0.40f)
+            hsv[2] = 0.96f
+            Color(android.graphics.Color.HSVToColor(hsv))
         } catch (e: Exception) {
             null
         }
@@ -322,6 +330,15 @@ object MusicPlayer {
 fun MusicMiniPlayer(modifier: Modifier = Modifier) {
     MusicEffects()
 
+    val context = LocalContext.current
+    LaunchedEffect(MusicPlayer.visible) {
+        if (MusicPlayer.visible) {
+            MusicNotificationService.start(context)
+        } else {
+            MusicNotificationService.stop(context)
+        }
+    }
+
     AnimatedVisibility(
         visible = MusicPlayer.visible,
         enter = fadeIn() + slideInVertically { it / 2 },
@@ -329,17 +346,13 @@ fun MusicMiniPlayer(modifier: Modifier = Modifier) {
         modifier = modifier
     ) {
         val colors = MaterialTheme.colorScheme
-        val isDark = isSystemInDarkTheme()
-        val context = LocalContext.current
         val track = MusicPlayer.current
         val pill = RoundedCornerShape(50)
 
-        // Song-art colour, softened toward the theme surface so text stays readable,
-        // animating smoothly whenever the song (and its colour) changes.
+        // Song-art colour (already a light pastel tone from fetchDominantColor),
+        // animating smoothly whenever the song changes.
         val themeColor by animateColorAsState(
-            targetValue = MusicPlayer.dominantColor
-                ?.let { lerp(it, if (isDark) Color.Black else Color.White, 0.30f) }
-                ?: colors.primaryContainer,
+            targetValue = MusicPlayer.dominantColor ?: colors.primaryContainer,
             animationSpec = tween(600),
             label = "music_theme_color"
         )
@@ -388,10 +401,11 @@ fun MusicMiniPlayer(modifier: Modifier = Modifier) {
                     model = request,
                     contentDescription = track?.movie,
                     contentScale = ContentScale.Crop,
+                    // same morphing clover/flower animation as AvatarShapes.kt, with a
+                    // ring in the song's own pastel colour instead of a plain shadow
                     modifier = Modifier
                         .size(48.dp)
-                        .shadow(6.dp, cloverShape(), ambientColor = themeColor, spotColor = themeColor)
-                        .clip(cloverShape())
+                        .autoShape(MUSIC_ART_SLOT, ring = themeColor, ringWidth = 2.dp)
                         .background(colors.surface)
                 )
             }
@@ -532,13 +546,31 @@ private fun RoundButton(
     onClick: () -> Unit,
     icon: @Composable () -> Unit
 ) {
+    // Small press-down bounce on tap, for next / previous / play-pause alike.
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.86f else 1f,
+        animationSpec = spring(dampingRatio = 0.45f, stiffness = 700f),
+        label = "button_press_scale"
+    )
+
     Box(
         modifier = Modifier
             .width(width)
             .height(height)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .clip(shape)
             .background(background)
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick
+            )
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center
     ) { icon() }
