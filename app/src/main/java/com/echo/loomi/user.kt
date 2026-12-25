@@ -27,7 +27,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
@@ -75,7 +74,6 @@ fun HelloWorld() {
     var downloadId by rememberSaveable { mutableLongStateOf(-1L) }
     var progress by rememberSaveable { mutableFloatStateOf(0f) }
     var isDownloading by rememberSaveable { mutableStateOf(false) }
-    var isUpToDate by rememberSaveable { mutableStateOf(false) }
     var askedPermission by rememberSaveable { mutableStateOf(false) }
     var permissionReturns by remember { mutableIntStateOf(0) }
     var latestTag by rememberSaveable { mutableStateOf("") }
@@ -91,11 +89,9 @@ fun HelloWorld() {
 
             if (!isNewerVersion(latest = tag, current = currentVersion)) {
                 isDownloading = false
-                isUpToDate = true
                 return
             }
 
-            isUpToDate = false
             progress = 0f
             downloadId = startDownload(context, downloadManager, tag)
             isDownloading = true
@@ -192,11 +188,11 @@ fun HelloWorld() {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 8.dp),
+                    .padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 32.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
-                    text = "Updating Echo ($latestTag): ${(progress * 100).toInt()}%  •  ${formatSpeed(speed)}",
+                    text = "$latestTag  •  ${(progress * 100).toInt()}%  •  ${formatSpeed(speed)}",
                     color = white,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Medium,
@@ -211,33 +207,6 @@ fun HelloWorld() {
                 )
             }
         }
-
-        // Small bottom-only up-to-date notice
-        if (isUpToDate && !isDownloading) {
-            Text(
-                text = "You already have the latest version",
-                fontSize = 11.sp,
-                color = white.copy(alpha = 0.9f),
-                fontFamily = FontFamily.Monospace,
-                textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 8.dp)
-            )
-        }
-
-        // Footer
-        Text(
-            text = "UI Was Developing By Bharath",
-            fontSize = 12.sp,
-            color = white,
-            fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.Medium,
-            textAlign = TextAlign.Center,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 16.dp, bottom = 32.dp)
-        )
     }
 }
 
