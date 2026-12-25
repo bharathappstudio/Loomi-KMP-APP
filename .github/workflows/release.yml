@@ -136,8 +136,7 @@ jobs:
           generate_release_notes: true
           make_latest: 'true'
           fail_on_unmatched_files: true
-          files: |
-            dist/android/*.apk
+          files: dist/android/*.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -190,15 +189,12 @@ jobs:
           mkdir -p "${{ matrix.artifact_dir }}"
           find desktop/build/compose/binaries/main -type f \( -name "*.deb" -o -name "*.exe" -o -name "*.msi" -o -name "*.dmg" \) -exec cp -f {} "${{ matrix.artifact_dir }}/" \;
           ls -la "${{ matrix.artifact_dir }}"
-          (
-            cd "${{ matrix.artifact_dir }}"
-            shopt -s nullglob
-            files=(*.deb *.exe *.msi *.dmg)
-            if [ "${#files[@]}" -eq 0 ]; then
-              echo "::error::No desktop packages found"
-              exit 1
-            fi
-          )
+          shopt -s nullglob
+          files=("${{ matrix.artifact_dir }}"/*.deb "${{ matrix.artifact_dir }}"/*.exe "${{ matrix.artifact_dir }}"/*.msi "${{ matrix.artifact_dir }}"/*.dmg)
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "::error::No desktop packages found"
+            exit 1
+          fi
 
       - name: Upload Desktop Release Assets
         uses: softprops/action-gh-release@v2
@@ -211,10 +207,6 @@ jobs:
           generate_release_notes: true
           make_latest: 'true'
           fail_on_unmatched_files: true
-          files: |
-            ${{ matrix.artifact_dir }}/*.deb
-            ${{ matrix.artifact_dir }}/*.exe
-            ${{ matrix.artifact_dir }}/*.msi
-            ${{ matrix.artifact_dir }}/*.dmg
+          files: ${{ matrix.artifact_dir }}/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
