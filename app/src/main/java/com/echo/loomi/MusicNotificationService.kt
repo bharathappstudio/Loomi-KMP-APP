@@ -1,8 +1,5 @@
 package com.echo.loomi
 
-// Needs "androidx.media:media:1.7.0" in app/build.gradle for MediaSessionCompat
-// and the MediaStyle notification layout (album art + transport controls).
-
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
