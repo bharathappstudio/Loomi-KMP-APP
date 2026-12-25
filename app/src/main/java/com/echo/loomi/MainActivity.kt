@@ -1,5 +1,6 @@
 package com.echo.loomi
 
+import androidx.compose.ui.unit.Dp
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.fadeIn
@@ -1426,22 +1427,25 @@ fun AppBottomNavBar(
     modifier: Modifier = Modifier
 ) {
     val isDark = isSystemInDarkTheme()
-    val dockShape = RoundedCornerShape(25.dp)
+    val dockShape = RoundedCornerShape(percent = 50)
     val dockBg = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.96f)
     val dockBorder = if (isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.06f)
 
-    // nav bar turns into the player, then turns back after 3s without a touch
+    // nav bar turns into the player, then turns back after 10s without a touch
     var showPlayer by remember { mutableStateOf(false) }
     var touches by remember { mutableIntStateOf(0) }
     LaunchedEffect(showPlayer, touches) {
         if (showPlayer) {
-            delay(3000)
+            delay(10_000)
             showPlayer = false
         }
     }
     val expanded = showPlayer && MusicPlayer.visible
-    val dockWidth by animateDpAsState(if (expanded) 344.dp else 268.dp, spring(dampingRatio = 0.75f), label = "dock_w")
-    val dockHeight by animateDpAsState(if (expanded) 66.dp else 50.dp, spring(dampingRatio = 0.75f), label = "dock_h")
+    val morph = tween<Dp>(durationMillis = 520, easing = FastOutSlowInEasing)
+    val dockWidth by animateDpAsState(if (expanded) 344.dp else 268.dp, morph, label = "dock_w")
+    val dockHeight by animateDpAsState(if (expanded) 66.dp else 50.dp, morph, label = "dock_h")
+    // music bar gets a white border, nav bar keeps its soft one
+    val borderColor by animateColorAsState(if (expanded) Color.White else dockBorder, tween(520), label = "dock_border")
 
     Box(
         modifier = modifier
@@ -1462,13 +1466,25 @@ fun AppBottomNavBar(
                 )
                 .clip(dockShape)
                 .background(dockBg)
-                .border(1.dp, dockBorder, dockShape)
+                .border(1.dp, borderColor, dockShape)
         ) {
             AnimatedContent(
                 targetState = expanded,
-                transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(120)) },
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center,
+                // open and close: fade + zoom, blur is added below
+                transitionSpec = {
+                    (fadeIn(tween(380, delayMillis = 100)) +
+                        scaleIn(tween(480, delayMillis = 60, easing = FastOutSlowInEasing), initialScale = 0.88f)) togetherWith
+                        (fadeOut(tween(220)) + scaleOut(tween(320), targetScale = 0.92f))
+                },
                 label = "dock_content"
             ) { player ->
+            val blurRadius by transition.animateDp(
+                transitionSpec = { tween(420) },
+                label = "dock_blur"
+            ) { if (it == EnterExitState.Visible) 0.dp else 16.dp }
+            Box(Modifier.fillMaxSize().blur(blurRadius), contentAlignment = Alignment.Center) {
             if (player) {
                 MusicNavPlayer(onInteract = { touches++ })
             } else {
@@ -1510,6 +1526,7 @@ fun AppBottomNavBar(
                 isDark = isDark,
                 onClick = onStoryClick
             )
+            }
             }
             }
             }
