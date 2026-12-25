@@ -30,7 +30,7 @@ import java.net.URL
 /**
  * Play/pause/next/previous notification for MusicPlayer (Shorts.kt), with the
  * same 8-leaf clover album-art crop used everywhere else in the app. Started
- * and stopped by MusicMiniPlayer whenever MusicPlayer.visible changes.
+ * and stopped by MusicHost whenever MusicPlayer.visible changes.
  */
 class MusicNotificationService : Service() {
 
@@ -70,6 +70,10 @@ class MusicNotificationService : Service() {
                 override fun onSkipToNext() = MusicPlayer.next()
                 override fun onSkipToPrevious() = MusicPlayer.previous()
                 override fun onStop() = MusicPlayer.stop()
+                override fun onSeekTo(pos: Long) {
+                    MusicPlayer.seekTo(pos.toInt())
+                    refresh()
+                }
             })
             isActive = true
         }
@@ -83,9 +87,12 @@ class MusicNotificationService : Service() {
 
         // Mirror MusicPlayer's own state into the notification + lock screen controls.
         scope.launch {
-            snapshotFlow { Triple(MusicPlayer.current, MusicPlayer.playing, MusicPlayer.visible) }
-                .collect { (track, _, visible) ->
-                    if (!visible) {
+            snapshotFlow {
+                listOf(MusicPlayer.current, MusicPlayer.playing, MusicPlayer.visible, MusicPlayer.durationMs)
+            }
+                .collect {
+                    val track = MusicPlayer.current
+                    if (!MusicPlayer.visible) {
                         stopSelf()
                         return@collect
                     }
@@ -119,6 +126,8 @@ class MusicNotificationService : Service() {
     private fun loadArt(url: String) {
         artJob?.cancel()
         lastArtUrl = url
+        lastArt = null
+        refresh() // show the song name now, the image follows
         artJob = scope.launch {
             lastArt = withContext(Dispatchers.IO) { downloadCloverArt(url) }
             refresh()
@@ -143,15 +152,16 @@ class MusicNotificationService : Service() {
                         PlaybackStateCompat.ACTION_PAUSE or
                         PlaybackStateCompat.ACTION_SKIP_TO_NEXT or
                         PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS or
-                        PlaybackStateCompat.ACTION_STOP
+                        PlaybackStateCompat.ACTION_STOP or
+                        PlaybackStateCompat.ACTION_SEEK_TO
                 )
-                .setState(state, PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN, 1f)
+                .setState(state, MusicPlayer.positionMs.toLong(), if (MusicPlayer.playing) 1f else 0f)
                 .build()
         )
         mediaSession?.setMetadata(
             MediaMetadataCompat.Builder()
                 .putString(MediaMetadataCompat.METADATA_KEY_TITLE, track?.song ?: "")
-                .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, track?.let { "${it.movie} • ${it.artist}" } ?: "")
+                .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, MusicPlayer.durationMs.toLong())
                 .putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, lastArt)
                 .build()
         )
@@ -190,7 +200,7 @@ class MusicNotificationService : Service() {
         return NotificationCompat.Builder(this, NotificationHelper.MUSIC_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notif_blank)
             .setContentTitle(track?.song ?: "Loomi Music")
-            .setContentText(track?.let { "${it.movie} • ${it.artist}" } ?: MusicPlayer.message)
+            .setContentText(MusicPlayer.message.ifEmpty { null })
             .setLargeIcon(lastArt)
             .setOngoing(playing)
             .setOnlyAlertOnce(true)

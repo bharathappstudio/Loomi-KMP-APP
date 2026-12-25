@@ -1115,7 +1115,6 @@ fun MessageScreen(
         animationSpec = tween(260),
         label = "menuBlur"
     )
-    var deleteTarget by remember { mutableStateOf<ChatMessage?>(null) }
     var searchMode by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var searchPos by remember { mutableStateOf(0) }
@@ -1888,25 +1887,8 @@ fun MessageScreen(
                 },
                 onDelete = {
                     // delete = delete for everyone (your messages and theirs)
-                    deleteTarget = target
+                    deleteForEveryone(target)
                     actionTarget = null
-                }
-            )
-        }
-
-        deleteTarget?.let { target ->
-            AlertDialog(
-                onDismissRequest = { deleteTarget = null },
-                title = { Text("Delete message?") },
-                text = { Text("This deletes the message and all its data for everyone in this chat. It can't be undone.") },
-                confirmButton = {
-                    TextButton(onClick = {
-                        deleteForEveryone(target)
-                        deleteTarget = null
-                    }) { Text("Delete", color = MsgRed) }
-                },
-                dismissButton = {
-                    TextButton(onClick = { deleteTarget = null }) { Text("Cancel") }
                 }
             )
         }
