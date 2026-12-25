@@ -6,6 +6,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 
 /** Every theme the user can pick from the "Theme" bottom sheet in Settings. */
 enum class ThemePresetId {
@@ -113,48 +114,63 @@ fun themePresetInfo(id: ThemePresetId): ThemePresetInfo =
 // (DEFAULT_DYNAMIC doesn't need one here — LoomiTheme resolves it to the
 // system dynamic colors, or the original purple scheme as a pre-S fallback.)
 
-private fun presetLightScheme(primary: Color, secondary: Color, tertiary: Color): ColorScheme =
-    lightColorScheme(
-        primary = primary,
-        secondary = secondary,
-        tertiary = tertiary,
-        background = Color.White,
-        surface = Color.White,
-        onBackground = Color.Black,
-        onSurface = Color.Black,
-        surfaceVariant = Color(0xFFF5F5F5),
-        onSurfaceVariant = Color.Gray
+// Every preset colors the whole app: background, cards, sheets, buttons and text.
+private fun presetLightScheme(primary: Color, container: Color, tertiary: Color, background: Color): ColorScheme {
+    fun tone(amount: Float) = lerp(background, primary, amount)
+    val text = Color(0xFF1A1C1A)
+    val onContainer = lerp(primary, Color.Black, 0.65f)
+    return lightColorScheme(
+        primary = primary, onPrimary = Color.White,
+        primaryContainer = container, onPrimaryContainer = onContainer,
+        secondary = lerp(primary, Color.Gray, 0.35f), onSecondary = Color.White,
+        secondaryContainer = container, onSecondaryContainer = onContainer,
+        tertiary = tertiary, onTertiary = Color.White,
+        background = background, onBackground = text,
+        surface = background, onSurface = text,
+        surfaceVariant = tone(0.10f), onSurfaceVariant = Color(0xFF4A4D4B),
+        surfaceContainerLowest = Color.White, surfaceContainerLow = tone(0.04f),
+        surfaceContainer = tone(0.06f), surfaceContainerHigh = tone(0.08f),
+        surfaceContainerHighest = tone(0.11f),
+        outline = tone(0.45f), outlineVariant = tone(0.20f), surfaceTint = primary
     )
+}
 
-private fun presetDarkScheme(primary: Color, secondary: Color, tertiary: Color): ColorScheme =
-    darkColorScheme(
-        primary = primary,
-        secondary = secondary,
-        tertiary = tertiary,
-        background = Color(0xFF000000),
-        surface = Color(0xFF000000),
-        onBackground = Color(0xFFFFFFFF),
-        onSurface = Color(0xFFFFFFFF),
-        surfaceVariant = Color(0xFF121212),
-        onSurfaceVariant = Color(0xFFEEEEEE)
+private fun presetDarkScheme(primary: Color, container: Color, tertiary: Color, background: Color): ColorScheme {
+    val bright = lerp(primary, Color.White, 0.55f)
+    val text = Color(0xFFE5E5E7)
+    fun tone(amount: Float) = lerp(background, bright, amount)
+    return darkColorScheme(
+        primary = bright, onPrimary = background,
+        primaryContainer = lerp(primary, background, 0.35f), onPrimaryContainer = container,
+        secondary = lerp(bright, Color.Gray, 0.35f), onSecondary = background,
+        secondaryContainer = lerp(primary, background, 0.45f), onSecondaryContainer = container,
+        tertiary = lerp(tertiary, Color.White, 0.45f), onTertiary = background,
+        background = background, onBackground = text,
+        surface = background, onSurface = text,
+        surfaceVariant = tone(0.14f), onSurfaceVariant = Color(0xFFC4C6C5),
+        surfaceContainerLowest = background, surfaceContainerLow = tone(0.04f),
+        surfaceContainer = tone(0.07f), surfaceContainerHigh = tone(0.10f),
+        surfaceContainerHighest = tone(0.14f),
+        outline = tone(0.45f), outlineVariant = tone(0.22f), surfaceTint = bright
     )
+}
 
 private val presetLightSchemes: Map<ThemePresetId, ColorScheme> = mapOf(
-    ThemePresetId.SAGE_GREEN to presetLightScheme(Color(0xFF2E7D54), Color(0xFF4F6354), Color(0xFF3B6E8C)),
-    ThemePresetId.SUNSET_ORANGE to presetLightScheme(Color(0xFFB8591E), Color(0xFF8A5A3B), Color(0xFFBF8F3F)),
-    ThemePresetId.PURPLE_PINK to presetLightScheme(Color(0xFF8E2DA8), Color(0xFF80508C), Color(0xFFD0608C)),
-    ThemePresetId.OCEAN_BLUE to presetLightScheme(Color(0xFF0F6FA8), Color(0xFF4C6B8A), Color(0xFF6E63B0)),
-    ThemePresetId.SUNNY_YELLOW to presetLightScheme(Color(0xFF6B5B00), Color(0xFF7A6B2E), Color(0xFF4F7A5E)),
-    ThemePresetId.DARK_GREY to presetLightScheme(Color(0xFF424242), Color(0xFF5C5C5C), Color(0xFF757575))
+    ThemePresetId.SAGE_GREEN to presetLightScheme(Color(0xFF2E7D54), Color(0xFFB7F2CB), Color(0xFF3B6E8C), Color(0xFFF3FAF5)),
+    ThemePresetId.SUNSET_ORANGE to presetLightScheme(Color(0xFFB8591E), Color(0xFFFFDBC9), Color(0xFF8F6B1E), Color(0xFFFFF6F1)),
+    ThemePresetId.PURPLE_PINK to presetLightScheme(Color(0xFF8E2DA8), Color(0xFFF8D8FF), Color(0xFFB0456E), Color(0xFFFDF4FE)),
+    ThemePresetId.OCEAN_BLUE to presetLightScheme(Color(0xFF0F6FA8), Color(0xFFCBE6FF), Color(0xFF6E63B0), Color(0xFFF3F8FE)),
+    ThemePresetId.SUNNY_YELLOW to presetLightScheme(Color(0xFF6B5B00), Color(0xFFFBE27A), Color(0xFF4F7A5E), Color(0xFFFFF9E8)),
+    ThemePresetId.DARK_GREY to presetLightScheme(Color(0xFF424242), Color(0xFFDDDDDD), Color(0xFF757575), Color(0xFFF6F6F6))
 )
 
 private val presetDarkSchemes: Map<ThemePresetId, ColorScheme> = mapOf(
-    ThemePresetId.SAGE_GREEN to presetDarkScheme(Color(0xFF8ECAA8), Color(0xFFB3CCB9), Color(0xFF9FCBE0)),
-    ThemePresetId.SUNSET_ORANGE to presetDarkScheme(Color(0xFFF3A86A), Color(0xFFE3C2A8), Color(0xFFE6C878)),
-    ThemePresetId.PURPLE_PINK to presetDarkScheme(Color(0xFFE3A8F0), Color(0xFFD9BEDE), Color(0xFFF2A8C2)),
-    ThemePresetId.OCEAN_BLUE to presetDarkScheme(Color(0xFF8CC8F0), Color(0xFFB8CCE0), Color(0xFFC2B8EE)),
-    ThemePresetId.SUNNY_YELLOW to presetDarkScheme(Color(0xFFFCD34D), Color(0xFFE6D48A), Color(0xFFA8D8B9)),
-    ThemePresetId.DARK_GREY to presetDarkScheme(Color(0xFFD6D6D6), Color(0xFFBDBDBD), Color(0xFF9E9E9E))
+    ThemePresetId.SAGE_GREEN to presetDarkScheme(Color(0xFF2E7D54), Color(0xFFB7F2CB), Color(0xFF3B6E8C), Color(0xFF0F1511)),
+    ThemePresetId.SUNSET_ORANGE to presetDarkScheme(Color(0xFFB8591E), Color(0xFFFFDBC9), Color(0xFF8F6B1E), Color(0xFF18110D)),
+    ThemePresetId.PURPLE_PINK to presetDarkScheme(Color(0xFF8E2DA8), Color(0xFFF8D8FF), Color(0xFFB0456E), Color(0xFF171017)),
+    ThemePresetId.OCEAN_BLUE to presetDarkScheme(Color(0xFF0F6FA8), Color(0xFFCBE6FF), Color(0xFF6E63B0), Color(0xFF0E1419)),
+    ThemePresetId.SUNNY_YELLOW to presetDarkScheme(Color(0xFF6B5B00), Color(0xFFFBE27A), Color(0xFF4F7A5E), Color(0xFF15130A)),
+    ThemePresetId.DARK_GREY to presetDarkScheme(Color(0xFF424242), Color(0xFFDDDDDD), Color(0xFF757575), Color(0xFF121212))
 )
 
 /** Null for DEFAULT_DYNAMIC — caller falls back to dynamic/purple colors for that one. */

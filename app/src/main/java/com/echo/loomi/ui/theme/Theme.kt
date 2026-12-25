@@ -4,15 +4,19 @@ import android.app.Activity
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
 
 private val DarkColorScheme = darkColorScheme(
     primary = Purple80,
@@ -48,11 +52,8 @@ fun LoomiTheme(
 ) {
     val context = LocalContext.current
 
-    // Load the saved preset once per process; after that `selectedThemePreset`
-    // drives every recomposition, so picking a theme re-themes the app live.
-    LaunchedEffect(Unit) {
-        selectedThemePreset.value = loadSavedThemePreset(context)
-    }
+    // Read the saved theme before the first frame, so the old colors never flash
+    remember { selectedThemePreset.value = loadSavedThemePreset(context) }
     val preset by selectedThemePreset
 
     val colorScheme = when {
@@ -67,9 +68,20 @@ fun LoomiTheme(
         else -> LightColorScheme
     }
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = Typography,
-        content = content
-    )
+    // dark status bar icons on light themes, light icons on dark themes
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = (view.context as? Activity)?.window ?: return@SideEffect
+            WindowCompat.getInsetsController(window, view).apply {
+                isAppearanceLightStatusBars = !darkTheme
+                isAppearanceLightNavigationBars = !darkTheme
+            }
+        }
+    }
+
+    MaterialTheme(colorScheme = colorScheme, typography = Typography) {
+        // paints the theme background behind every screen
+        Surface(color = colorScheme.background, content = content)
+    }
 }
