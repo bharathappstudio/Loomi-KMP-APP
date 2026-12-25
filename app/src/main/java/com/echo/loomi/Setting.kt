@@ -286,11 +286,11 @@ fun SettingUI(driveBackup: DriveBackupManager, onLogout: () -> Unit) {
                                 model = photoUrl,
                                 contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                                 contentDescription = null,
-                                modifier = Modifier.fillMaxSize().autoShape(3, MaterialTheme.colorScheme.outlineVariant, 1.dp)
+                                modifier = Modifier.fillMaxSize().autoShape(3, Color.White, 1.dp)
                             )
                         } else {
                             Box(
-                                modifier = Modifier.fillMaxSize().autoShape(3).background(MaterialTheme.colorScheme.surfaceVariant),
+                                modifier = Modifier.fillMaxSize().autoShape(3, Color.White, 1.dp).background(MaterialTheme.colorScheme.surfaceVariant),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(name.firstOrNull()?.toString() ?: "?", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
@@ -321,7 +321,7 @@ fun SettingUI(driveBackup: DriveBackupManager, onLogout: () -> Unit) {
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(20.dp))
-                .border(2.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp))
+                .border(1.dp, Color.White, RoundedCornerShape(20.dp))
                 .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f))
         ) {
             val bubbleColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.75f)
@@ -354,7 +354,6 @@ fun SettingUI(driveBackup: DriveBackupManager, onLogout: () -> Unit) {
         Spacer(Modifier.height(16.dp))
         SettingRow("Permissions") { context.startActivity(Intent(context, PermissionsActivity::class.java)) }
         SettingRow("Theme") { showThemeSheet = true }
-        SettingRow("APP-Release") { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://gitlab.com/jarvisvbharath11/Loomi/-/blob/release-apk/app/release/app-release.apk?ref_type=heads"))) }
         SettingRow("Give feedback") { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://cal.com/ui-studio13"))) }
         SettingRow("Call to Developer") { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("tel:+917094589909"))) }
         SettingRow("About") { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/bharathappstudio"))) }
@@ -401,8 +400,16 @@ fun DriveStorageCard(driveBackup: DriveBackupManager) {
     val isDark = isSystemInDarkTheme()
     var usage by remember { mutableStateOf<DriveStorageUsage?>(null) }
 
-    LaunchedEffect(Unit) {
-        driveBackup.fetchStorageUsage { usage = it }
+    // refresh every 10 seconds while this screen is visible
+    val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    LaunchedEffect(lifecycleOwner) {
+        driveBackup.fetchStorageUsage { if (it != null) usage = it }
+        while (true) {
+            delay(10_000)
+            val visible = lifecycleOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+            // only after one success, so the Drive permission screen is not opened again and again
+            if (visible && usage != null) driveBackup.fetchStorageUsage { if (it != null) usage = it }
+        }
     }
 
     val totalBytes = usage?.totalBytes ?: DriveBackupManager.DEFAULT_TOTAL_BYTES
@@ -423,8 +430,12 @@ fun DriveStorageCard(driveBackup: DriveBackupManager) {
 
     fun formatBytes(bytes: Long): String {
         val gb = bytes / (1024.0 * 1024.0 * 1024.0)
-        return if (gb >= 0.1) String.format(Locale.US, "%.2f GB", gb)
-        else "${(bytes / (1024.0 * 1024.0)).roundToInt()} MB"
+        val mb = bytes / (1024.0 * 1024.0)
+        return when {
+            gb >= 0.1 -> String.format(Locale.US, "%.2f GB", gb)
+            mb >= 1 -> String.format(Locale.US, "%.1f MB", mb)
+            else -> "${(bytes / 1024.0).roundToInt()} KB"
+        }
     }
 
     Column(
@@ -464,7 +475,8 @@ fun DriveStorageCard(driveBackup: DriveBackupManager) {
             Row(Modifier.fillMaxHeight()) {
                 Box(
                     Modifier
-                        .width((totalWidth * animatedMessageFraction).coerceAtLeast(0.dp))
+                        // a small green part stays visible even for a few KB
+                        .width((totalWidth * animatedMessageFraction).coerceAtLeast(if (messageBytes > 0) 8.dp else 0.dp))
                         .fillMaxHeight()
                         .background(messageColor)
                 )
@@ -483,7 +495,7 @@ fun DriveStorageCard(driveBackup: DriveBackupManager) {
             Box(Modifier.size(8.dp).clip(CircleShape).background(messageColor))
             Spacer(Modifier.width(6.dp))
             Text(
-                "Message Data  " + String.format(Locale.US, "%05.2f%%", messageFraction * 100),
+                "Drive Data  " + formatBytes(messageBytes),
                 fontSize = 12.sp,
                 color = legendColor
             )
@@ -491,7 +503,7 @@ fun DriveStorageCard(driveBackup: DriveBackupManager) {
             Box(Modifier.size(8.dp).clip(CircleShape).background(otherColor))
             Spacer(Modifier.width(6.dp))
             Text(
-                "Other Data  " + String.format(Locale.US, "%05.2f%%", otherFraction * 100),
+                "Google Data  " + String.format(Locale.US, "%05.2f%%", otherFraction * 100),
                 fontSize = 12.sp,
                 color = legendColor
             )
