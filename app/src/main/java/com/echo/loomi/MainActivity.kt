@@ -1051,7 +1051,7 @@ fun MainContent(
                                                         Box(
                                                             modifier = Modifier
                                                                 .size(68.dp)
-                                                                .autoShape(index)
+                                                                .clip(cloverShape())
                                                                 .background(
                                                                     Color.Gray.copy(
                                                                         alpha = 0.1f
