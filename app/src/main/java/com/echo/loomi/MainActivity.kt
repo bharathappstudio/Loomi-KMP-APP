@@ -422,18 +422,11 @@ fun SnapStyleScreen(onLogout: () -> Unit, onAddAccount: () -> Unit) {
                             pagerState.animateScrollToPage(0)
                         }
                     },
-                    onShortsClick = {
-                        isShortsVisible = true
-                    }
+                    onShortsClick = { MusicPlayer.toggle() }
                 )
             }
         }
 
-        if (isShortsVisible) {
-            Box(modifier = Modifier.fillMaxSize().zIndex(100f)) {
-                ShortsScreen(onBack = { isShortsVisible = false })
-            }
-        }
     }
 }
 
@@ -817,7 +810,7 @@ fun MainContent(
                                         .size(50.dp)
                                         .align(Alignment.CenterStart)
                                         .autoShape(5)
-                                        .background(if (isDark) Color.White else Color(0xFFFFFCDC))
+                                        .background(if (isDark) Color.White else MaterialTheme.colorScheme.primaryContainer)
                                         .combinedClickable(
                                             onClick = {
                                                 context.startActivity(
@@ -965,7 +958,7 @@ fun MainContent(
                                         )
                                         .border(
                                             1.dp,
-                                            if (isDark) Color.White else Color.Black,
+                                            MaterialTheme.colorScheme.outlineVariant,
                                             RoundedCornerShape(600.dp)
                                         )
                                         .padding(horizontal = 8.dp),
@@ -974,8 +967,6 @@ fun MainContent(
                                     Box(
                                         modifier = Modifier
                                             .size(30.dp)
-                                            .clip(CircleShape)
-                                            .background(if (isDark) Color.Black else Color.White.copy(0.35f))
                                             .clickable { isSearchVisible = false },
                                         contentAlignment = Alignment.Center
                                     ) {
@@ -983,9 +974,7 @@ fun MainContent(
                                             painter = painterResource(id = R.drawable.search),
                                             contentDescription = null,
                                             modifier = Modifier.size(22.dp),
-                                            tint = if (isDark) Color.White else MaterialTheme.colorScheme.onSurface.copy(
-                                                alpha = 0.6f
-                                            )
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
 
@@ -1158,6 +1147,10 @@ fun MainContent(
                     isSearchActive = isSearchVisible,
                     isStoryActive = isStoriesVisible,
                     modifier = Modifier.align(Alignment.BottomCenter)
+                )
+                MusicMiniPlayer(
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                        .navigationBarsPadding().padding(bottom = 70.dp)
                 )
             }
 
@@ -1353,7 +1346,7 @@ private fun RowScope.ModernNavItem(
     val pillColor by animateColorAsState(
         targetValue = when {
             selected && isDark -> Color(0xFFFFFFFF).copy(alpha = 0.14f)
-            selected && !isDark -> Color(0xFF1A1A19).copy(alpha = 0.08f)
+            selected && !isDark -> MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
             else -> Color.Transparent
         },
         animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
@@ -1362,10 +1355,10 @@ private fun RowScope.ModernNavItem(
 
     val iconTint by animateColorAsState(
         targetValue = when {
-            selected && isDark -> Color.White
-            selected && !isDark -> Color(0xFF111110)
-            !selected && isDark -> Color(0xFF9E9D99)
-            else -> Color(0xFF706F6A)
+            selected && isDark -> MaterialTheme.colorScheme.primary
+            selected && !isDark -> MaterialTheme.colorScheme.primary
+            !selected && isDark -> MaterialTheme.colorScheme.onSurfaceVariant
+            else -> MaterialTheme.colorScheme.onSurfaceVariant
         },
         animationSpec = tween(durationMillis = 200),
         label = "nav_icon_tint"
@@ -1429,7 +1422,7 @@ fun AppBottomNavBar(
 ) {
     val isDark = isSystemInDarkTheme()
     val dockShape = RoundedCornerShape(25.dp)
-    val dockBg = if (isDark) Color(0xFF1B1B1A).copy(alpha = 0.94f) else Color(0xFFFFFFFF).copy(alpha = 0.96f)
+    val dockBg = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.96f)
     val dockBorder = if (isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.06f)
 
     Box(
@@ -1473,7 +1466,7 @@ fun AppBottomNavBar(
             ModernNavItem(
                 iconRes = R.drawable.video,
                 contentDescription = "Shorts",
-                selected = false,
+                selected = MusicPlayer.visible,
                 isDark = isDark,
                 onClick = onShortsClick
             )
@@ -1568,8 +1561,8 @@ fun UserActionOverlay(
         }
     }
 
-    val cardColor = if (isDark) Color(0xFF1D1D22).copy(alpha = 0.92f) else Color(0xFFFFFBF2).copy(alpha = 0.95f)
-    val textColor = if (isDark) Color.White else Color(0xFF121215)
+    val cardColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.95f)
+    val textColor = MaterialTheme.colorScheme.onSurface
     val mutedColor = textColor.copy(alpha = 0.55f)
     val dividerColor = if (isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.07f)
     val borderBrush = Brush.verticalGradient(
