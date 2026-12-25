@@ -286,11 +286,11 @@ fun SettingUI(driveBackup: DriveBackupManager, onLogout: () -> Unit) {
                                 model = photoUrl,
                                 contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                                 contentDescription = null,
-                                modifier = Modifier.fillMaxSize().autoShape(3, if (isDark) Color.White.copy(0.2f) else Color.Transparent, 1.dp)
+                                modifier = Modifier.fillMaxSize().autoShape(3, MaterialTheme.colorScheme.outlineVariant, 1.dp)
                             )
                         } else {
                             Box(
-                                modifier = Modifier.fillMaxSize().autoShape(3).background(if (isDark) Color.White.copy(0.1f) else Color(0xFFF9FBE7)),
+                                modifier = Modifier.fillMaxSize().autoShape(3).background(MaterialTheme.colorScheme.surfaceVariant),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(name.firstOrNull()?.toString() ?: "?", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
@@ -304,7 +304,7 @@ fun SettingUI(driveBackup: DriveBackupManager, onLogout: () -> Unit) {
 
             Column {
                 Text(name, fontSize = 18.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface)
-                Text(email, fontSize = 14.sp, color = if (isDark) Color.White.copy(0.6f) else Color(0xFF6B6B6B))
+                Text(email, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
 
@@ -321,10 +321,10 @@ fun SettingUI(driveBackup: DriveBackupManager, onLogout: () -> Unit) {
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(20.dp))
-                .border(2.dp, if (isDark) Color.White.copy(0.1f) else Color.White, RoundedCornerShape(20.dp))
-                .background(if (isDark) Color(0xFF1B1F1C) else Color(0xFFE8F5E9))
+                .border(2.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp))
+                .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f))
         ) {
-            val bubbleColor = if (isDark) Color.White.copy(0.05f) else Color(0xFFFFFFFF).copy(alpha = 0.75f)
+            val bubbleColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.75f)
             // bubbles fill the card without changing its height
             Box(Modifier.matchParentSize()) {
                 Box(Modifier.size(22.dp).offset(30.dp + side1.dp, up1.dp).background(bubbleColor, CircleShape))
@@ -344,7 +344,7 @@ fun SettingUI(driveBackup: DriveBackupManager, onLogout: () -> Unit) {
                         }
                         .padding(16.dp)
                 ) {
-                    Text("Higher limits, cloud storage, in Realtime Database Loomi built in E2E", fontSize = 13.sp, color = if (isDark) Color.White.copy(0.6f) else Color(0xCC4E4E4E))
+                    Text("Higher limits, cloud storage, in Realtime Database Loomi built in E2E", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
 
                 DriveStorageCard(driveBackup)
@@ -374,8 +374,8 @@ fun SettingUI(driveBackup: DriveBackupManager, onLogout: () -> Unit) {
                 .height(50.dp),
             shape = RoundedCornerShape(25.dp),
             colors = ButtonDefaults.buttonColors(
-                containerColor = Color.Black,
-                contentColor = Color.White
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary
             )
         ) {
             Text("Logout", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
@@ -418,8 +418,8 @@ fun DriveStorageCard(driveBackup: DriveBackupManager) {
 
     val messageColor = Color(0xFF81C784)   // light green — Message Data
     val otherColor = Color(0xFFFFCC80)     // light orange — Other Data
-    val trackColor = if (isDark) Color.White.copy(alpha = 0.08f) else Color(0xFFE3E8EA)
-    val legendColor = if (isDark) Color.White.copy(0.75f) else Color(0xFF5B5B5B)
+    val trackColor = MaterialTheme.colorScheme.surfaceVariant
+    val legendColor = MaterialTheme.colorScheme.onSurfaceVariant
 
     fun formatBytes(bytes: Long): String {
         val gb = bytes / (1024.0 * 1024.0 * 1024.0)
@@ -447,7 +447,7 @@ fun DriveStorageCard(driveBackup: DriveBackupManager) {
                 "${formatBytes(totalBytes)} total",
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = if (isDark) Color.White.copy(0.6f) else Color(0xFF6B6B6B)
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
 
@@ -514,13 +514,13 @@ fun SettingRow(title: String, isNew: Boolean = false, onClick: () -> Unit) {
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
-                    .background(if (isDark) Color(0xFF2E7D32).copy(0.4f) else Color(0xCCA5D6A7))
+                    .background(MaterialTheme.colorScheme.primaryContainer)
                     .padding(horizontal = 8.dp, vertical = 4.dp)
             ) {
-                Text("NEW", fontSize = 11.sp, color = if (isDark) Color.White else Color.Black)
+                Text("NEW", fontSize = 11.sp, color = MaterialTheme.colorScheme.onPrimaryContainer)
             }
             Spacer(Modifier.width(8.dp))
         }
-        Icon(Icons.Default.KeyboardArrowRight, contentDescription = null, tint = if (isDark) Color.White.copy(0.4f) else Color(0x80171616))
+        Icon(Icons.Default.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

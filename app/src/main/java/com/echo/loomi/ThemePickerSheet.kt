@@ -2,7 +2,8 @@ package com.echo.loomi.ui.theme
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -25,13 +26,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-
-/** Highlight color for the selected row — matches the mint-green highlight in the design reference. */
-private val SelectedRowColor = Color(0xFF9FE6B4)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -49,6 +46,7 @@ fun ThemePickerBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 24.dp)
         ) {
@@ -78,18 +76,10 @@ private fun ThemePresetRow(
     isSelected: Boolean,
     onClick: () -> Unit
 ) {
-    val isDark = isSystemInDarkTheme()
-    val rowBackground = when {
-        isSelected -> SelectedRowColor
-        isDark -> Color.White.copy(alpha = 0.06f)
-        else -> Color(0xFFEDEDED)
-    }
-    val titleColor = if (isSelected) Color.Black else MaterialTheme.colorScheme.onSurface
-    val subtitleColor = if (isSelected) {
-        Color.Black.copy(alpha = 0.7f)
-    } else {
-        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-    }
+    val colors = MaterialTheme.colorScheme
+    val rowBackground = if (isSelected) colors.primaryContainer else colors.surfaceContainerHigh
+    val titleColor = if (isSelected) colors.onPrimaryContainer else colors.onSurface
+    val subtitleColor = titleColor.copy(alpha = 0.7f)
 
     Row(
         modifier = Modifier
@@ -120,7 +110,7 @@ private fun ThemePresetRow(
 
         if (isSelected) {
             Spacer(Modifier.width(14.dp))
-            Icon(Icons.Default.Check, contentDescription = "Selected", tint = Color.Black)
+            Icon(Icons.Default.Check, contentDescription = "Selected", tint = titleColor)
         }
     }
 }
