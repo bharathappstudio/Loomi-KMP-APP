@@ -20,7 +20,7 @@ import androidx.core.content.ContextCompat
 class MessageListenerService : Service() {
 
     private val database = FirebaseDatabase.getInstance("https://echo-loomi-app-default-rtdb.firebaseio.com/").reference
-    private val listeners = mutableMapOf<String, ValueEventListener>()
+    private val listeners = mutableMapOf<String, Pair<Query, ValueEventListener>>()
     private var usersListener: ValueEventListener? = null
     private var callsListener: ValueEventListener? = null
     private var existenceListener: ValueEventListener? = null
@@ -193,9 +193,8 @@ class MessageListenerService : Service() {
         sosGlobalListener?.let { l -> database.child("locations").removeEventListener(l) }
         sosGlobalListener = null
 
-        listeners.forEach { (chatId, listener) ->
-            database.child("chats").child(chatId).removeEventListener(listener)
-        }
+        // remove from the same query it was added to
+        listeners.values.forEach { (query, listener) -> query.removeEventListener(listener) }
         
         existenceListener = null
         connectedListener = null
@@ -355,8 +354,9 @@ class MessageListenerService : Service() {
                             }
                             override fun onCancelled(error: DatabaseError) {}
                         }
-                        chatRef.limitToLast(1).addValueEventListener(listener)
-                        listeners[chatId] = listener
+                        val query = chatRef.limitToLast(1)
+                        query.addValueEventListener(listener)
+                        listeners[chatId] = query to listener
                     }
                 }
             }

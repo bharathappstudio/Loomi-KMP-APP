@@ -22,6 +22,19 @@ class LoomiFirebaseMessagingService : FirebaseMessagingService() {
         }
     }
 
+    private fun receiverOf(data: Map<String, String>) =
+        LoomiAccounts.receiverOf(data["chatId"].orEmpty(), data["senderId"].orEmpty())
+
+    private fun isForCurrent(data: Map<String, String>): Boolean {
+        val receiver = receiverOf(data) ?: return true
+        return receiver == FirebaseAuth.getInstance().currentUser?.uid
+    }
+
+    private fun isForMe(data: Map<String, String>): Boolean {
+        val receiver = receiverOf(data) ?: return true
+        return isForCurrent(data) || LoomiAccounts.isMine(applicationContext, receiver)
+    }
+
     override fun onMessageReceived(message: RemoteMessage) {
         super.onMessageReceived(message)
 
@@ -39,8 +52,8 @@ class LoomiFirebaseMessagingService : FirebaseMessagingService() {
                         val callerId = data["callerId"] ?: ""
                         NotificationHelper.showCallNotification(applicationContext, callerId, "Incoming call", "")
                     }
-                } else if (type == "screenshot") {
-                    if (!isAppInForeground) {
+                } else if (type == "screenshot" && isForMe(data)) {
+                    if (!isAppInForeground || !isForCurrent(data)) {
                         val senderName = data["senderName"] ?: "Someone"
                         NotificationHelper.showMessageNotification(applicationContext, data["senderId"] ?: "system", senderName, "", "📷 $senderName took a screenshot!", data["chatId"] ?: "")
                     }
@@ -53,8 +66,9 @@ class LoomiFirebaseMessagingService : FirebaseMessagingService() {
                     val lon = data["longitude"]?.toDoubleOrNull() ?: 0.0
                     val timestamp = data["timestamp"]?.toLongOrNull() ?: System.currentTimeMillis()
                     NotificationHelper.showSOSNotification(applicationContext, senderName, email, battery, deviceModel, lat, lon, timestamp)
-                } else {
-                    if (!isAppInForeground) {
+                } else if (isForMe(data)) {
+                    // show it while the app is open too, if it is for your other account
+                    if (!isAppInForeground || !isForCurrent(data)) {
                         val senderId = data["senderId"] ?: ""
                         val chatId = data["chatId"] ?: ""
                         val text = data["text"].takeUnless { it.isNullOrEmpty() } ?: "You have a new message"

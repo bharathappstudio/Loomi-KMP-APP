@@ -252,6 +252,7 @@ class MainActivity : ComponentActivity() {
                 val token = task.result
                 val uid = auth.currentUser?.uid
                 if (uid != null) {
+                    LoomiAccounts.add(this, uid, auth.currentUser?.email)
                     val dbRef = FirebaseDatabase.getInstance("https://echo-loomi-app-default-rtdb.firebaseio.com/").reference
                     // Only update fcmToken if user exists in DB to avoid creating ghost users
                     dbRef.child("users").child(uid).child("name").get().addOnSuccessListener { s ->

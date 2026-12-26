@@ -215,9 +215,15 @@ object NotificationHelper {
         messageText: String,
         chatId: String
     ) {
-        if (senderId == openChatUid) return
+        // which of my accounts is this message for? (chatId = "uidA_uidB")
+        val currentUid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
+        val receiver = LoomiAccounts.receiverOf(chatId, senderId) ?: currentUid
+        val isCurrent = receiver == currentUid
+        if (isCurrent && senderId == openChatUid) return
         createNotificationChannel(context)
-        val notificationId = senderId.hashCode()
+        // one notification per sender AND account
+        val notificationId = "$senderId|$receiver".hashCode()
+        val otherAccount = if (isCurrent) null else LoomiAccounts.email(context, receiver)
 
         CoroutineScope(Dispatchers.IO).launch {
             val largeIcon = getLargeIcon(context, EncryptionUtils.decrypt(senderImage))?.let { cloverBitmap(it) }
@@ -225,7 +231,9 @@ object NotificationHelper {
             val plain = EncryptionUtils.decrypt(messageText)
             val displayText = if (plain.startsWith("img:")) "Sent a photo" else plain
 
-            val intent = Intent(context, MessageActivity::class.java).apply {
+            // another account: open the home screen, so you can switch first
+            val target = if (isCurrent) MessageActivity::class.java else MainActivity::class.java
+            val intent = Intent(context, target).apply {
                 putExtra("receiverUid", senderId)
                 putExtra("receiverName", senderName)
                 putExtra("receiverImage", senderImage)
@@ -267,7 +275,7 @@ object NotificationHelper {
             val messagingStyle = NotificationCompat.MessagingStyle(me)
                 .addMessage(displayText, System.currentTimeMillis(), user)
 
-            val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            val builder = NotificationCompat.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_launcher_foreground)
                 .setStyle(messagingStyle)
                 .setLargeIcon(largeIcon)
@@ -277,7 +285,11 @@ object NotificationHelper {
                 .setCategory(NotificationCompat.CATEGORY_MESSAGE)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setContentIntent(pendingIntent)
-                .build()
+
+            // reply only works for the account that is signed in now
+            if (isCurrent) builder.addAction(replyAction)
+            else builder.setSubText("To ${otherAccount ?: "your other account"}")
+            val notification = builder.build()
 
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             manager.notify(notificationId, notification)
@@ -373,5 +385,25 @@ object NotificationHelper {
         paint.shader = BitmapShader(scaled, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
         Canvas(output).drawPath(path, paint)
         return output
+    }
+}
+
+/** Gmail accounts used on this phone. Logout clears echo_prefs, so it clears this too. */
+object LoomiAccounts {
+    private fun prefs(context: Context) = context.getSharedPreferences("echo_prefs", Context.MODE_PRIVATE)
+
+    fun add(context: Context, uid: String, email: String?) {
+        val all = prefs(context).getStringSet("my_uids", emptySet()).orEmpty() + uid
+        prefs(context).edit().putStringSet("my_uids", all).putString("email_$uid", email).apply()
+    }
+
+    fun isMine(context: Context, uid: String) =
+        uid in prefs(context).getStringSet("my_uids", emptySet()).orEmpty()
+
+    fun email(context: Context, uid: String?) = prefs(context).getString("email_$uid", null)
+
+    fun receiverOf(chatId: String, senderId: String): String? {
+        val ids = chatId.split("_")
+        return if (ids.size == 2 && senderId in ids) ids.first { it != senderId } else null
     }
 }

@@ -20,6 +20,8 @@ class DirectReplyReceiver : BroadcastReceiver() {
             if (replyText.length > 10_000) return
             val auth = FirebaseAuth.getInstance()
             val currentUid = auth.currentUser?.uid ?: return
+            // never send from the wrong account
+            if (currentUid !in chatId.split("_")) return
             val database = FirebaseDatabase.getInstance("https://echo-loomi-app-default-rtdb.firebaseio.com/").reference
             
             // End-to-End Encryption
