@@ -427,11 +427,6 @@ fun MusicNavPlayer(onInteract: () -> Unit) {
                 onClick = { onInteract(); MusicPlayer.next() }) {
                 SkipIcon(dark, forward = true)
             }
-            Spacer(Modifier.width(4.dp))
-            // close: stops the song and returns to the nav bar
-            RoundButton("Stop music", glass, CircleShape, 26.dp, onClick = { MusicPlayer.stop() }) {
-                Text("✕", fontSize = 12.sp, color = dark)
-            }
         }
     }
 }
