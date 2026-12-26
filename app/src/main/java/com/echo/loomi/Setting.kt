@@ -424,7 +424,7 @@ fun DriveStorageCard(driveBackup: DriveBackupManager) {
     val animatedOtherFraction by animateFloatAsState(otherFraction, tween(600), label = "other_storage_frac")
 
     val messageColor = Color(0xFF81C784)   // light green — Message Data
-    val otherColor = Color(0xFFFFCC80)     // light orange — Other Data
+    val otherColor = Color(0xFFFFD54F)     // yellow — Google Data
     val trackColor = MaterialTheme.colorScheme.surfaceVariant
     val legendColor = MaterialTheme.colorScheme.onSurfaceVariant
 
@@ -455,7 +455,7 @@ fun DriveStorageCard(driveBackup: DriveBackupManager) {
                 color = MaterialTheme.colorScheme.onSurface
             )
             Text(
-                "${formatBytes(totalBytes)} total",
+                "${formatBytes(totalBytes)}",
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -475,16 +475,16 @@ fun DriveStorageCard(driveBackup: DriveBackupManager) {
             Row(Modifier.fillMaxHeight()) {
                 Box(
                     Modifier
+                        .width((totalWidth * animatedOtherFraction).coerceAtLeast(0.dp))
+                        .fillMaxHeight()
+                        .background(otherColor)
+                )
+                Box(
+                    Modifier
                         // a small green part stays visible even for a few KB
                         .width((totalWidth * animatedMessageFraction).coerceAtLeast(if (messageBytes > 0) 8.dp else 0.dp))
                         .fillMaxHeight()
                         .background(messageColor)
-                )
-                Box(
-                    Modifier
-                        .width((totalWidth * animatedOtherFraction).coerceAtLeast(0.dp))
-                        .fillMaxHeight()
-                        .background(otherColor)
                 )
             }
         }
@@ -492,18 +492,18 @@ fun DriveStorageCard(driveBackup: DriveBackupManager) {
         Spacer(Modifier.height(12.dp))
 
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(8.dp).clip(CircleShape).background(messageColor))
-            Spacer(Modifier.width(6.dp))
-            Text(
-                "Drive Data  " + formatBytes(messageBytes),
-                fontSize = 12.sp,
-                color = legendColor
-            )
-            Spacer(Modifier.width(18.dp))
             Box(Modifier.size(8.dp).clip(CircleShape).background(otherColor))
             Spacer(Modifier.width(6.dp))
             Text(
                 "Google Data  " + String.format(Locale.US, "%05.2f%%", otherFraction * 100),
+                fontSize = 12.sp,
+                color = legendColor
+            )
+            Spacer(Modifier.width(18.dp))
+            Box(Modifier.size(8.dp).clip(CircleShape).background(messageColor))
+            Spacer(Modifier.width(6.dp))
+            Text(
+                "Message Data  " + formatBytes(messageBytes),
                 fontSize = 12.sp,
                 color = legendColor
             )
