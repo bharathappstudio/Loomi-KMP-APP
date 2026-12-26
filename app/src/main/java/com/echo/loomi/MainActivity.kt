@@ -1440,6 +1440,13 @@ fun AppBottomNavBar(
             showPlayer = false
         }
     }
+    // open the music bar by itself when the song changes
+    LaunchedEffect(MusicPlayer.current) {
+        if (MusicPlayer.visible && MusicPlayer.current != null) {
+            showPlayer = true
+            touches++
+        }
+    }
     val expanded = showPlayer && MusicPlayer.visible
     val morph = tween<Dp>(durationMillis = 520, easing = FastOutSlowInEasing)
     val dockWidth by animateDpAsState(if (expanded) 344.dp else 268.dp, morph, label = "dock_w")

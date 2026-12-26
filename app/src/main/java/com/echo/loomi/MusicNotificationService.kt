@@ -115,6 +115,13 @@ class MusicNotificationService : Service() {
         return START_NOT_STICKY
     }
 
+    // app swiped away from recent apps: stop the song
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        MusicPlayer.stop()
+        stopSelf()
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
         artJob?.cancel()
         scope.cancel()

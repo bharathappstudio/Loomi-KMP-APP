@@ -274,7 +274,7 @@ object MusicPlayer {
         val all = mutableListOf<Track>()
             try {
                 val url = URL(
-                    "https://api.audius.co/v1/tracks/search?app_name=Loomi&query=" +
+                    "https://api.audius.co/v1/tracks/search?app_name=Loomi&sort_method=popular&query=" +
                         URLEncoder.encode(term, "UTF-8")
                 )
                 val connection = url.openConnection() as HttpURLConnection
@@ -282,8 +282,12 @@ object MusicPlayer {
                 connection.readTimeout = 6_000
                 val body = connection.inputStream.bufferedReader().use { it.readText() }
                 val results = JSONObject(body).getJSONArray("data")
-                for (i in 0 until results.length()) {
-                    val item = results.getJSONObject(i)
+                // trending only: the 15 most played songs of each search
+                val popular = (0 until results.length())
+                    .map { results.getJSONObject(it) }
+                    .sortedByDescending { it.optInt("play_count") }
+                    .take(15)
+                for (item in popular) {
                     val id = item.optString("id")
                     if (id.isEmpty() || !item.optBoolean("is_streamable", true)) continue
                     all += Track(
@@ -362,6 +366,7 @@ fun MusicHost() {
 }
 
 /** Player shown inside the nav bar, on a blurred album-art background. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun MusicNavPlayer(onInteract: () -> Unit) {
     val track = MusicPlayer.current
@@ -379,12 +384,14 @@ fun MusicNavPlayer(onInteract: () -> Unit) {
             Modifier.fillMaxSize().padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            AsyncImage(
-                model = track?.image,
-                contentDescription = track?.movie,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.size(46.dp).autoShape(MUSIC_ART_SLOT, ring = ring, ringWidth = 2.dp)
-            )
+            androidx.compose.animation.Crossfade(track?.image, label = "song_art") { image ->
+                AsyncImage(
+                    model = image,
+                    contentDescription = track?.movie,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.size(46.dp).autoShape(MUSIC_ART_SLOT, ring = ring, ringWidth = 2.dp)
+                )
+            }
             Spacer(Modifier.width(8.dp))
             Column(Modifier.weight(1f)) {
                 Box(Modifier.fillMaxWidth().fadingEdges()) {
@@ -396,12 +403,14 @@ fun MusicNavPlayer(onInteract: () -> Unit) {
                 val duration = MusicPlayer.durationMs
                 val position = MusicPlayer.positionMs
                 val done = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
-                Spacer(Modifier.height(4.dp))
-                Box(Modifier.fillMaxWidth().height(3.dp).background(glass, CircleShape)) {
-                    Box(Modifier.fillMaxWidth(done).fillMaxHeight().background(dark, CircleShape))
-                }
-                Spacer(Modifier.height(2.dp))
-                Text("${songTime(position)} / ${songTime(duration)}", fontSize = 9.sp, color = dark.copy(alpha = 0.7f))
+                Spacer(Modifier.height(6.dp))
+                // Material 3 wavy bar, same style as the update screen
+                androidx.compose.material3.LinearWavyProgressIndicator(
+                    progress = { done },
+                    modifier = Modifier.fillMaxWidth().height(10.dp),
+                    color = dark,
+                    trackColor = dark.copy(alpha = 0.15f)
+                )
             }
             Spacer(Modifier.width(6.dp))
             RoundButton("Previous song", glass, fourLeafCloverShape(), 34.dp,
@@ -417,6 +426,11 @@ fun MusicNavPlayer(onInteract: () -> Unit) {
             RoundButton("Next song", glass, fourLeafCloverShape(), 34.dp,
                 onClick = { onInteract(); MusicPlayer.next() }) {
                 SkipIcon(dark, forward = true)
+            }
+            Spacer(Modifier.width(4.dp))
+            // close: stops the song and returns to the nav bar
+            RoundButton("Stop music", glass, CircleShape, 26.dp, onClick = { MusicPlayer.stop() }) {
+                Text("✕", fontSize = 12.sp, color = dark)
             }
         }
     }
@@ -553,5 +567,3 @@ private fun SkipIcon(color: Color, forward: Boolean) {
         drawLine(color, Offset(x(0.82f), h * 0.12f), Offset(x(0.82f), h * 0.88f), w * 0.14f, StrokeCap.Round)
     }
 }
-
-private fun songTime(ms: Int): String = "%d:%02d".format(ms / 60_000, ms / 1000 % 60)
