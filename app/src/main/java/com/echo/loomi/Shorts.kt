@@ -1,5 +1,6 @@
 package com.echo.loomi
 
+import androidx.compose.foundation.border
 import kotlinx.coroutines.coroutineScope
 import androidx.compose.ui.draw.blur
 import android.content.Context
@@ -150,7 +151,7 @@ object MusicPlayer {
             index = 0
             // search everything at once, play as soon as the first result arrives
             coroutineScope {
-                listOf("tamil", "tamil song", "tamil love", "tamil melody", "kollywood").forEach { term ->
+                listOf("tamil 2026", "tamil new song", "tamil", "tamil love", "kollywood").forEach { term ->
                     launch {
                         val found = withContext(Dispatchers.IO) { fetchTracks(term) }.shuffled()
                         val first = tracks.isEmpty()
@@ -285,6 +286,8 @@ object MusicPlayer {
                 // trending only: the 15 most played songs of each search
                 val popular = (0 until results.length())
                     .map { results.getJSONObject(it) }
+                    // songs without an image are not played
+                    .filter { !it.optJSONObject("artwork")?.optString("150x150").isNullOrEmpty() }
                     .sortedByDescending { it.optInt("play_count") }
                     .take(15)
                 for (item in popular) {
@@ -513,6 +516,7 @@ private fun RoundButton(
             }
             .clip(shape)
             .background(background)
+            .border(2.dp, Color.White, shape)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,

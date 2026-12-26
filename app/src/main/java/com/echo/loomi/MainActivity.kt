@@ -1474,7 +1474,7 @@ fun AppBottomNavBar(
                 )
                 .clip(dockShape)
                 .background(dockBg)
-                .border(1.dp, borderColor, dockShape)
+                .border(if (expanded) 2.dp else 1.dp, borderColor, dockShape)
         ) {
             AnimatedContent(
                 targetState = expanded,
