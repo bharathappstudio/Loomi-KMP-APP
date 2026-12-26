@@ -156,6 +156,7 @@ object MusicPlayer {
                         val found = withContext(Dispatchers.IO) { fetchTracks(term) }.shuffled()
                         val first = tracks.isEmpty()
                         tracks = (tracks + found).distinctBy { it.id }
+                            .distinctBy { it.movie.lowercase() }
                         if (first && tracks.isNotEmpty()) open()
                     }
                 }
@@ -376,11 +377,12 @@ fun MusicNavPlayer(onInteract: () -> Unit) {
     val ring = MusicPlayer.dominantColor ?: MaterialTheme.colorScheme.primary
     // light background taken from the song image colour
     val light by androidx.compose.animation.animateColorAsState(
-        androidx.compose.ui.graphics.lerp(ring, Color.White, 0.72f),
+        androidx.compose.ui.graphics.lerp(ring, Color.White, 0.80f),   // container
         label = "music_bar_colour"
     )
-    val dark = Color(0xFF1C1B1F)
-    val glass = dark.copy(alpha = 0.08f)
+    val dark = androidx.compose.ui.graphics.lerp(ring, Color.Black, 0.70f)      // text
+    val main = androidx.compose.ui.graphics.lerp(ring, Color.Black, 0.35f)      // play button
+    val glass = androidx.compose.ui.graphics.lerp(ring, Color.White, 0.60f)     // skip buttons
 
     Box(Modifier.fillMaxSize().background(light)) {
         Row(
@@ -421,7 +423,7 @@ fun MusicNavPlayer(onInteract: () -> Unit) {
                 SkipIcon(dark, forward = false)
             }
             Spacer(Modifier.width(6.dp))
-            RoundButton(if (MusicPlayer.playing) "Pause" else "Play", dark, CircleShape, 40.dp,
+            RoundButton(if (MusicPlayer.playing) "Pause" else "Play", main, RoundedCornerShape(50), 52.dp, 36.dp,
                 onClick = { onInteract(); MusicPlayer.playPause() }) {
                 PlayPauseIcon(Color.White, MusicPlayer.playing)
             }
@@ -494,6 +496,7 @@ private fun RoundButton(
     shape: Shape,
     width: Dp,
     height: Dp = width,
+    outline: Color = MusicPlayer.dominantColor ?: MaterialTheme.colorScheme.outline,
     onClick: () -> Unit,
     icon: @Composable () -> Unit
 ) {
@@ -516,7 +519,7 @@ private fun RoundButton(
             }
             .clip(shape)
             .background(background)
-            .border(2.dp, Color.White, shape)
+            .border(1.dp, outline, shape)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
