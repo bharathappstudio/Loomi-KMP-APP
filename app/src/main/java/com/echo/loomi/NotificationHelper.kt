@@ -225,6 +225,13 @@ object NotificationHelper {
         val notificationId = "$senderId|$receiver".hashCode()
         val otherAccount = if (isCurrent) null else LoomiAccounts.email(context, receiver)
 
+        // app is open: show the in-app card only, no system notification
+        if (isAppInForeground) {
+            val account = if (isCurrent) null else (otherAccount ?: "your other account")
+            MessageOverlay.show(context, senderId, senderName, EncryptionUtils.decrypt(senderImage), messageText, account)
+            return
+        }
+
         CoroutineScope(Dispatchers.IO).launch {
             val largeIcon = getLargeIcon(context, EncryptionUtils.decrypt(senderImage))?.let { cloverBitmap(it) }
             
