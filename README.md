@@ -86,11 +86,11 @@ photo, and FCM registration ID in `public.user_profiles`. The migration is in
 authentication provider for the `echo-loomi-app` Firebase project in Supabase;
 the table's row-level security policies bind each record to the Firebase UID.
 
-Provide the Supabase **publishable** key (not the database password or a
-service-role key) as `LOOMI_SUPABASE_PUBLISHABLE_KEY` while building desktop
-packages or running the app. Android builds also accept the Gradle property
-`supabasePublishableKey`. From the repository root, link the Supabase CLI and
-apply the migration with:
+The app is configured with the project's **publishable** key by default; it is
+intended for client-side use and is not a database password or service-role key.
+You can override it with `LOOMI_SUPABASE_PUBLISHABLE_KEY` or the
+`supabasePublishableKey` Gradle property. From the repository root, link the
+Supabase CLI and apply the migration with:
 
 ```bash
 supabase link --project-ref caxrggxymptrpujvtszr
