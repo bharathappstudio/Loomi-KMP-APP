@@ -72,6 +72,12 @@ Loomi/
 ./gradlew :desktop:run -t           # Run with live-reload (continuous)
 ```
 
+Desktop Google sign-in reads the public OAuth client ID and Firebase API key from
+`app/google-services.json`. A custom `LOOMI_GOOGLE_CLIENT_ID` can override the
+default; register `http://127.0.0.1:5000/callback` as an authorized redirect URI
+for that OAuth client. `LOOMI_GOOGLE_CLIENT_SECRET` is optional; the desktop flow
+uses PKCE and does not bundle a client secret.
+
 ### 📦 Generate Installers
 ```bash
 ./gradlew :desktop:packageMsi       # Windows (.msi)

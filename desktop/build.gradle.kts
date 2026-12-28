@@ -4,6 +4,11 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+val copyDesktopGoogleServices by tasks.registering(Copy::class) {
+    from("../app/google-services.json")
+    into(layout.buildDirectory.dir("generated/desktop-resources"))
+}
+
 // Dummy task to satisfy IDE sync requirement for Gradle 9.x/Kotlin 2.x
 tasks.register("prepareKotlinBuildScriptModel") {}
 
@@ -48,6 +53,7 @@ kotlin {
         
         val desktopMain by getting {
             dependsOn(commonMain)
+            resources.srcDir(copyDesktopGoogleServices)
             dependencies {
                 // Support for all Desktop platforms in one JAR
                 implementation(compose.desktop.linux_x64)
