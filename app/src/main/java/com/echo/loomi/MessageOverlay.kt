@@ -182,7 +182,7 @@ object MessageOverlay {
 }
 
 private val Minimal = FontFamily(
-    Font(DeviceFontFamilyName("sans-serif-light"), FontWeight.Normal),
+    Font(DeviceFontFamilyName("sans-serif"), FontWeight.Normal),
     Font(DeviceFontFamilyName("sans-serif-medium"), FontWeight.Medium)
 )
 
@@ -207,7 +207,7 @@ private fun MessageCard(banner: Banner) {
     val enter = remember { Animatable(0f) }
     LaunchedEffect(Unit) { enter.animateTo(1f) }
 
-    val shape = RoundedCornerShape(percent = 10)
+    val shape = RoundedCornerShape(24.dp) // Apple style corners
     val model: Any = remember(banner.image) {
         if (banner.image.startsWith("data:")) {
             try {
@@ -227,7 +227,7 @@ private fun MessageCard(banner: Banner) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(76.dp)
+            .height(if (banner.account == null) 80.dp else 94.dp)
             .graphicsLayer {
                 translationX = offset.value
                 translationY = (enter.value - 1f) * size.height
@@ -255,7 +255,7 @@ private fun MessageCard(banner: Banner) {
             }
             .clickable { MessageOverlay.open(context, banner) }
     ) {
-        Box(Modifier.matchParentSize().border(1.dp, Color.White, shape))
+        Box(Modifier.matchParentSize().border(0.5.dp, Color.White.copy(alpha = 0.5f), shape))
 
         // front: sharp photo, name and message
         Row(
@@ -270,22 +270,36 @@ private fun MessageCard(banner: Banner) {
             )
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(
-                    text = banner.name,
-                    color = Color.White,
-                    fontSize = 15.sp,
-                    fontFamily = Minimal,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = textShadow
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = banner.name,
+                        modifier = Modifier.weight(1f),
+                        color = Color.White,
+                        fontSize = 15.sp,
+                        letterSpacing = (-0.2).sp,
+                        fontFamily = Minimal,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = textShadow
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "now",
+                        color = Color.White.copy(alpha = 0.7f),
+                        fontSize = 13.sp,
+                        fontFamily = Minimal,
+                        style = textShadow
+                    )
+                }
                 Text(
                     text = banner.text,
-                    color = Color.White.copy(alpha = 0.9f),
-                    fontSize = 13.sp,
+                    color = Color.White,
+                    fontSize = 15.sp,
+                    lineHeight = 19.sp,
+                    letterSpacing = (-0.2).sp,
                     fontFamily = Minimal,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     style = textShadow
                 )
@@ -293,7 +307,7 @@ private fun MessageCard(banner: Banner) {
                     Text(
                         text = "To $it",
                         color = Color.White.copy(alpha = 0.7f),
-                        fontSize = 10.sp,
+                        fontSize = 11.sp,
                         fontFamily = Minimal,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -312,7 +326,7 @@ private fun backdropBlur(): Modifier {
     val host = LocalView.current
     val node = remember {
         RenderNode("cardBlur").apply {
-            setRenderEffect(RenderEffect.createBlurEffect(40f, 40f, Shader.TileMode.CLAMP))
+            setRenderEffect(RenderEffect.createBlurEffect(100f, 100f, Shader.TileMode.CLAMP))
         }
     }
     var coords by remember { mutableStateOf<LayoutCoordinates?>(null) }
