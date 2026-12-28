@@ -12,7 +12,7 @@ android {
     compileSdk = 36
     val supabasePublishableKey = providers.gradleProperty("supabasePublishableKey")
         .orElse(providers.environmentVariable("LOOMI_SUPABASE_PUBLISHABLE_KEY"))
-        .getOrElse("")
+        .getOrElse("sb_publishable_hrIimqvzkkjCAkxF7yE_sA_GU14UvHT")
 
     androidResources {
         localeFilters += "en"
