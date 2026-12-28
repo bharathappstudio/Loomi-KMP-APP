@@ -121,6 +121,9 @@ class GoogleAuthClient(
                 }
             }
 
+        // Upload name, photo, email, user id and FCM token to Supabase
+        SupabaseProfileSync.syncCurrentUser()
+
         // Wait for the Drive access answer before leaving the login screen,
         // otherwise the next screen closes the consent dialog and it is asked again.
         driveBackup.ensureAccess { granted ->

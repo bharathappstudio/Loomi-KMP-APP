@@ -66,6 +66,8 @@ class Setting : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         driveBackup = DriveBackupManager(this)
+        // Also covers users who logged in before this update
+        SupabaseProfileSync.syncCurrentUser()
         enableEdgeToEdge()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -403,7 +405,13 @@ fun DriveStorageCard(driveBackup: DriveBackupManager) {
     // refresh every 10 seconds while this screen is visible
     val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
     LaunchedEffect(lifecycleOwner) {
-        driveBackup.fetchStorageUsage { if (it != null) usage = it }
+        driveBackup.fetchStorageUsage {
+            if (it != null) {
+                usage = it
+                // Upload storage values once each time Settings is opened
+                SupabaseProfileSync.syncCurrentUser(it)
+            }
+        }
         while (true) {
             delay(10_000)
             val visible = lifecycleOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
