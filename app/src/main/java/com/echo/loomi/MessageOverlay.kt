@@ -1,6 +1,22 @@
 package com.echo.loomi
 
 import android.app.Activity
+import android.graphics.RenderEffect
+import android.graphics.RenderNode
+import android.graphics.Shader
+import android.os.Build
+import android.view.View
+import android.view.ViewTreeObserver
+import androidx.annotation.RequiresApi
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.TextStyle
 import android.app.Application
 import android.content.Context
 import android.content.Intent
@@ -24,10 +40,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -41,9 +55,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
-import coil.request.CachePolicy
-import coil.request.ImageRequest
-import coil.size.Precision
 import kotlin.math.abs
 import kotlinx.coroutines.launch
 
@@ -206,15 +217,12 @@ private fun MessageCard(banner: Banner) {
             }
         } else banner.image
     }
-    // a very small copy of the photo, stretched: blurred on every Android version
-    val blurred = remember(model) {
-        ImageRequest.Builder(context)
-            .data(model)
-            .size(16)
-            .precision(Precision.EXACT)
-            .memoryCachePolicy(CachePolicy.DISABLED)
-            .build()
+    val glass = if (Build.VERSION.SDK_INT >= 31) {
+        backdropBlur()
+    } else {
+        Modifier.background(Color(0xFF2A2A2E)) // old phones can't do this blur
     }
+    val textShadow = TextStyle(shadow = Shadow(Color.Black.copy(alpha = 0.6f), blurRadius = 6f))
 
     Box(
         modifier = Modifier
@@ -226,7 +234,7 @@ private fun MessageCard(banner: Banner) {
                 alpha = enter.value * (1f - (abs(offset.value) / size.width).coerceIn(0f, 1f))
             }
             .clip(shape)
-            .background(Color(0xFF2A2A2E))
+            .then(glass)
             .pointerInput(banner.key) {
                 detectHorizontalDragGestures(
                     onDragEnd = {
@@ -247,15 +255,6 @@ private fun MessageCard(banner: Banner) {
             }
             .clickable { MessageOverlay.open(context, banner) }
     ) {
-        // back: blurred photo and a dark layer
-        AsyncImage(
-            model = blurred,
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            filterQuality = FilterQuality.High,
-            modifier = Modifier.matchParentSize().blur(18.dp)
-        )
-        Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.45f)))
         Box(Modifier.matchParentSize().border(1.dp, Color.White, shape))
 
         // front: sharp photo, name and message
@@ -278,7 +277,8 @@ private fun MessageCard(banner: Banner) {
                     fontFamily = Minimal,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    style = textShadow
                 )
                 Text(
                     text = banner.text,
@@ -286,7 +286,8 @@ private fun MessageCard(banner: Banner) {
                     fontSize = 13.sp,
                     fontFamily = Minimal,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    style = textShadow
                 )
                 banner.account?.let {
                     Text(
@@ -295,10 +296,85 @@ private fun MessageCard(banner: Banner) {
                         fontSize = 10.sp,
                         fontFamily = Minimal,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        style = textShadow
                     )
                 }
             }
         }
     }
+}
+
+/** Blurs the screen behind the card. No color. */
+@RequiresApi(31)
+@Composable
+private fun backdropBlur(): Modifier {
+    val host = LocalView.current
+    val node = remember {
+        RenderNode("cardBlur").apply {
+            setRenderEffect(RenderEffect.createBlurEffect(40f, 40f, Shader.TileMode.CLAMP))
+        }
+    }
+    var coords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var frame by remember { mutableStateOf(0) }
+
+    // redraw every frame, so the blur follows scrolling
+    LaunchedEffect(Unit) {
+        while (true) {
+            withFrameNanos { }
+            frame++
+        }
+    }
+
+    DisposableEffect(host) {
+        val listener = ViewTreeObserver.OnPreDrawListener {
+            val overlay = host.parent as? View
+            val root = overlay?.parent as? ViewGroup
+            val card = coords
+            if (root != null && card != null && card.isAttached) {
+                val rootAt = IntArray(2).also { root.getLocationInWindow(it) }
+                val position = card.positionInWindow() // moves with the card
+                val x = position.x - rootAt[0]
+                val y = position.y - rootAt[1]
+
+                node.setPosition(0, 0, card.size.width, card.size.height)
+                val canvas = node.beginRecording()
+                try {
+                    canvas.save()
+                    canvas.translate(-position.x, -position.y)
+                    root.rootView.background?.draw(canvas)
+                    canvas.restore()
+
+                    for (i in 0 until root.childCount) {
+                        val child = root.getChildAt(i)
+                        if (child === overlay || child.visibility != View.VISIBLE) continue
+                        canvas.save()
+                        canvas.translate(
+                            child.left + child.translationX - x,
+                            child.top + child.translationY - y
+                        )
+                        child.draw(canvas)
+                        canvas.restore()
+                    }
+                } finally {
+                    node.endRecording()
+                }
+            }
+            true
+        }
+        host.viewTreeObserver.addOnPreDrawListener(listener)
+        onDispose { host.viewTreeObserver.removeOnPreDrawListener(listener) }
+    }
+
+    return Modifier
+        .onGloballyPositioned { coords = it }
+        .drawBehind {
+            frame // reading this makes it redraw
+            drawIntoCanvas {
+                val canvas = it.nativeCanvas
+                if (canvas.isHardwareAccelerated && node.hasDisplayList()) {
+                    canvas.drawRenderNode(node)
+                }
+            }
+        }
 }
