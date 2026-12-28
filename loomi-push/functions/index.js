@@ -20,6 +20,13 @@ exports.notifyMessage = onValueCreated(
       return;
     }
 
+    const senderProfile = await getDatabase().ref(`users/${msg.senderId}`).get().catch((error) => {
+      logger.warn("Could not load sender profile for push", msg.senderId, error);
+      return null;
+    });
+    const profileName = senderProfile?.child("name").val();
+    const senderName = typeof profileName === "string" && profileName ? profileName : "New Message";
+
     // FCM data is limited to 4 KB, so long messages and photos are not sent
     const text = typeof msg.message === "string" && msg.message.length <= 3000 ? msg.message : "";
 
@@ -28,7 +35,7 @@ exports.notifyMessage = onValueCreated(
       // Android displays this automatically when the app is backgrounded or closed.
       // Keep the body generic: message text may be encrypted in the database.
       notification: { title: "Loomi", body: "You have a new message" },
-      data: { type: "message", senderId: msg.senderId, chatId: event.params.chatId, text },
+      data: { type: "message", senderId: msg.senderId, senderName, chatId: event.params.chatId, text },
       android: {
         priority: "high",
         notification: { channelId: "loomi_messages" },
