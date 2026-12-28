@@ -47,6 +47,7 @@ import com.echo.loomi.MonoLoaderType
 import com.echo.loomi.desktop.network.DesktopAudioService
 import com.echo.loomi.desktop.network.FirebaseClient
 import com.echo.loomi.desktop.network.LiveKitClient
+import com.echo.loomi.desktop.network.DesktopNotifications
 import com.echo.loomi.desktop.utils.DesktopEncryptionUtils
 import com.echo.loomi.desktop.utils.LocalCacheManager
 import com.google.gson.Gson
@@ -124,6 +125,7 @@ fun MainScreen(
     // Calling states
     var callState by remember { mutableStateOf(CallState.IDLE) }
     var activeCallData by remember { mutableStateOf<CallData?>(null) }
+    var notifiedIncomingCallId by remember { mutableStateOf<String?>(null) }
     var callTicks by remember { mutableLongStateOf(0L) }
     var showSOSOverlay by remember { mutableStateOf(false) }
     
@@ -133,12 +135,9 @@ fun MainScreen(
     // First Open Notification Permission Prompt
     var showNotificationPermissionDialog by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
-        try {
-            val notifFile = File(System.getProperty("user.home"), ".gemini/antigravity/loomi_cache/notif_permission.json")
-            if (!notifFile.exists()) {
-                showNotificationPermissionDialog = true
-            }
-        } catch (e: Exception) {}
+        if (!DesktopNotifications.hasPermissionDecision()) {
+            showNotificationPermissionDialog = true
+        }
     }
 
     if (showNotificationPermissionDialog) {
@@ -148,11 +147,7 @@ fun MainScreen(
             text = { Text("Allow Loomi to send instant desktop notifications for incoming messages and calls.") },
             confirmButton = {
                 TextButton(onClick = {
-                    try {
-                        val notifFile = File(System.getProperty("user.home"), ".gemini/antigravity/loomi_cache/notif_permission.json")
-                        notifFile.parentFile?.mkdirs()
-                        notifFile.writeText("{\"granted\": true}")
-                    } catch (e: Exception) {}
+                    DesktopNotifications.setAllowed(true)
                     showNotificationPermissionDialog = false
                 }) {
                     Text("Allow", fontWeight = FontWeight.Bold, color = Color.Black)
@@ -160,11 +155,7 @@ fun MainScreen(
             },
             dismissButton = {
                 TextButton(onClick = {
-                    try {
-                        val notifFile = File(System.getProperty("user.home"), ".gemini/antigravity/loomi_cache/notif_permission.json")
-                        notifFile.parentFile?.mkdirs()
-                        notifFile.writeText("{\"granted\": false}")
-                    } catch (e: Exception) {}
+                    DesktopNotifications.setAllowed(false)
                     showNotificationPermissionDialog = false
                 }) {
                     Text("Not Now", color = Color.Gray)
@@ -286,6 +277,7 @@ fun MainScreen(
         }) { _, _, json ->
             scope.launch(Dispatchers.Main) {
                 if (json == "null") {
+                    notifiedIncomingCallId = null
                     // Only go IDLE if we were in an INCOMING or ONGOING state where we were the receiver
                     if (callState == CallState.INCOMING || (callState == CallState.ONGOING && activeCallData?.receiverId == uid)) {
                         callState = CallState.IDLE
@@ -298,11 +290,20 @@ fun MainScreen(
                         if (data != null && data.callerId.isNotEmpty()) {
                             // Removed strict time-sync check which was blocking calls on different device clocks
                             if (data.status == "ringing") {
+                                if (notifiedIncomingCallId != data.callerId) {
+                                    notifiedIncomingCallId = data.callerId
+                                    DesktopNotifications.showCall(
+                                        DesktopEncryptionUtils.decrypt(data.callerName)
+                                    )
+                                }
                                 activeCallData = data
                                 callState = CallState.INCOMING
                             } else if (data.status == "accepted") {
+                                notifiedIncomingCallId = null
                                 activeCallData = data
                                 callState = CallState.ONGOING
+                            } else {
+                                notifiedIncomingCallId = null
                             }
                         }
                     } catch (e: Exception) {
@@ -385,6 +386,16 @@ fun MainScreen(
 
     var activeChatListenerPath by remember { mutableStateOf<String?>(null) }
 
+    fun notifyForIncomingMessage(message: ChatMessage) {
+        if (selectedUser?.uid == message.senderId) return
+        val senderName = usersList.firstOrNull { it.uid == message.senderId }?.name ?: "New message"
+        val text = DesktopEncryptionUtils.decrypt(message.message)
+        DesktopNotifications.showMessage(
+            senderName,
+            if (text.startsWith("img:")) "Sent a photo" else text
+        )
+    }
+
     LaunchedEffect(selectedUser) {
         // 1. Immediately clear and stop old listener for instant UI response
         activeChatListenerPath?.let { FirebaseClient.stopListener(it) }
@@ -465,6 +476,88 @@ fun MainScreen(
                     }
                 }
             }
+        }
+    }
+
+    val notificationChatPaths = remember { mutableSetOf<String>() }
+    val currentUidForNotifications = FirebaseClient.currentUid
+    LaunchedEffect(currentUidForNotifications, usersList.map { it.uid }.sorted(), selectedUser?.uid) {
+        val currentUid = currentUidForNotifications ?: return@LaunchedEffect
+        val selectedChatId = selectedUser?.uid?.let { selectedUid ->
+            if (currentUid < selectedUid) "${currentUid}_${selectedUid}" else "${selectedUid}_$currentUid"
+        }
+        val selectedChatPath = selectedChatId?.let { "chats/$it" }
+        val desiredPaths = usersList.mapNotNull { user ->
+            if (user.uid == selectedUser?.uid) return@mapNotNull null
+            val chatId = if (currentUid < user.uid) "${currentUid}_${user.uid}" else "${user.uid}_$currentUid"
+            "chats/$chatId"
+        }.toSet()
+
+        (notificationChatPaths - desiredPaths).forEach { path ->
+            if (path != selectedChatPath && path != activeChatListenerPath) {
+                FirebaseClient.stopListener(path)
+            }
+            notificationChatPaths.remove(path)
+        }
+
+        (desiredPaths - notificationChatPaths).forEach { path ->
+            notificationChatPaths.add(path)
+            var initialSnapshot = true
+            val seenMessageIds = mutableSetOf<String>()
+
+            FirebaseClient.startListener(
+                path,
+                query = "orderBy=%22%24key%22&limitToLast=2"
+            ) { _, childPath, json ->
+                scope.launch(Dispatchers.Main) {
+                    try {
+                        if (json == "null") {
+                            if (childPath.isEmpty() || childPath == "/") {
+                                initialSnapshot = false
+                                seenMessageIds.clear()
+                            }
+                            return@launch
+                        }
+
+                        val incomingMessages = if (childPath.isEmpty() || childPath == "/") {
+                            val messageType = object : TypeToken<Map<String, ChatMessage>>() {}.type
+                            val messages: Map<String, ChatMessage>? = Gson().fromJson(json, messageType)
+                            messages.orEmpty().filterKeys { it != "messageExtras" }
+                                .map { (id, message) -> message.copy(id = message.id.ifEmpty { id }) }
+                        } else {
+                            if (childPath.startsWith("/messageExtras")) return@launch
+                            val id = childPath.removePrefix("/")
+                            listOf(Gson().fromJson(json, ChatMessage::class.java).let { message ->
+                                message.copy(id = message.id.ifEmpty { id })
+                            })
+                        }
+
+                        val newMessages = incomingMessages.filter { message ->
+                            message.id.isNotEmpty() && seenMessageIds.add(message.id)
+                        }
+                        if (initialSnapshot) {
+                            initialSnapshot = false
+                            val recentIncoming = newMessages
+                                .filter { it.senderId.isNotEmpty() && it.senderId != currentUid }
+                                .maxByOrNull { it.timestamp }
+                                ?.takeIf { System.currentTimeMillis() - it.timestamp in 0..30_000 }
+                            recentIncoming?.let(::notifyForIncomingMessage)
+                        } else {
+                            newMessages.filter { it.senderId.isNotEmpty() && it.senderId != currentUid }
+                                .forEach(::notifyForIncomingMessage)
+                        }
+                    } catch (e: Exception) {
+                        println("MainScreen: Could not process desktop message notification: ${e.message}")
+                    }
+                }
+            }
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            notificationChatPaths.forEach(FirebaseClient::stopListener)
+            notificationChatPaths.clear()
         }
     }
 

@@ -330,7 +330,7 @@ class MessageListenerService : Service() {
                             private var lastKey: String? = null
                             override fun onDataChange(chatSnapshot: DataSnapshot) {
                                 if (chatSnapshot.exists()) {
-                                    val last = chatSnapshot.children.lastOrNull()
+                                    val last = chatSnapshot.children.lastOrNull { it.key != "messageExtras" }
                                     val lastMsgObj = last?.getValue(ChatMessage::class.java)
                                     // "seen" updates call this again: notify once per message
                                     val isNew = last?.key != lastKey
@@ -354,7 +354,7 @@ class MessageListenerService : Service() {
                             }
                             override fun onCancelled(error: DatabaseError) {}
                         }
-                        val query = chatRef.limitToLast(1)
+                        val query = chatRef.limitToLast(2)
                         query.addValueEventListener(listener)
                         listeners[chatId] = query to listener
                     }
