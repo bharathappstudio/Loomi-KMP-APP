@@ -21,10 +21,6 @@ object FirebaseClient {
     private val gson = Gson()
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
-    private fun firebaseApiKey(): String =
-        System.getenv("LOOMI_FIREBASE_API_KEY")?.takeIf { it.isNotBlank() }
-            ?: throw IllegalStateException("Firebase API configuration is not available")
-
     var authToken: String? = null
     var refreshToken: String? = null
     var currentUid: String? = null
@@ -43,7 +39,7 @@ object FirebaseClient {
     suspend fun refreshAuthToken(): Boolean {
         val refresh = refreshToken ?: return false
         return withContext(Dispatchers.IO) {
-            val url = "https://securetoken.googleapis.com/v1/token?key=${firebaseApiKey()}"
+            val url = "https://securetoken.googleapis.com/v1/token?key=${DesktopFirebaseConfiguration.firebaseApiKey}"
             val body = FormBody.Builder()
                 .add("grant_type", "refresh_token")
                 .add("refresh_token", refresh)
