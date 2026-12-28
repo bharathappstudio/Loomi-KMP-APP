@@ -106,20 +106,8 @@ class LoomiFirebaseMessagingService : FirebaseMessagingService() {
                         val chatId = data["chatId"] ?: ""
                         val text = data["text"].takeUnless { it.isNullOrEmpty() } ?: "You have a new message"
                         if (senderId.isNotEmpty()) {
-                            // name and photo are too big for a push, so read them here
-                            val user = try {
-                                com.google.android.gms.tasks.Tasks.await(
-                                    FirebaseDatabase.getInstance("https://echo-loomi-app-default-rtdb.firebaseio.com/")
-                                        .reference.child("users").child(senderId).get(),
-                                    8, java.util.concurrent.TimeUnit.SECONDS
-                                )
-                            } catch (e: Exception) {
-                                Log.e("FCM", "Could not load sender: ${e.message}")
-                                null
-                            }
-                            val senderName = user?.child("name")?.getValue(String::class.java) ?: "New Message"
-                            val senderImage = user?.child("imageName")?.getValue(String::class.java) ?: ""
-                            NotificationHelper.showMessageNotification(applicationContext, senderId, senderName, senderImage, text, chatId)
+                            val senderName = data["senderName"] ?: "New Message"
+                            NotificationHelper.showMessageNotification(applicationContext, senderId, senderName, "", text, chatId)
                         }
                     }
                 }

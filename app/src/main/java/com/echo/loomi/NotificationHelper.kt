@@ -232,44 +232,43 @@ object NotificationHelper {
             return
         }
 
-        CoroutineScope(Dispatchers.IO).launch {
-            val largeIcon = getLargeIcon(context, EncryptionUtils.decrypt(senderImage))?.let { cloverBitmap(it) }
-            
-            val plain = EncryptionUtils.decrypt(messageText)
-            val displayText = if (plain.startsWith("img:")) "Sent a photo" else plain
+        val plain = EncryptionUtils.decrypt(messageText)
+        val displayText = if (plain.startsWith("img:")) "Sent a photo" else plain
 
-            // another account: open the home screen, so you can switch first
-            val target = if (isCurrent) MessageActivity::class.java else MainActivity::class.java
-            val intent = Intent(context, target).apply {
-                putExtra("receiverUid", senderId)
-                putExtra("receiverName", senderName)
-                putExtra("receiverImage", senderImage)
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            }
-            val pendingIntent = PendingIntent.getActivity(
-                context, notificationId, intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
+        // another account: open the home screen, so you can switch first
+        val target = if (isCurrent) MessageActivity::class.java else MainActivity::class.java
+        val intent = Intent(context, target).apply {
+            putExtra("receiverUid", senderId)
+            putExtra("receiverName", senderName)
+            putExtra("receiverImage", senderImage)
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context, notificationId, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
 
-            val remoteInput = RemoteInput.Builder(KEY_TEXT_REPLY).run {
-                setLabel("Type your message...")
-                build()
-            }
+        val remoteInput = RemoteInput.Builder(KEY_TEXT_REPLY).run {
+            setLabel("Type your message...")
+            build()
+        }
 
-            val replyIntent = Intent(context, DirectReplyReceiver::class.java).apply {
-                putExtra("receiverUid", senderId)
-                putExtra("chatId", chatId)
-                putExtra("notificationId", notificationId)
-            }
-            val replyPendingIntent = PendingIntent.getBroadcast(
-                context, notificationId, replyIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
-            )
+        val replyIntent = Intent(context, DirectReplyReceiver::class.java).apply {
+            putExtra("receiverUid", senderId)
+            putExtra("chatId", chatId)
+            putExtra("notificationId", notificationId)
+        }
+        val replyPendingIntent = PendingIntent.getBroadcast(
+            context, notificationId, replyIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
+        )
 
-            val replyAction = NotificationCompat.Action.Builder(
-                R.drawable.send, "Reply", replyPendingIntent
-            ).addRemoteInput(remoteInput).build()
+        val replyAction = NotificationCompat.Action.Builder(
+            R.drawable.send, "Reply", replyPendingIntent
+        ).addRemoteInput(remoteInput).build()
 
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        fun buildNotification(largeIcon: Bitmap?): android.app.Notification {
             val user = Person.Builder()
                 .setName(senderName)
                 .apply {
@@ -296,10 +295,18 @@ object NotificationHelper {
             // reply only works for the account that is signed in now
             if (isCurrent) builder.addAction(replyAction)
             else builder.setSubText("To ${otherAccount ?: "your other account"}")
-            val notification = builder.build()
+            return builder.build()
+        }
 
-            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            manager.notify(notificationId, notification)
+        // Post before optional image loading: FCM may stop this process as soon as its
+        // callback returns, so notification delivery must not depend on avatar I/O.
+        manager.notify(notificationId, buildNotification(null))
+        if (senderImage.isNotBlank()) {
+            CoroutineScope(Dispatchers.IO).launch {
+                val largeIcon = getLargeIcon(context, EncryptionUtils.decrypt(senderImage))
+                    ?.let { cloverBitmap(it) } ?: return@launch
+                manager.notify(notificationId, buildNotification(largeIcon))
+            }
         }
     }
 
