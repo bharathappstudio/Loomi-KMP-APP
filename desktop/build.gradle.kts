@@ -4,16 +4,18 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+val desktopGeneratedResourcesDir = layout.buildDirectory.dir("generated/desktop-resources")
+
 val copyDesktopGoogleServices by tasks.registering(Copy::class) {
     from("../app/google-services.json")
-    into(layout.buildDirectory.dir("generated/desktop-resources"))
+    into(desktopGeneratedResourcesDir)
 }
 
 val generateDesktopSupabaseConfig by tasks.registering {
     val publishableKey = providers.gradleProperty("supabasePublishableKey")
         .orElse(providers.environmentVariable("LOOMI_SUPABASE_PUBLISHABLE_KEY"))
         .orElse("sb_publishable_hrIimqvzkkjCAkxF7yE_sA_GU14UvHT")
-    val outputDirectory = layout.buildDirectory.dir("generated/desktop-resources")
+    val outputDirectory = desktopGeneratedResourcesDir
     val outputFile = outputDirectory.map { it.file("supabase-publishable-key.txt") }
     outputs.dir(outputDirectory)
     doLast {
@@ -68,8 +70,7 @@ kotlin {
         
         val desktopMain by getting {
             dependsOn(commonMain)
-            resources.srcDir(copyDesktopGoogleServices)
-            resources.srcDir(generateDesktopSupabaseConfig)
+            resources.srcDir(desktopGeneratedResourcesDir)
             dependencies {
                 // Support for all Desktop platforms in one JAR
                 implementation(compose.desktop.linux_x64)
@@ -128,6 +129,10 @@ kotlin {
             iosSimulatorArm64Main.dependsOn(this)
         }
     }
+}
+
+tasks.matching { it.name == "desktopProcessResources" }.configureEach {
+    dependsOn(copyDesktopGoogleServices, generateDesktopSupabaseConfig)
 }
 
 compose.desktop {

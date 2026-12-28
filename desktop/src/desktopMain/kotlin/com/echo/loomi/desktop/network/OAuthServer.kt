@@ -22,7 +22,9 @@ import java.util.UUID
 
 object OAuthServer {
     private const val PORT = 5000
-    private const val REDIRECT_URI = "http://127.0.0.1:$PORT/callback"
+    private val REDIRECT_URI = System.getenv("LOOMI_GOOGLE_REDIRECT_URI")
+        ?.takeIf { it.isNotBlank() }
+        ?: "http://127.0.0.1:$PORT/callback"
     private var oauthState: String? = null
 
     private val client = OkHttpClient()
@@ -49,9 +51,20 @@ object OAuthServer {
                 val codeChallenge = Base64.getUrlEncoder().withoutPadding().encodeToString(
                     MessageDigest.getInstance("SHA-256").digest(codeVerifier.toByteArray(StandardCharsets.US_ASCII))
                 )
-                println("OAuthServer: Creating HTTP server on port $PORT...")
-                server = HttpServer.create(InetSocketAddress("127.0.0.1", PORT), 0)
-                server.createContext("/callback") { exchange ->
+                val redirectUri = URI(REDIRECT_URI)
+                require(
+                    redirectUri.scheme == "http" &&
+                        redirectUri.host in setOf("127.0.0.1", "localhost") &&
+                        redirectUri.port in 1..65535 &&
+                        redirectUri.path == "/callback" &&
+                        redirectUri.rawQuery == null &&
+                        redirectUri.rawFragment == null
+                ) {
+                    "LOOMI_GOOGLE_REDIRECT_URI must be a loopback URL like http://127.0.0.1:5000/callback"
+                }
+                println("OAuthServer: Creating HTTP server on ${redirectUri.host}:${redirectUri.port}...")
+                server = HttpServer.create(InetSocketAddress(redirectUri.host, redirectUri.port), 0)
+                server.createContext(redirectUri.path) { exchange ->
                     println("OAuthServer: OAuth callback received")
                     val uri = exchange.requestURI
                     val query = uri.query
@@ -535,11 +548,11 @@ object OAuthServer {
 
                 // Open user browser
                 val clientId = URLEncoder.encode(DesktopFirebaseConfiguration.googleClientId, StandardCharsets.UTF_8)
-                val redirectUri = URLEncoder.encode(REDIRECT_URI, StandardCharsets.UTF_8)
+                val encodedRedirectUri = URLEncoder.encode(REDIRECT_URI, StandardCharsets.UTF_8)
                 val encodedState = URLEncoder.encode(state, StandardCharsets.UTF_8)
                 val authUrl = "https://accounts.google.com/o/oauth2/v2/auth?" +
                         "client_id=$clientId" +
-                        "&redirect_uri=$redirectUri" +
+                        "&redirect_uri=$encodedRedirectUri" +
                         "&response_type=code" +
                         "&state=$encodedState" +
                         "&scope=email%20profile%20openid" +
