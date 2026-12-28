@@ -195,6 +195,7 @@ object FirebaseClient {
     fun startListener(
         path: String, 
         onAuthError: () -> Unit = {},
+        query: String? = null,
         onUpdate: (event: String, childPath: String, json: String) -> Unit
     ) {
         // Stop any existing listener on this path
@@ -203,7 +204,8 @@ object FirebaseClient {
         val job = scope.launch {
             var retryDelay = 2000L
             while (isActive) {
-                val url = "$DATABASE_URL/$path.json?auth=$authToken"
+                val queryString = query?.let { "&$it" }.orEmpty()
+                val url = "$DATABASE_URL/$path.json?auth=$authToken$queryString"
                 val request = Request.Builder()
                     .url(url)
                     .header("Accept", "text/event-stream")

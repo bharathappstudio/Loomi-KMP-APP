@@ -91,10 +91,15 @@ class LoomiFirebaseMessagingService : FirebaseMessagingService() {
                     }
                 }
             } else {
-                if (!isAppInForeground) {
-                    message.notification?.let { notification ->
-                        NotificationHelper.showMessageNotification(applicationContext, "system", "Loomi", "", "New notification", "system_chat")
-                    }
+                message.notification?.let { notification ->
+                    NotificationHelper.showMessageNotification(
+                        applicationContext,
+                        "system",
+                        notification.title ?: "Loomi",
+                        "",
+                        notification.body ?: "New notification",
+                        "system_chat"
+                    )
                 }
             }
         } catch (e: Exception) {

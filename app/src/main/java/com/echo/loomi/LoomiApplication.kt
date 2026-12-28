@@ -12,6 +12,7 @@ class LoomiApplication : Application() {
         super.onCreate()
         Log.d("LoomiApp", "LoomiApplication onCreate started")
         NotificationHelper.createNotificationChannel(this)
+        MessageOverlay.install(this)
         
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             private var activityCount = 0
