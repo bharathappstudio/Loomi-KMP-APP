@@ -13,8 +13,9 @@ val generateDesktopSupabaseConfig by tasks.registering {
     val publishableKey = providers.gradleProperty("supabasePublishableKey")
         .orElse(providers.environmentVariable("LOOMI_SUPABASE_PUBLISHABLE_KEY"))
         .orElse("sb_publishable_hrIimqvzkkjCAkxF7yE_sA_GU14UvHT")
-    val outputFile = layout.buildDirectory.file("generated/desktop-resources/supabase-publishable-key.txt")
-    outputs.file(outputFile)
+    val outputDirectory = layout.buildDirectory.dir("generated/desktop-resources")
+    val outputFile = outputDirectory.map { it.file("supabase-publishable-key.txt") }
+    outputs.dir(outputDirectory)
     doLast {
         outputFile.get().asFile.apply {
             parentFile.mkdirs()
