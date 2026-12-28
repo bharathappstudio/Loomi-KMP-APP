@@ -9,6 +9,7 @@ import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import com.echo.loomi.desktop.network.FirebaseClient
+import com.echo.loomi.desktop.network.DesktopSupabaseProfileSync
 import com.echo.loomi.desktop.ui.LoginScreen
 import com.echo.loomi.desktop.ui.MainScreen
 import com.echo.loomi.desktop.ui.WelcomeScreen
@@ -16,6 +17,7 @@ import com.echo.loomi.desktop.ui.theme.LoomiTheme
 import com.google.gson.Gson
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import java.io.File
 
 private const val SCREEN_LOGIN = 0
@@ -78,6 +80,26 @@ fun startApp() = application {
                 val cleanDbImage = if (dbImageName == "null" || dbImageName == null) "" else dbImageName.replace("\"", "")
                 if (cleanDbImage.isNotEmpty() && cleanDbImage != data.imageName) {
                     session = data.copy(imageName = cleanDbImage)
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(currentScreen, session) {
+        val currentSession = session
+        if (currentScreen == SCREEN_MAIN && currentSession != null) {
+            withContext(kotlinx.coroutines.Dispatchers.IO) {
+                try {
+                    DesktopSupabaseProfileSync.upsert(
+                        firebaseUid = currentSession.uid,
+                        name = currentSession.name,
+                        email = currentSession.email,
+                        photoUrl = currentSession.imageName.ifEmpty { currentSession.photoUrl },
+                        firebaseIdToken = currentSession.idToken
+                    )
+                    println("Supabase: User profile synced")
+                } catch (e: Exception) {
+                    System.err.println("Supabase: Could not sync user profile: ${e.message}")
                 }
             }
         }

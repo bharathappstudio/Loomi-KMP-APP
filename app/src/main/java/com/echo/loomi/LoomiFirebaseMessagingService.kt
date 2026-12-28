@@ -2,24 +2,57 @@ package com.echo.loomi
 
 import android.content.Context
 import android.util.Log
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.database.FirebaseDatabase
 
 class LoomiFirebaseMessagingService : FirebaseMessagingService() {
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onNewToken(token: String) {
         super.onNewToken(token)
-        val uid = FirebaseAuth.getInstance().currentUser?.uid
-        if (uid != null) {
-            val dbRef = FirebaseDatabase.getInstance("https://echo-loomi-app-default-rtdb.firebaseio.com/").reference
-            dbRef.child("users").child(uid).child("name").get().addOnSuccessListener { snapshot ->
-                if (snapshot.exists()) {
-                    dbRef.child("users").child(uid).child("fcmToken").setValue(token)
+        val user = FirebaseAuth.getInstance().currentUser ?: return
+        val uid = user.uid
+        val dbRef = FirebaseDatabase.getInstance("https://echo-loomi-app-default-rtdb.firebaseio.com/")
+            .reference.child("users").child(uid)
+        dbRef.get().addOnSuccessListener { profile ->
+            if (!profile.hasChild("name")) return@addOnSuccessListener
+            dbRef.child("fcmToken").setValue(token)
+            user.getIdToken(false).addOnSuccessListener { idTokenResult ->
+                val idToken = idTokenResult.token
+                if (!idToken.isNullOrBlank()) {
+                    serviceScope.launch {
+                        try {
+                            SupabaseProfileSync.upsert(
+                                firebaseUid = uid,
+                                name = profile.child("name").getValue(String::class.java).orEmpty(),
+                                email = profile.child("email").getValue(String::class.java).orEmpty(),
+                                photoUrl = profile.child("imageName").getValue(String::class.java).orEmpty(),
+                                firebaseIdToken = idToken,
+                                fcmId = token
+                            )
+                        } catch (e: Exception) {
+                            Log.e("SupabaseProfileSync", "Could not sync refreshed FCM ID", e)
+                        }
+                    }
                 }
+            }.addOnFailureListener { error ->
+                Log.e("SupabaseProfileSync", "Could not get Firebase ID token for FCM sync", error)
             }
+        }.addOnFailureListener { error ->
+            Log.e("SupabaseProfileSync", "Could not load profile for FCM sync", error)
         }
+    }
+
+    override fun onDestroy() {
+        serviceScope.cancel()
+        super.onDestroy()
     }
 
     private fun receiverOf(data: Map<String, String>) =

@@ -18,6 +18,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.lifecycle.lifecycleScope
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -50,6 +51,7 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.messaging.FirebaseMessaging
 import com.google.firebase.database.DataSnapshot
 import com.google.firebase.database.DatabaseError
+import com.google.firebase.database.DatabaseReference
 import com.google.firebase.database.FirebaseDatabase
 import com.google.firebase.database.ServerValue
 import com.google.firebase.database.ValueEventListener
@@ -113,6 +115,9 @@ class MainActivity : ComponentActivity() {
     private lateinit var googleAuthClient: GoogleAuthClient
     private lateinit var sosManager: SOSManager
     private var showSOSOverlay = mutableStateOf(false)
+    private var supabaseProfileReference: DatabaseReference? = null
+    private var supabaseProfileListener: ValueEventListener? = null
+    private var lastSupabaseProfile: List<String>? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         try {
@@ -288,6 +293,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun startMainServices() {
+        observeSupabaseProfile()
         NotificationHelper.createNotificationChannel(this)
         // Android 13 and newer: the user must allow notifications
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -302,7 +308,80 @@ class MainActivity : ComponentActivity() {
         SecurityWorker.schedule(this)
     }
 
+    private fun observeSupabaseProfile() {
+        val user = FirebaseAuth.getInstance().currentUser ?: return
+        if (BuildConfig.SUPABASE_PUBLISHABLE_KEY.isBlank()) {
+            Log.w("SupabaseProfileSync", "Profile sync disabled: configure LOOMI_SUPABASE_PUBLISHABLE_KEY")
+            return
+        }
+        if (supabaseProfileListener != null) return
+
+        val reference = FirebaseDatabase.getInstance("https://echo-loomi-app-default-rtdb.firebaseio.com/")
+            .reference.child("users").child(user.uid)
+        val listener = object : ValueEventListener {
+            override fun onDataChange(profile: DataSnapshot) {
+                if (!profile.exists()) return
+                val name = profile.child("name").getValue(String::class.java) ?: user.displayName.orEmpty()
+                val email = profile.child("email").getValue(String::class.java) ?: user.email.orEmpty()
+                val photo = profile.child("imageName").getValue(String::class.java)
+                    ?: user.photoUrl?.toString().orEmpty()
+                val fcmId = profile.child("fcmToken").getValue(String::class.java).orEmpty()
+                val current = listOf(name, email, photo, fcmId)
+                if (current == lastSupabaseProfile) return
+                lastSupabaseProfile = current
+                syncSupabaseProfile(user.uid, name, email, photo, fcmId)
+            }
+
+            override fun onCancelled(error: DatabaseError) {
+                Log.e("SupabaseProfileSync", "Profile listener failed", error.toException())
+            }
+        }
+        supabaseProfileReference = reference
+        supabaseProfileListener = listener
+        reference.addValueEventListener(listener)
+    }
+
+    private fun syncSupabaseProfile(
+        uid: String,
+        name: String,
+        email: String,
+        photo: String,
+        fcmId: String
+    ) {
+        val user = FirebaseAuth.getInstance().currentUser ?: return
+        user.getIdToken(false)
+            .addOnSuccessListener { tokenResult ->
+                val token = tokenResult.token
+                if (token.isNullOrBlank()) {
+                    Log.e("SupabaseProfileSync", "Firebase did not provide an ID token")
+                    return@addOnSuccessListener
+                }
+                lifecycleScope.launch {
+                    try {
+                        SupabaseProfileSync.upsert(
+                            firebaseUid = uid,
+                            name = name,
+                            email = email,
+                            photoUrl = photo,
+                            firebaseIdToken = token,
+                            fcmId = fcmId
+                        )
+                    } catch (e: Exception) {
+                        Log.e("SupabaseProfileSync", "Could not sync user profile", e)
+                    }
+                }
+            }
+            .addOnFailureListener { error ->
+                Log.e("SupabaseProfileSync", "Could not get Firebase ID token", error)
+            }
+    }
+
     override fun onDestroy() {
+        supabaseProfileListener?.let { listener ->
+            supabaseProfileReference?.removeEventListener(listener)
+        }
+        supabaseProfileListener = null
+        supabaseProfileReference = null
         super.onDestroy()
         if (::sosManager.isInitialized) {
             sosManager.stop()

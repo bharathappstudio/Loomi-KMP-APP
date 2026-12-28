@@ -78,6 +78,30 @@ default; register `http://127.0.0.1:5000/callback` as an authorized redirect URI
 for that OAuth client. `LOOMI_GOOGLE_CLIENT_SECRET` is optional; the desktop flow
 uses PKCE and does not bundle a client secret.
 
+### Supabase profile sync
+
+Supabase stores only each signed-in user's Firebase UID, name, email, profile
+photo, and FCM registration ID in `public.user_profiles`. The migration is in
+`supabase/migrations/`. Before syncing, enable Firebase as a third-party
+authentication provider for the `echo-loomi-app` Firebase project in Supabase;
+the table's row-level security policies bind each record to the Firebase UID.
+
+Provide the Supabase **publishable** key (not the database password or a
+service-role key) as `LOOMI_SUPABASE_PUBLISHABLE_KEY` while building desktop
+packages or running the app. Android builds also accept the Gradle property
+`supabasePublishableKey`. From the repository root, link the Supabase CLI and
+apply the migration with:
+
+```bash
+supabase link --project-ref caxrggxymptrpujvtszr
+supabase db push
+```
+
+The CLI may prompt for the database password interactively; do not put it in
+source files or commit it. The Supabase management connection was unavailable
+from this development session, so the migration must be applied from an
+authorized Supabase CLI session.
+
 ### 📦 Generate Installers
 ```bash
 ./gradlew :desktop:packageMsi       # Windows (.msi)

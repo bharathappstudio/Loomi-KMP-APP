@@ -9,6 +9,19 @@ val copyDesktopGoogleServices by tasks.registering(Copy::class) {
     into(layout.buildDirectory.dir("generated/desktop-resources"))
 }
 
+val generateDesktopSupabaseConfig by tasks.registering {
+    val publishableKey = providers.gradleProperty("supabasePublishableKey")
+        .orElse(providers.environmentVariable("LOOMI_SUPABASE_PUBLISHABLE_KEY"))
+    val outputFile = layout.buildDirectory.file("generated/desktop-resources/supabase-publishable-key.txt")
+    outputs.file(outputFile)
+    doLast {
+        outputFile.get().asFile.apply {
+            parentFile.mkdirs()
+            writeText(publishableKey.orNull.orEmpty())
+        }
+    }
+}
+
 // Dummy task to satisfy IDE sync requirement for Gradle 9.x/Kotlin 2.x
 tasks.register("prepareKotlinBuildScriptModel") {}
 
@@ -54,6 +67,7 @@ kotlin {
         val desktopMain by getting {
             dependsOn(commonMain)
             resources.srcDir(copyDesktopGoogleServices)
+            resources.srcDir(generateDesktopSupabaseConfig)
             dependencies {
                 // Support for all Desktop platforms in one JAR
                 implementation(compose.desktop.linux_x64)
