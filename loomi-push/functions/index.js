@@ -25,8 +25,14 @@ exports.notifyMessage = onValueCreated(
 
     await getMessaging().send({
       token,
+      // Android displays this automatically when the app is backgrounded or closed.
+      // Keep the body generic: message text may be encrypted in the database.
+      notification: { title: "Loomi", body: "You have a new message" },
       data: { type: "message", senderId: msg.senderId, chatId: event.params.chatId, text },
-      android: { priority: "high" },
+      android: {
+        priority: "high",
+        notification: { channelId: "loomi_messages" },
+      },
     });
     logger.info("Push sent to", msg.receiverId);
   }
