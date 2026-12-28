@@ -10,6 +10,9 @@ tasks.register("prepareKotlinBuildScriptModel") {}
 android {
     namespace = "com.echo.loomi"
     compileSdk = 36
+    val supabasePublishableKey = providers.gradleProperty("supabasePublishableKey")
+        .orElse(providers.environmentVariable("LOOMI_SUPABASE_PUBLISHABLE_KEY"))
+        .getOrElse("")
 
     androidResources {
         localeFilters += "en"
@@ -19,6 +22,8 @@ android {
         applicationId = "com.echo.loomi"
         minSdk = 24
         targetSdk = 36
+        buildConfigField("String", "SUPABASE_URL", "\"https://caxrggxymptrpujvtszr.supabase.co\"")
+        buildConfigField("String", "SUPABASE_PUBLISHABLE_KEY", "\"$supabasePublishableKey\"")
         versionCode = providers.environmentVariable("APP_VERSION_CODE").orElse("3").get().toInt()
         versionName = providers.environmentVariable("APP_VERSION_NAME").orElse("2.0").get()
 
@@ -76,6 +81,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 
