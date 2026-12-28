@@ -31,6 +31,7 @@ import java.net.URI
 import java.awt.Desktop
 import javax.swing.JPanel
 import java.awt.BorderLayout
+import java.io.File
 
 @Composable
 fun LoginScreen(
