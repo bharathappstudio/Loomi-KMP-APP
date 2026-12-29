@@ -77,7 +77,10 @@ class LoomiFirebaseMessagingService : FirebaseMessagingService() {
 
         try {
             val data = message.data
-            if (data.isNotEmpty()) {
+            // Firebase console messages have a notification and no chat data
+            val fromConsole = message.notification != null &&
+                !data.containsKey("type") && !data.containsKey("senderId")
+            if (data.isNotEmpty() && !fromConsole) {
                 val type = data["type"] ?: "message"
                 
                 if (type == "call") {
@@ -113,14 +116,24 @@ class LoomiFirebaseMessagingService : FirebaseMessagingService() {
                 }
             } else {
                 message.notification?.let { notification ->
-                    NotificationHelper.showMessageNotification(
-                        applicationContext,
-                        "system",
-                        notification.title ?: "Loomi",
-                        "",
-                        notification.body ?: "New notification",
-                        "system_chat"
-                    )
+                    if (isAppInForeground) {
+                        // app open: in-app card, with the image only if there is one
+                        MessageOverlay.showNotice(
+                            applicationContext,
+                            notification.title.orEmpty(),
+                            notification.body.orEmpty(),
+                            notification.imageUrl?.toString().orEmpty()
+                        )
+                    } else {
+                        NotificationHelper.showMessageNotification(
+                            applicationContext,
+                            "system",
+                            notification.title ?: "Loomi",
+                            "",
+                            notification.body ?: "New notification",
+                            "system_chat"
+                        )
+                    }
                 }
             }
         } catch (e: Exception) {

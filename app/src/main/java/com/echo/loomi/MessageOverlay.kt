@@ -69,6 +69,8 @@ data class Banner(
     val image: String,
     val text: String,
     val account: String?       // set when the message is for your other account
+    val isUpdate: Boolean = false // new app version card, no image
+    , val isNotice: Boolean = false // Firebase console message
 )
 
 /**
@@ -86,7 +88,10 @@ object MessageOverlay {
     /** Call once in LoomiApplication.onCreate. It puts the card layer on every screen. */
     fun install(app: Application) {
         app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
-            override fun onActivityResumed(activity: Activity) = attach(activity)
+            override fun onActivityResumed(activity: Activity) {
+                attach(activity)
+                if (activity !is EchoActivity) checkForUpdate(activity)
+            }
             override fun onActivityCreated(activity: Activity, state: Bundle?) {}
             override fun onActivityStarted(activity: Activity) {}
             override fun onActivityPaused(activity: Activity) {}
@@ -147,6 +152,45 @@ object MessageOverlay {
         }
     }
 
+    fun showUpdate(context: Context, tag: String, apkName: String) {
+        val app = context.applicationContext
+        handler.post {
+            val banner = Banner(
+                key = "update",
+                senderId = "",
+                name = "New version $tag",
+                image = "",
+                text = "$apkName  •  Tap to update",
+                account = null,
+                isUpdate = true
+            )
+            banners.removeAll { it.key == banner.key }
+            banners.add(0, banner)
+            while (banners.size > MAX_CARDS) banners.removeAt(banners.lastIndex)
+            playSound(app)
+        }
+    }
+
+    /** A Firebase console message. image is "" when there is none. */
+    fun showNotice(context: Context, title: String, text: String, image: String) {
+        val app = context.applicationContext
+        handler.post {
+            val banner = Banner(
+                key = "notice|$title|$text",
+                senderId = "",
+                name = title.ifBlank { app.applicationInfo.loadLabel(app.packageManager).toString() },
+                image = image,
+                text = text,
+                account = null,
+                isNotice = true
+            )
+            banners.removeAll { it.key == banner.key }
+            banners.add(0, banner)
+            while (banners.size > MAX_CARDS) banners.removeAt(banners.lastIndex)
+            playSound(app)
+        }
+    }
+
     fun dismiss(key: String) {
         banners.removeAll { it.key == key }
     }
@@ -163,6 +207,20 @@ object MessageOverlay {
 
     fun open(context: Context, banner: Banner) {
         dismiss(banner.key)
+        if (banner.isUpdate) {
+            context.startActivity(
+                Intent(context, EchoActivity::class.java).apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK }
+            )
+            return
+        }
+        if (banner.isNotice) {
+            context.startActivity(
+                Intent(context, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                }
+            )
+            return
+        }
         // another account: open the home screen, so you can switch first
         val target = if (banner.account == null) MessageActivity::class.java else MainActivity::class.java
         context.startActivity(
@@ -200,6 +258,7 @@ private fun MessageCard(banner: Banner) {
     LaunchedEffect(Unit) { enter.animateTo(1f) }
 
     val shape = RoundedCornerShape(24.dp) // Apple style corners
+    val ghost = ghostShape()
     val model: Any = remember(banner.image) {
         if (banner.image.startsWith("data:")) {
             try {
@@ -266,13 +325,15 @@ private fun MessageCard(banner: Banner) {
             modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            AsyncImage(
-                model = model,
-                contentDescription = banner.name,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.size(50.dp).autoShape(1, Color.White, 1.dp).background(Color.Gray)
-            )
-            Spacer(Modifier.width(12.dp))
+            if (banner.image.isNotBlank() && banner.image != "null") {
+                AsyncImage(
+                    model = model,
+                    contentDescription = banner.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.size(50.dp).clip(ghost).background(Color.Gray).border(1.dp, Color.White, ghost)
+                )
+                Spacer(Modifier.width(12.dp))
+            }
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(

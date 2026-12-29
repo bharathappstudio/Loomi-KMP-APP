@@ -32,7 +32,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import androidx.core.net.toUri
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -45,6 +47,28 @@ private const val GITHUB_TAGS_API =
     "https://api.github.com/repos/bharathappstudio/Loomi-KMP-APP/tags"
 
 private const val APK_FILE_NAME = "app-release.apk"
+
+private var lastUpdateCheck = 0L
+private var shownTag = ""
+
+/** Shows the in-app card when a newer tag is on GitHub. */
+fun checkForUpdate(context: Context) {
+    val now = SystemClock.elapsedRealtime()
+    if (lastUpdateCheck != 0L && now - lastUpdateCheck < 10 * 60_000) return // every 10 minutes at most
+    lastUpdateCheck = now
+    val app = context.applicationContext
+    CoroutineScope(Dispatchers.Main).launch {
+        try {
+            val tag = fetchLatestTagOnly() ?: return@launch
+            if (tag != shownTag && isNewerVersion(tag, getCurrentVersionName(app))) {
+                shownTag = tag
+                MessageOverlay.showUpdate(app, tag, APK_FILE_NAME)
+            }
+        } catch (e: Exception) {
+            lastUpdateCheck = 0L // no internet: try again next time
+        }
+    }
+}
 
 class EchoActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {

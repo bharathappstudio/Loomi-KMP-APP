@@ -24,7 +24,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.random.Random
 
-private const val COUNT = 6
+private const val COUNT = 7
 private const val CYCLE_MS = 5000L   // change every 5 seconds
 private const val MORPH_MS = 1500L   // length of the change animation
 
@@ -37,7 +37,8 @@ private var now by mutableLongStateOf(SystemClock.uptimeMillis())
 private val morphs: List<Morph> by lazy {
     val shapes = listOf(
         MaterialShapes.Cookie4Sided, MaterialShapes.Clover8Leaf, MaterialShapes.Bun,
-        MaterialShapes.Arrow, MaterialShapes.Clover4Leaf, MaterialShapes.Pentagon
+        MaterialShapes.Arrow, MaterialShapes.Clover4Leaf, MaterialShapes.Pentagon,
+        MaterialShapes.Ghostish
     )
     List(COUNT) { Morph(shapes[it], shapes[(it + 1) % COUNT]) }
 }
@@ -108,6 +109,11 @@ fun Modifier.autoShape(slot: Int, ring: Color = Color.Transparent, ringWidth: Dp
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun cloverShape(): Shape = MaterialShapes.Clover8Leaf.toShape()
+
+/** Fixed Ghost-ish, for the message card photo. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun ghostShape(): Shape = MaterialShapes.Ghostish.toShape()
 
 /** Call once per screen: new start shape on each open, and runs the 5 second timer. */
 @Composable
