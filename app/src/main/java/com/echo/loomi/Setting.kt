@@ -358,7 +358,7 @@ fun SettingUI(driveBackup: DriveBackupManager, onLogout: () -> Unit) {
         SettingRow("Theme") { showThemeSheet = true }
         SettingRow("Give feedback") { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://cal.com/ui-studio13"))) }
         SettingRow("Call to Developer") { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("tel:+917094589909"))) }
-        SettingRow("About") { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/bharathappstudio"))) }
+        SettingRow("About") { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://bharathappstudio.github.io/portfolio"))) }
         SettingRow("Updating LOOMI") { context.startActivity(Intent(context, EchoActivity::class.java)) }
 
         Spacer(Modifier.height(100.dp)) // Space for Logout Button
