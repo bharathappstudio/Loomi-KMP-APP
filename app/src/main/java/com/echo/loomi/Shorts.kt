@@ -151,7 +151,7 @@ object MusicPlayer {
             index = 0
             // search everything at once, play as soon as the first result arrives
             coroutineScope {
-                listOf("tamil 2026", "tamil new song", "tamil", "tamil love", "kollywood").forEach { term ->
+                listOf("tamil 2026").forEach { term ->
                     launch {
                         val found = withContext(Dispatchers.IO) { fetchTracks(term) }.shuffled()
                         val first = tracks.isEmpty()
