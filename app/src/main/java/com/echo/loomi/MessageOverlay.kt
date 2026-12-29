@@ -296,7 +296,7 @@ private fun MessageCard(banner: Banner) {
             }
             .clip(shape)
             .then(glass)
-            .background(tint.copy(alpha = 0.8f))
+            .background(tint.copy(alpha = 0.3f))
             .pointerInput(banner.key) {
                 detectHorizontalDragGestures(
                     onDragEnd = {
@@ -393,7 +393,7 @@ private fun backdropBlur(): Modifier {
     val host = LocalView.current
     val node = remember {
         RenderNode("cardBlur").apply {
-            setRenderEffect(RenderEffect.createBlurEffect(100f, 100f, Shader.TileMode.CLAMP))
+            setRenderEffect(RenderEffect.createBlurEffect(150f, 150f, Shader.TileMode.CLAMP))
         }
     }
     var coords by remember { mutableStateOf<LayoutCoordinates?>(null) }
