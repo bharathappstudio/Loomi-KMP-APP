@@ -68,9 +68,9 @@ data class Banner(
     val name: String,
     val image: String,
     val text: String,
-    val account: String?       // set when the message is for your other account
-    val isUpdate: Boolean = false // new app version card, no image
-    , val isNotice: Boolean = false // Firebase console message
+    val account: String?,      // set when the message is for your other account
+    val isUpdate: Boolean = false, // new app version card
+    val isNotice: Boolean = false  // Firebase console message
 )
 
 /**
