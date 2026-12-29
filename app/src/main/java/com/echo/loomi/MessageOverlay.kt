@@ -1,6 +1,8 @@
 package com.echo.loomi
 
 import android.app.Activity
+import android.graphics.Bitmap
+import android.graphics.drawable.BitmapDrawable
 import android.graphics.RenderEffect
 import android.graphics.RenderNode
 import android.graphics.Shader
@@ -9,12 +11,14 @@ import android.view.View
 import android.view.ViewTreeObserver
 import androidx.annotation.RequiresApi
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.TextStyle
 import android.app.Application
 import android.content.Context
 import android.content.Intent
@@ -27,17 +31,7 @@ import android.util.Base64
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.FrameLayout
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
-import androidx.compose.ui.graphics.toArgb
-import androidx.core.graphics.ColorUtils
-import androidx.core.graphics.drawable.toBitmap
-import coil.imageLoader
-import coil.request.ImageRequest
-import coil.request.SuccessResult
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -50,19 +44,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.DeviceFontFamilyName
-import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.imageLoader
+import coil.request.ImageRequest
 import kotlin.math.abs
 import kotlinx.coroutines.launch
 
@@ -82,12 +77,10 @@ data class Banner(
  */
 object MessageOverlay {
     private const val TAG = "loomi_message_overlay"
-    private const val SHOW_MS = 10_000L
     private const val MAX_CARDS = 3
 
     val banners = mutableStateListOf<Banner>()
     private val handler = Handler(Looper.getMainLooper())
-    private val timers = HashMap<String, Runnable>()
     private val seen = HashMap<String, Pair<String, Long>>()
 
     /** Call once in LoomiApplication.onCreate. It puts the card layer on every screen. */
@@ -150,17 +143,11 @@ object MessageOverlay {
             banners.add(0, banner)
             while (banners.size > MAX_CARDS) banners.removeAt(banners.lastIndex)
 
-            timers.remove(banner.key)?.let { handler.removeCallbacks(it) }
-            val timer = Runnable { dismiss(banner.key) }
-            timers[banner.key] = timer
-            handler.postDelayed(timer, SHOW_MS)
-
             playSound(app)
         }
     }
 
     fun dismiss(key: String) {
-        timers.remove(key)?.let { handler.removeCallbacks(it) }
         banners.removeAll { it.key == key }
     }
 
@@ -189,10 +176,7 @@ object MessageOverlay {
     }
 }
 
-private val Minimal = FontFamily(
-    Font(DeviceFontFamilyName("sans-serif"), FontWeight.Normal),
-    Font(DeviceFontFamilyName("sans-serif-medium"), FontWeight.Medium)
-)
+private val Minimal = FontFamily.Default // the phone's normal font
 
 @Composable
 private fun OverlayCards() {
@@ -223,31 +207,30 @@ private fun MessageCard(banner: Banner) {
             } catch (e: IllegalArgumentException) {
                 banner.image
             }
-        } else if (banner.image.isEmpty()) {
-            R.drawable.logo
-        } else if (banner.image.startsWith("http")) {
-            banner.image
-        } else {
-            "file:///android_asset/${banner.image}"
-        }
+        } else banner.image
     }
-
-    // light colour taken from the profile photo
-    var photoColor by remember(banner.image) { mutableStateOf(DefaultTint) }
-    LaunchedEffect(model) { photoColor = profileTint(context, model) }
-    val tint by animateColorAsState(photoColor, tween(400), label = "card_tint")
     val glass = if (Build.VERSION.SDK_INT >= 31) {
         backdropBlur()
     } else {
-        Modifier.background(Color.White) // old phones can't do this blur
+        Modifier.background(Color(0xFF2A2A2E)) // old phones can't do this blur
     }
-    val ink = Color(0xFF111114)
-    val softInk = ink.copy(alpha = 0.7f)
+    // card color comes from the photo
+    var tint by remember(model) { mutableStateOf(Color(0xFF2A2A2E)) }
+    LaunchedEffect(model) {
+        val request = ImageRequest.Builder(context)
+            .data(model)
+            .size(24)
+            .allowHardware(false) // needed to read the pixels
+            .build()
+        val drawable = context.imageLoader.execute(request).drawable
+        (drawable as? BitmapDrawable)?.bitmap?.let { tint = photoColor(it) }
+    }
+    val textShadow = TextStyle(shadow = Shadow(Color.Black.copy(alpha = 0.6f), blurRadius = 6f))
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(if (banner.account == null) 82.dp else 96.dp)
+            .height(if (banner.account == null) 80.dp else 94.dp)
             .graphicsLayer {
                 translationX = offset.value
                 translationY = (enter.value - 1f) * size.height
@@ -255,10 +238,7 @@ private fun MessageCard(banner: Banner) {
             }
             .clip(shape)
             .then(glass)
-            // 50% profile colour over the blur
-            .background(tint.copy(alpha = COLOR_AMOUNT))
-            // soft white layer, so dark text stays readable on dark screens
-            .background(Color.White.copy(alpha = 0.25f))
+            .background(tint.copy(alpha = 0.8f))
             .pointerInput(banner.key) {
                 detectHorizontalDragGestures(
                     onDragEnd = {
@@ -279,7 +259,7 @@ private fun MessageCard(banner: Banner) {
             }
             .clickable { MessageOverlay.open(context, banner) }
     ) {
-        Box(Modifier.matchParentSize().border(0.5.dp, Color.White.copy(alpha = 0.7f), shape))
+        Box(Modifier.matchParentSize().border(0.5.dp, Color.White.copy(alpha = 0.5f), shape))
 
         // front: sharp photo, name and message
         Row(
@@ -298,91 +278,48 @@ private fun MessageCard(banner: Banner) {
                     Text(
                         text = banner.name,
                         modifier = Modifier.weight(1f),
-                        color = ink,
+                        color = Color.White,
                         fontSize = 15.sp,
                         letterSpacing = (-0.2).sp,
                         fontFamily = Minimal,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        style = textShadow
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
                         text = "now",
-                        color = softInk,
+                        color = Color.White.copy(alpha = 0.7f),
                         fontSize = 13.sp,
-                        fontFamily = Minimal
+                        fontFamily = Minimal,
+                        style = textShadow
                     )
                 }
                 Text(
                     text = banner.text,
-                    color = ink,
+                    color = Color.White,
                     fontSize = 15.sp,
                     lineHeight = 19.sp,
                     letterSpacing = (-0.2).sp,
                     fontFamily = Minimal,
                     maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    style = textShadow
                 )
                 banner.account?.let {
                     Text(
                         text = "To $it",
-                        color = softInk,
+                        color = Color.White.copy(alpha = 0.7f),
                         fontSize = 11.sp,
                         fontFamily = Minimal,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        style = textShadow
                     )
                 }
             }
         }
-    }
-}
-
-private const val COLOR_AMOUNT = 0.5f   // 0f = only blur, 1f = only colour
-private val DefaultTint = Color(0xFFD9DCE3)
-
-/** Reads the profile photo and returns a light, soft version of its main colour. */
-private suspend fun profileTint(context: Context, model: Any): Color = withContext(Dispatchers.IO) {
-    try {
-        val request = ImageRequest.Builder(context)
-            .data(model)
-            .size(32)
-            .allowHardware(false) // needed to read pixels
-            .build()
-        val result = context.imageLoader.execute(request) as? SuccessResult
-            ?: return@withContext DefaultTint
-        val bitmap = result.drawable.toBitmap(32, 32)
-
-        var red = 0f
-        var green = 0f
-        var blue = 0f
-        var total = 0f
-        val hsl = FloatArray(3)
-        for (x in 0 until bitmap.width) {
-            for (y in 0 until bitmap.height) {
-                val pixel = bitmap.getPixel(x, y)
-                if (android.graphics.Color.alpha(pixel) < 128) continue
-                ColorUtils.colorToHSL(pixel, hsl)
-                // colourful pixels count more than grey, black or white ones
-                val weight = 0.05f + hsl[1] * (1f - abs(hsl[2] - 0.5f) * 2f)
-                red += android.graphics.Color.red(pixel) * weight
-                green += android.graphics.Color.green(pixel) * weight
-                blue += android.graphics.Color.blue(pixel) * weight
-                total += weight
-            }
-        }
-        if (total == 0f) return@withContext DefaultTint
-
-        val average = Color(
-            (red / total).toInt(), (green / total).toInt(), (blue / total).toInt()
-        )
-        ColorUtils.colorToHSL(average.toArgb(), hsl)
-        hsl[1] = (hsl[1] * 1.3f).coerceAtMost(0.75f)
-        hsl[2] = 0.82f // always light
-        Color(ColorUtils.HSLToColor(hsl))
-    } catch (e: Exception) {
-        DefaultTint
     }
 }
 
@@ -458,4 +395,29 @@ private fun backdropBlur(): Modifier {
                 }
             }
         }
+}
+
+/** Average color of the photo, kept dark enough for white text. */
+private fun photoColor(bitmap: Bitmap): Color {
+    var r = 0f
+    var g = 0f
+    var b = 0f
+    var total = 0f
+    val hsv = FloatArray(3)
+    for (x in 0 until bitmap.width) {
+        for (y in 0 until bitmap.height) {
+            val pixel = bitmap.getPixel(x, y)
+            android.graphics.Color.colorToHSV(pixel, hsv)
+            val weight = 0.1f + hsv[1] * hsv[2] // colorful pixels count more
+            r += android.graphics.Color.red(pixel) * weight
+            g += android.graphics.Color.green(pixel) * weight
+            b += android.graphics.Color.blue(pixel) * weight
+            total += weight
+        }
+    }
+    if (total == 0f) return Color(0xFF2A2A2E)
+    val average = Color(r / total / 255f, g / total / 255f, b / total / 255f)
+    android.graphics.Color.colorToHSV(average.toArgb(), hsv)
+    hsv[2] = hsv[2].coerceAtMost(0.6f)
+    return Color(android.graphics.Color.HSVToColor(hsv))
 }
