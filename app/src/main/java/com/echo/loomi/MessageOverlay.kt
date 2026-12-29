@@ -271,10 +271,10 @@ private fun MessageCard(banner: Banner) {
     val glass = if (Build.VERSION.SDK_INT >= 31) {
         backdropBlur()
     } else {
-        Modifier.background(Color(0xFF2A2A2E)) // old phones can't do this blur
+        Modifier.background(Color(0xFFF2F2F7)) // old phones can't do this blur
     }
     // card color comes from the photo
-    var tint by remember(model) { mutableStateOf(Color(0xFF2A2A2E)) }
+    var tint by remember(model) { mutableStateOf(Color(0xFFF2F2F7)) }
     LaunchedEffect(model) {
         val request = ImageRequest.Builder(context)
             .data(model)
@@ -284,7 +284,6 @@ private fun MessageCard(banner: Banner) {
         val drawable = context.imageLoader.execute(request).drawable
         (drawable as? BitmapDrawable)?.bitmap?.let { tint = photoColor(it) }
     }
-    val textShadow = TextStyle(shadow = Shadow(Color.Black.copy(alpha = 0.6f), blurRadius = 6f))
 
     Box(
         modifier = Modifier
@@ -339,47 +338,50 @@ private fun MessageCard(banner: Banner) {
                     Text(
                         text = banner.name,
                         modifier = Modifier.weight(1f),
-                        color = Color.White,
+                        color = Color.Black,
                         fontSize = 15.sp,
                         letterSpacing = (-0.2).sp,
                         fontFamily = Minimal,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        style = textShadow
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = "now",
-                        color = Color.White.copy(alpha = 0.7f),
-                        fontSize = 13.sp,
-                        fontFamily = Minimal,
-                        style = textShadow
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 Text(
                     text = banner.text,
-                    color = Color.White,
+                    color = Color.Black,
                     fontSize = 15.sp,
                     lineHeight = 19.sp,
                     letterSpacing = (-0.2).sp,
                     fontFamily = Minimal,
                     maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    style = textShadow
+                    overflow = TextOverflow.Ellipsis
                 )
                 banner.account?.let {
                     Text(
                         text = "To $it",
-                        color = Color.White.copy(alpha = 0.7f),
+                        color = Color.Black.copy(alpha = 0.6f),
                         fontSize = 11.sp,
                         fontFamily = Minimal,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        style = textShadow
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
+            Spacer(Modifier.width(10.dp))
+            // button at the right, centered
+            Text(
+                text = if (banner.isUpdate) "Update" else "Open",
+                color = Color.White,
+                fontSize = 13.sp,
+                fontFamily = Minimal,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(percent = 50))
+                    .background(Color.Black)
+                    .clickable { MessageOverlay.open(context, banner) }
+                    .padding(horizontal = 14.dp, vertical = 7.dp)
+            )
         }
     }
 }
@@ -458,7 +460,7 @@ private fun backdropBlur(): Modifier {
         }
 }
 
-/** Average color of the photo, kept dark enough for white text. */
+/** Average color of the photo, made light for black text. */
 private fun photoColor(bitmap: Bitmap): Color {
     var r = 0f
     var g = 0f
@@ -476,9 +478,10 @@ private fun photoColor(bitmap: Bitmap): Color {
             total += weight
         }
     }
-    if (total == 0f) return Color(0xFF2A2A2E)
+    if (total == 0f) return Color(0xFFF2F2F7)
     val average = Color(r / total / 255f, g / total / 255f, b / total / 255f)
     android.graphics.Color.colorToHSV(average.toArgb(), hsv)
-    hsv[2] = hsv[2].coerceAtMost(0.6f)
+    hsv[1] = hsv[1].coerceAtMost(0.3f) // soft color
+    hsv[2] = 0.96f // light, for black text
     return Color(android.graphics.Color.HSVToColor(hsv))
 }
