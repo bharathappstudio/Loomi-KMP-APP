@@ -4,6 +4,10 @@ import android.app.DownloadManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.net.Uri
 import android.os.*
 import android.provider.Settings
@@ -99,7 +103,6 @@ fun HelloWorld() {
     var downloadId by rememberSaveable { mutableLongStateOf(-1L) }
     var progress by rememberSaveable { mutableFloatStateOf(0f) }
     var isDownloading by rememberSaveable { mutableStateOf(false) }
-    var isUpToDate by rememberSaveable { mutableStateOf(false) }
     var askedPermission by rememberSaveable { mutableStateOf(false) }
     var permissionReturns by remember { mutableIntStateOf(0) }
     var latestTag by rememberSaveable { mutableStateOf("") }
@@ -108,19 +111,16 @@ fun HelloWorld() {
     val backgroundGreen = Color(0xFF66BB6A)
     val white = Color(0xFFFFFFFF)
 
-    suspend fun checkTagAndStartDownload() {
+    suspend fun checkTagAndStartDownload(force: Boolean = false) {
         try {
             val tag = fetchLatestTagOnly() ?: return
             latestTag = tag
 
-            if (!isNewerVersion(latest = tag, current = currentVersion)) {
-                isDownloading = false
-                isUpToDate = true
-                return
-            }
+            // force = phone was shaken: download again even if already latest
+            if (!force && !isNewerVersion(latest = tag, current = currentVersion)) return
 
-            isUpToDate = false
             progress = 0f
+            speed = 0f
             downloadId = startDownload(context, downloadManager, tag)
             isDownloading = true
         } catch (e: Exception) {
@@ -149,6 +149,46 @@ fun HelloWorld() {
                 )
             )
         }
+    }
+
+    // shake the phone to download the latest version again
+    val scope = rememberCoroutineScope()
+    DisposableEffect(Unit) {
+        val sensors = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
+        var lastShake = 0L
+        var busy = false
+        val listener = object : SensorEventListener {
+            override fun onSensorChanged(event: SensorEvent) {
+                val (x, y, z) = event.values
+                val force = kotlin.math.sqrt(x * x + y * y + z * z) / SensorManager.GRAVITY_EARTH
+                val now = SystemClock.elapsedRealtime()
+                if (force < 2.3f || now - lastShake < 2_000) return
+                lastShake = now
+                if (busy || isDownloading) return
+                if (canInstall(context)) {
+                    busy = true
+                    scope.launch {
+                        checkTagAndStartDownload(force = true)
+                        busy = false
+                    }
+                } else {
+                    permissionLauncher.launch(
+                        Intent(
+                            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            "package:${context.packageName}".toUri()
+                        )
+                    )
+                }
+            }
+
+            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+        }
+        sensors.registerListener(
+            listener,
+            sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER),
+            SensorManager.SENSOR_DELAY_UI
+        )
+        onDispose { sensors.unregisterListener(listener) }
     }
 
     LaunchedEffect(downloadId) {
@@ -234,20 +274,6 @@ fun HelloWorld() {
                     trackColor = white.copy(alpha = 0.3f)
                 )
             }
-        }
-
-        // Small bottom-only up-to-date notice
-        if (isUpToDate && !isDownloading) {
-            Text(
-                text = "You already have the latest version ($currentVersion)",
-                fontSize = 11.sp,
-                color = white.copy(alpha = 0.9f),
-                fontFamily = FontFamily.Monospace,
-                textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 8.dp)
-            )
         }
 
         // Footer

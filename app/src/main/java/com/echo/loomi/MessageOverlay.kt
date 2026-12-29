@@ -258,7 +258,7 @@ private fun MessageCard(banner: Banner) {
     LaunchedEffect(Unit) { enter.animateTo(1f) }
 
     val shape = RoundedCornerShape(24.dp) // Apple style corners
-    val ghost = ghostShape()
+    val clover = cloverShape()
     val model: Any = remember(banner.image) {
         if (banner.image.startsWith("data:")) {
             try {
@@ -329,7 +329,7 @@ private fun MessageCard(banner: Banner) {
                     model = model,
                     contentDescription = banner.name,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.size(50.dp).clip(ghost).background(Color.Gray).border(1.dp, Color.White, ghost)
+                    modifier = Modifier.size(50.dp).clip(clover).background(Color.Gray).border(1.dp, Color.White, clover)
                 )
                 Spacer(Modifier.width(12.dp))
             }
