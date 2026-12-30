@@ -1,5 +1,8 @@
 package com.echo.loomi
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.speech.RecognizerIntent
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
@@ -41,7 +44,6 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Done
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.EmojiEmotions
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Palette
@@ -2263,15 +2265,6 @@ private fun MsgTypingBubble(avatar: MsgAvatar, palette: MsgPalette) {
 //  Input bar
 // ------------------------------------------------------------------------------------
 
-private val MsgEmojiList = listOf(
-    "😀", "😂", "🤣", "😊", "😍", "🥰", "😘", "😎",
-    "🤩", "🥳", "😉", "😋", "😜", "🤗", "🤔", "😅",
-    "😭", "😢", "🥺", "😡", "😱", "😴", "🙄", "😬",
-    "🙏", "👍", "👎", "👏", "🙌", "💪", "🤝", "🫶",
-    "❤️", "💔", "💖", "🧡", "💙", "💚", "🖤", "💯",
-    "🔥", "✨", "🎉", "🎂", "🌹", "⭐", "🌙", "☀️",
-    "🍕", "☕", "🎵", "📷", "✅", "❌", "👀", "👋"
-)
 
 /**
  * Input bar (your camera-circle style): camera, text field, gallery, emoji, send.
@@ -2294,8 +2287,7 @@ private fun ChatInputBar(
     onEmojiPicked: (String) -> Unit = {}
 ) {
     val shape = RoundedCornerShape(30.dp)
-    val focusManager = LocalFocusManager.current
-    var showEmoji by remember { mutableStateOf(false) }
+    val latestText by rememberUpdatedState(text)
     val hasText = text.isNotBlank()
 
     Column(modifier = modifier.animateContentSize(tween(180))) {
@@ -2387,8 +2379,7 @@ private fun ChatInputBar(
                     modifier = Modifier
                         .weight(1f)
                         .padding(vertical = 10.dp)
-                        .focusRequester(focusRequester)
-                        .onFocusChanged { if (it.isFocused) showEmoji = false },
+                        .focusRequester(focusRequester),
                     textStyle = TextStyle(color = palette.onBar, fontSize = 16.sp, fontFamily = MsgFontFamily),
                     cursorBrush = SolidColor(palette.accent),
                     maxLines = 5,
@@ -2421,20 +2412,12 @@ private fun ChatInputBar(
                     )
                 }
 
-                IconButton(
-                    onClick = {
-                        showEmoji = !showEmoji
-                        if (showEmoji) focusManager.clearFocus()
-                    },
-                    modifier = Modifier.size(38.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.EmojiEmotions,
-                        contentDescription = "Emoji",
-                        tint = if (showEmoji) palette.accentDeep else palette.onBar.copy(alpha = 0.6f),
-                        modifier = Modifier.size(23.dp)
-                    )
-                }
+                VoiceInputButton(
+                    tint = palette.onBar.copy(alpha = 0.6f),
+                    onSpoken = { spoken ->
+                        onTextChange(if (latestText.isBlank()) spoken else "${latestText.trimEnd()} $spoken")
+                    }
+                )
 
                 // send button pops in only when there is text
                 AnimatedVisibility(
@@ -2462,31 +2445,49 @@ private fun ChatInputBar(
             }
         }
 
-        if (showEmoji) {
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(8),
-                modifier = Modifier
-                    .padding(horizontal = 10.dp, vertical = 8.dp)
-                    .fillMaxWidth()
-                    .height(210.dp)
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(palette.surface)
-                    .border(0.5.dp, palette.hairline, RoundedCornerShape(24.dp)),
-                contentPadding = PaddingValues(8.dp)
-            ) {
-                items(count = MsgEmojiList.size) { i ->
-                    val emoji = MsgEmojiList[i]
-                    Box(
-                        modifier = Modifier
-                            .aspectRatio(1f)
-                            .clickable { onEmojiPicked(emoji) },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(text = emoji, fontSize = 24.sp)
-                    }
-                }
-            }
+    }
+}
+
+/** Google speech to text. The words are added to the message box, so you can check before sending. */
+@Composable
+private fun VoiceInputButton(tint: Color, onSpoken: (String) -> Unit) {
+    val context = LocalContext.current
+
+    val speech = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+            ?.firstOrNull()
+            ?.let(onSpoken)
+    }
+
+    fun listen() {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            .putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak now")
+        try {
+            speech.launch(intent)
+        } catch (e: ActivityNotFoundException) {
+            Toast.makeText(context, "Google voice typing is not available", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) listen() else Toast.makeText(context, "Allow the microphone", Toast.LENGTH_SHORT).show()
+    }
+
+    IconButton(
+        onClick = {
+            val granted = context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+            if (granted) listen() else permission.launch(android.Manifest.permission.RECORD_AUDIO)
+        },
+        modifier = Modifier.size(38.dp)
+    ) {
+        Icon(
+            painter = painterResource(R.drawable.ic_google_mic),
+            contentDescription = "Voice typing",
+            tint = tint,
+            modifier = Modifier.size(23.dp)
+        )
     }
 }
 
