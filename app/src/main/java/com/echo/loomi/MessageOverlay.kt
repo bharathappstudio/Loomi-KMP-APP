@@ -82,6 +82,7 @@ object MessageOverlay {
     private const val MAX_CARDS = 3
 
     val banners = mutableStateListOf<Banner>()
+    private var started = 0 // screens of this app that are visible
     private val handler = Handler(Looper.getMainLooper())
     private val seen = HashMap<String, Pair<String, Long>>()
 
@@ -94,9 +95,15 @@ object MessageOverlay {
                 if (activity !is EchoActivity) checkForUpdate(activity)
             }
             override fun onActivityCreated(activity: Activity, state: Bundle?) {}
-            override fun onActivityStarted(activity: Activity) {}
+            override fun onActivityStarted(activity: Activity) {
+                started++
+                isAppInForeground = true
+            }
             override fun onActivityPaused(activity: Activity) {}
-            override fun onActivityStopped(activity: Activity) {}
+            override fun onActivityStopped(activity: Activity) {
+                started = (started - 1).coerceAtLeast(0)
+                isAppInForeground = started > 0
+            }
             override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) {}
             override fun onActivityDestroyed(activity: Activity) {}
         })

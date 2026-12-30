@@ -4,6 +4,8 @@ import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -78,7 +80,8 @@ fun CallBottomSheet(
     onAccept: () -> Unit,
     onDecline: () -> Unit,
     onEnd: () -> Unit,
-    onDismiss: () -> Unit = {}
+    onDismiss: () -> Unit = {},
+    solid: Boolean = false // lock screen: nothing behind to blur
 ) {
     val context = LocalContext.current
     val imageModel: Any = remember(receiverImage) {
@@ -110,14 +113,14 @@ fun CallBottomSheet(
     }
 
     val seconds = CallController.seconds.longValue
-    val glass = if (Build.VERSION.SDK_INT >= 31) backdropBlur() else Modifier.background(Color(0xFFF2F2F7))
+    val glass = if (!solid && Build.VERSION.SDK_INT >= 31) backdropBlur() else Modifier.background(Color(0xFFF2F2F7))
     val clover = cloverShape()
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(24.dp))
             .then(glass)
-            .background(tint.copy(alpha = 0.3f))
+            .background(tint.copy(alpha = if (solid) 0.96f else 0.3f))
             .padding(14.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -150,30 +153,43 @@ fun CallBottomSheet(
                     fontSize = 14.sp
                 )
             }
-        }
-        Spacer(Modifier.height(12.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (callState == CallState.INCOMING) {
-                CallButton("Decline", Color(0xFFFF3B30), Modifier.weight(1f), onDecline)
-                CallButton("Answer", Color(0xFF34C759), Modifier.weight(1f), onAccept)
-            } else if (callState == CallState.OUTGOING || callState == CallState.ONGOING) {
-                CallButton("End", Color(0xFFFF3B30), Modifier.weight(1f), onEnd)
+            Spacer(Modifier.width(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (callState == CallState.ONGOING) {
+                    val loud = CallController.loudspeaker.value
+                    CallButton(
+                        if (loud) "Use ear speaker" else "Use loudspeaker",
+                        if (loud) Color(0xFF007AFF) else Color(0xFF8E8E93)
+                    ) { CallController.toggleLoudspeaker() }
+                }
+                if (callState == CallState.INCOMING) {
+                    CallButton("Decline", Color(0xFFFF3B30), onDecline)
+                    CallButton("Answer", Color(0xFF34C759), onAccept)
+                } else {
+                    CallButton("End", Color(0xFFFF3B30), onEnd)
+                }
             }
         }
     }
 }
 
+/** Small round button. heart.xml is a temporary icon. */
 @Composable
-private fun CallButton(label: String, color: Color, modifier: Modifier, onClick: () -> Unit) {
+private fun CallButton(label: String, color: Color, onClick: () -> Unit) {
     Box(
-        modifier = modifier
-            .height(44.dp)
-            .clip(RoundedCornerShape(percent = 50))
+        modifier = Modifier
+            .size(40.dp)
+            .clip(CircleShape)
             .background(color)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Text(label, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        Icon(
+            painter = painterResource(R.drawable.heart),
+            contentDescription = label,
+            tint = Color.White,
+            modifier = Modifier.size(20.dp)
+        )
     }
 }
 
@@ -186,11 +202,59 @@ val currentCallStateGlobal = mutableStateOf(CallState.IDLE)
 val activeCallDataGlobal = mutableStateOf<CallData?>(null)
 var isAppInForeground = false
 
+/** The only thing that rings for a call, so it can never ring twice. */
+object CallRinger {
+    private var player: MediaPlayer? = null
+    private val handler = Handler(Looper.getMainLooper())
+    private val timeout = Runnable { stop() }
+
+    fun start(context: Context) {
+        val app = context.applicationContext
+        handler.post {
+            if (player != null) return@post // already ringing
+            val audio = app.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            if (audio.ringerMode != AudioManager.RINGER_MODE_NORMAL) return@post // silent phone
+            try {
+                player = MediaPlayer().apply {
+                    setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    )
+                    setDataSource(app, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE))
+                    isLooping = true
+                    prepare()
+                    start()
+                }
+                handler.postDelayed(timeout, 40_000)
+            } catch (e: Exception) {
+                Log.e("CallRinger", "Cannot ring: ${e.message}")
+                player = null
+            }
+        }
+    }
+
+    fun stop() {
+        handler.post {
+            handler.removeCallbacks(timeout)
+            player?.release()
+            player = null
+        }
+    }
+}
+
 /** Runs the whole call. The card is drawn by MessageOverlay on the current screen. */
 object CallController {
     private const val TAG = "CallController"
     private const val MIC_REQUEST = 77
     val seconds = mutableLongStateOf(0L)
+    val loudspeaker = mutableStateOf(false)
+
+    fun toggleLoudspeaker() {
+        loudspeaker.value = !loudspeaker.value
+        liveKit?.setLoudspeaker(loudspeaker.value)
+    }
 
     private val handler = Handler(Looper.getMainLooper())
     private var app: Context? = null
@@ -199,7 +263,6 @@ object CallController {
     private var incoming: Pair<DatabaseReference, ValueEventListener>? = null
     private var outgoing: Pair<DatabaseReference, ValueEventListener>? = null
     private var liveKit: LiveKitManager? = null
-    private var ringtone: MediaPlayer? = null
     private var proximity: ProximitySensorManager? = null
 
     private fun calls() =
@@ -253,7 +316,7 @@ object CallController {
                     currentCallPartnerName.value = EncryptionUtils.decrypt(data.callerName)
                     currentCallPartnerImage.value = EncryptionUtils.decrypt(data.callerImage)
                     show(CallState.INCOMING)
-                    startRinging()
+                    app?.let { CallRinger.start(it) }
                     handler.postDelayed(timeout, 40_000)
                 }
                 data?.status == "accepted" -> if (state == CallState.INCOMING) talk()
@@ -318,7 +381,7 @@ object CallController {
         val me = myUid ?: return
         val partner = partnerUid ?: return
         handler.removeCallbacks(timeout)
-        stopRinging()
+        CallRinger.stop()
         NotificationHelper.cancelCallNotification(context)
         show(CallState.ONGOING)
         handler.postDelayed(tick, 1000)
@@ -335,27 +398,11 @@ object CallController {
         }).also { it.connect(generateRoomName(me, partner), me) }
     }
 
-    private fun startRinging() {
-        val context = app ?: return
-        ringtone = try {
-            MediaPlayer.create(context, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE))?.apply {
-                isLooping = true
-                start()
-            }
-        } catch (e: Exception) {
-            null
-        }
-    }
-
-    private fun stopRinging() {
-        ringtone?.release()
-        ringtone = null
-    }
-
     private fun finish() {
         handler.removeCallbacks(timeout)
         handler.removeCallbacks(tick)
-        stopRinging()
+        CallRinger.stop()
+        loudspeaker.value = false
         proximity?.stop()
         proximity = null
         liveKit?.destroy()
@@ -373,7 +420,7 @@ object CallController {
 
 /** The card for the current call, or nothing. */
 @Composable
-fun ActiveCallCard() {
+fun ActiveCallCard(solid: Boolean = false) {
     val state = currentCallStateGlobal.value
     if (state == CallState.IDLE) return
     val context = LocalContext.current
@@ -383,7 +430,8 @@ fun ActiveCallCard() {
         callState = state,
         onAccept = { CallController.answer(context) },
         onDecline = { CallController.hangUp() },
-        onEnd = { CallController.hangUp() }
+        onEnd = { CallController.hangUp() },
+        solid = solid
     )
 }
 

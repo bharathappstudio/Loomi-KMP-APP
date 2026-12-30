@@ -33,7 +33,7 @@ object NotificationHelper {
     private const val ICON_SIZE = 384
     private const val CHANNEL_ID = "loomi_messages"
     private const val CHANNEL_NAME = "Loomi Messages"
-    private const val CALL_CHANNEL_ID = "loomi_calls_v2"
+    private const val CALL_CHANNEL_ID = "loomi_calls_silent"
     private const val CALL_CHANNEL_NAME = "Loomi Calls"
     private const val SERVICE_CHANNEL_ID = "loomi_system_sync"
     private const val SERVICE_CHANNEL_NAME = "Sync Process"
@@ -68,11 +68,7 @@ object NotificationHelper {
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
                 description = "Notifications for incoming calls"
-                val audioAttributes = AudioAttributes.Builder()
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-                    .build()
-                setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE), audioAttributes)
+                setSound(null, null) // CallRinger plays the ringtone
                 enableVibration(true)
             }
             manager.createNotificationChannel(callChannel)
@@ -316,7 +312,13 @@ object NotificationHelper {
         callerName: String,
         callerImage: String
     ) {
+        // a late push must not ring during a call
+        val state = currentCallStateGlobal.value
+        if (state == CallState.ONGOING || state == CallState.OUTGOING) return
+
         val notificationId = 1001
+        createNotificationChannel(context)
+        CallRinger.start(context)
 
         val intent = Intent(context, CallActivity::class.java).apply {
             putExtra("receiverUid", callerId)
@@ -339,7 +341,9 @@ object NotificationHelper {
             .setFullScreenIntent(pendingIntent, true)
             .setAutoCancel(true)
             .setOngoing(true)
-            .setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE))
+            .setOnlyAlertOnce(true) // posted again: do not ring again
+            .setTimeoutAfter(40_000)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC) // show on lock screen
             .setVibrate(longArrayOf(0, 1000, 500, 1000))
             .build()
 
@@ -350,6 +354,7 @@ object NotificationHelper {
     fun cancelCallNotification(context: Context) {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         manager.cancel(1001)
+        CallRinger.stop()
     }
 
     private suspend fun getLargeIcon(context: Context, senderImage: String): Bitmap? {

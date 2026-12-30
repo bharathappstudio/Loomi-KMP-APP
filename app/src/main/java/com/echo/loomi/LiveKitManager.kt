@@ -2,9 +2,13 @@ package com.echo.loomi
 
 import android.content.Context
 import android.util.Log
+import com.twilio.audioswitch.AudioDevice
 import com.google.android.gms.tasks.Tasks
 import com.google.firebase.auth.FirebaseAuth
+import io.livekit.android.AudioOptions
 import io.livekit.android.LiveKit
+import io.livekit.android.LiveKitOverrides
+import io.livekit.android.audio.AudioSwitchHandler
 import io.livekit.android.events.RoomEvent
 import io.livekit.android.events.collect
 import io.livekit.android.room.Room
@@ -36,6 +40,16 @@ class LiveKitManager(
     private var room: Room? = null
     private var connectJob: Job? = null
 
+    // ear speaker comes before loudspeaker; a headset or Bluetooth comes first
+    private val audio = AudioSwitchHandler(context.applicationContext).apply {
+        preferredDeviceList = listOf(
+            AudioDevice.BluetoothHeadset::class.java,
+            AudioDevice.WiredHeadset::class.java,
+            AudioDevice.Earpiece::class.java,
+            AudioDevice.Speakerphone::class.java
+        )
+    }
+
     // participantIdentity and participantName are kept for CallActivity; the server uses the login uid
     fun connect(roomName: String, participantIdentity: String, participantName: String = participantIdentity) {
         if (connectJob?.isActive == true || room != null) return
@@ -46,7 +60,10 @@ class LiveKitManager(
                 val data = withContext(Dispatchers.IO) { fetchToken(roomName) }
 
                 // 2. join the room and turn on the microphone
-                val newRoom = LiveKit.create(context.applicationContext)
+                val newRoom = LiveKit.create(
+                    context.applicationContext,
+                    overrides = LiveKitOverrides(audioOptions = AudioOptions(audioHandler = audio))
+                )
                 room = newRoom
                 launch { watch(newRoom) }
                 newRoom.connect(data.getString("url"), data.getString("token"))
@@ -100,6 +117,12 @@ class LiveKitManager(
     fun setMicEnabled(enabled: Boolean) {
         val current = room ?: return
         scope.launch { current.localParticipant.setMicrophoneEnabled(enabled) }
+    }
+
+    /** true = loudspeaker, false = ear speaker (or headset). */
+    fun setLoudspeaker(on: Boolean) {
+        val speaker = audio.availableAudioDevices.firstOrNull { it is AudioDevice.Speakerphone }
+        audio.selectDevice(if (on) speaker else null)
     }
 
     fun disconnect() {
