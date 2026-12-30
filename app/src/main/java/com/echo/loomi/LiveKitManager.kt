@@ -3,11 +3,13 @@ package com.echo.loomi
 import android.content.Context
 import android.util.Log
 import com.google.android.gms.tasks.Tasks
-import com.google.firebase.functions.FirebaseFunctions
+import com.google.firebase.auth.FirebaseAuth
 import io.livekit.android.LiveKit
 import io.livekit.android.events.RoomEvent
 import io.livekit.android.events.collect
 import io.livekit.android.room.Room
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -17,6 +19,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 
 class LiveKitManager(
     private val context: Context,
@@ -24,6 +27,9 @@ class LiveKitManager(
 ) {
     companion object {
         private const val TAG = "LiveKitManager"
+
+        // same Supabase project as SupabaseProfileSync
+        private val TOKEN_URL = "${BuildConfig.SUPABASE_URL}/functions/v1/livekit-token"
     }
 
     private var scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
@@ -36,19 +42,14 @@ class LiveKitManager(
 
         connectJob = scope.launch {
             try {
-                // 1. get a token from the Cloud Function
-                val data = withContext(Dispatchers.IO) {
-                    val call = FirebaseFunctions.getInstance("us-central1")
-                        .getHttpsCallable("livekitToken")
-                        .call(hashMapOf("room" to roomName))
-                    Tasks.await(call, 20, TimeUnit.SECONDS).data as Map<*, *>
-                }
+                // 1. get a token from the Supabase function
+                val data = withContext(Dispatchers.IO) { fetchToken(roomName) }
 
                 // 2. join the room and turn on the microphone
                 val newRoom = LiveKit.create(context.applicationContext)
                 room = newRoom
                 launch { watch(newRoom) }
-                newRoom.connect(data["url"] as String, data["token"] as String)
+                newRoom.connect(data.getString("url"), data.getString("token"))
                 newRoom.localParticipant.setMicrophoneEnabled(true)
                 listener.onConnected()
             } catch (e: CancellationException) {
@@ -57,6 +58,31 @@ class LiveKitManager(
                 Log.e(TAG, "Call connection failed", e)
                 listener.onError(e.message ?: "Call connection failed")
             }
+        }
+    }
+
+    private fun fetchToken(roomName: String): JSONObject {
+        val user = FirebaseAuth.getInstance().currentUser ?: throw IllegalStateException("Not signed in")
+        val idToken = Tasks.await(user.getIdToken(false), 20, TimeUnit.SECONDS).token
+        val connection = (URL(TOKEN_URL).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            doOutput = true
+            connectTimeout = 15_000
+            readTimeout = 15_000
+            setRequestProperty("apikey", BuildConfig.SUPABASE_PUBLISHABLE_KEY)
+            setRequestProperty("Authorization", "Bearer $idToken")
+            setRequestProperty("Content-Type", "application/json")
+        }
+        try {
+            val body = JSONObject().put("room", roomName).toString()
+            connection.outputStream.use { it.write(body.toByteArray()) }
+            if (connection.responseCode != 200) {
+                val error = connection.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                throw IllegalStateException("Token HTTP ${connection.responseCode} $error")
+            }
+            return JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
+        } finally {
+            connection.disconnect()
         }
     }
 
