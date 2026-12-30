@@ -2,18 +2,20 @@ package com.echo.loomi
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
+import android.view.Gravity
+import android.view.ViewGroup
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
+import androidx.activity.compose.BackHandler
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -60,8 +62,6 @@ class CallActivity : ComponentActivity() {
         }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         
-        enableEdgeToEdge()
-
         val receiverUid = intent.getStringExtra("receiverUid") ?: ""
         val receiverName = intent.getStringExtra("receiverName") ?: ""
         val receiverImage = intent.getStringExtra("receiverImage") ?: ""
@@ -85,6 +85,13 @@ class CallActivity : ComponentActivity() {
                 )
             }
         }
+
+        // only a card at the top, not a full screen
+        window.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
+        window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+        window.setGravity(Gravity.TOP)
+        window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        setFinishOnTouchOutside(false)
     }
 
     override fun onDestroy() {
@@ -218,7 +225,9 @@ fun CallScreenContent(
         onDispose { callRef.removeEventListener(callListener) }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    BackHandler { } // back does not close the call
+
+    Box(modifier = Modifier.fillMaxWidth()) {
         val decryptedName = if (isIncoming) EncryptionUtils.decrypt(receiverName) else receiverName
         val decryptedImage = if (isIncoming) EncryptionUtils.decrypt(receiverImage) else receiverImage
 
@@ -255,14 +264,5 @@ fun CallScreenContent(
                 // Do nothing on dismiss to keep call active
             }
         )
-        
-        if (callState == CallState.ONGOING) {
-            androidx.compose.material3.Text(
-                text = formatDuration(callDuration),
-                modifier = Modifier.align(androidx.compose.ui.Alignment.Center).padding(top = 100.dp),
-                fontSize = 16.sp,
-                color = androidx.compose.material3.MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-            )
-        }
     }
 }

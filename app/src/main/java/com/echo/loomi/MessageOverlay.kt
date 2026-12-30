@@ -102,6 +102,7 @@ object MessageOverlay {
     }
 
     private fun attach(activity: Activity) {
+        if (activity is CallActivity) return // the call card is there
         val root = activity.findViewById<ViewGroup>(android.R.id.content) ?: return
         if (root.findViewWithTag<ComposeView>(TAG) != null) return
         val view = ComposeView(activity).apply {
@@ -461,7 +462,7 @@ private fun backdropBlur(): Modifier {
 }
 
 /** Average color of the photo, made light for black text. */
-private fun photoColor(bitmap: Bitmap): Color {
+internal fun photoColor(bitmap: Bitmap): Color {
     var r = 0f
     var g = 0f
     var b = 0f

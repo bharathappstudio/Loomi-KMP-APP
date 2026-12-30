@@ -1,5 +1,6 @@
 package com.echo.loomi
 
+import android.graphics.drawable.BitmapDrawable
 import android.media.MediaPlayer
 import android.media.RingtoneManager
 import android.util.Base64
@@ -25,10 +26,12 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
+import coil.imageLoader
 import coil.request.ImageRequest
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.database.DataSnapshot
@@ -55,6 +58,7 @@ data class CallData(
     val iceCandidates: Map<String, Map<String, Any>>? = null
 )
 
+/** Call UI as a small card at the top, same style as the message card. */
 @Composable
 fun CallBottomSheet(
     receiverName: String,
@@ -65,177 +69,109 @@ fun CallBottomSheet(
     onEnd: () -> Unit,
     onDismiss: () -> Unit = {}
 ) {
-    val isDark = isSystemInDarkTheme()
-    
-    // This is a custom persistent overlay that looks like a bottom sheet
-    // but cannot be dismissed by swipe, back, or outside tap.
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .zIndex(1000f)
-            .clickable(enabled = true, onClick = {}) // Block clicks to background
-    ) {
-        // Scrim removed for "no color" look
-
-        // Top Image Overlay (Apple/Snap style update)
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-            Image(
-                painter = painterResource(id = R.drawable.msg),
-                contentDescription = "call",
-                modifier = Modifier.size(260.dp).padding(top = 90.dp),
-                contentScale = ContentScale.Fit
-            )
+    val context = LocalContext.current
+    val imageModel: Any = remember(receiverImage) {
+        if (receiverImage.startsWith("data:image")) {
+            try {
+                Base64.decode(receiverImage.substringAfter("base64,"), Base64.DEFAULT)
+            } catch (e: Exception) {
+                receiverImage
+            }
+        } else if (receiverImage.startsWith("http")) {
+            receiverImage
+        } else if (receiverImage.isNotEmpty()) {
+            "file:///android_asset/$receiverImage"
+        } else {
+            R.drawable.logo
         }
+    }
 
-        // "Sheet" Content
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
-                .background(Color.Transparent) // No color, use background blur only
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 60.dp, top = 20.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                // Drag handle removed as requested
+    // light card color from the photo
+    var tint by remember(imageModel) { mutableStateOf(Color(0xFFF2F2F7)) }
+    LaunchedEffect(imageModel) {
+        val request = ImageRequest.Builder(context)
+            .data(imageModel)
+            .size(24)
+            .allowHardware(false)
+            .build()
+        val drawable = context.imageLoader.execute(request).drawable
+        (drawable as? BitmapDrawable)?.bitmap?.let { tint = photoColor(it) }
+    }
 
-                Spacer(modifier = Modifier.height(24.dp))
+    var seconds by remember { mutableLongStateOf(0L) }
+    if (callState == CallState.ONGOING) {
+        LaunchedEffect(Unit) {
+            while (true) {
+                delay(1000)
+                seconds++
+            }
+        }
+    }
 
-                // User Image
-                val imageModel = remember(receiverImage) {
-                    if (receiverImage.startsWith("data:image")) {
-                        try {
-                            val base64Data = receiverImage.substringAfter("base64,")
-                            Base64.decode(base64Data, Base64.DEFAULT)
-                        } catch (e: Exception) {
-                            receiverImage
-                        }
-                    } else if (receiverImage.startsWith("http")) {
-                        receiverImage.replace("s96-c", "s4096-c").replace("s400-c", "s4096-c")
-                    } else if (receiverImage.isNotEmpty()) {
-                        "file:///android_asset/$receiverImage"
-                    } else {
-                        R.drawable.logo
-                    }
-                }
-
-                AsyncImage(
-                    model = ImageRequest.Builder(LocalContext.current)
-                        .data(imageModel)
-                        .crossfade(true)
-                        .build(),
-                    contentDescription = null,
-                    modifier = Modifier
-                        .size(120.dp)
-                        .clip(CircleShape)
-                        .border(2.dp, if (isDark) Color.White.copy(0.2f) else Color.Black.copy(alpha = 0.1f), CircleShape),
-                    contentScale = ContentScale.Crop,
-                    error = painterResource(R.drawable.logo)
-                )
-
-                Spacer(modifier = Modifier.height(20.dp))
-
-                // User Name
+    val clover = cloverShape()
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .statusBarsPadding()
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .background(tint.copy(alpha = 0.96f))
+            .padding(14.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            AsyncImage(
+                model = imageModel,
+                contentDescription = receiverName,
+                contentScale = ContentScale.Crop,
+                error = painterResource(R.drawable.logo),
+                modifier = Modifier.size(52.dp).clip(clover)
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
                 Text(
                     text = receiverName,
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = if (isDark) Color.White else Color.Black
+                    color = Color.Black,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                // Call Status & Timer
-                var ticks by remember { mutableLongStateOf(0L) }
-                if (callState == CallState.ONGOING) {
-                    LaunchedEffect(Unit) {
-                        while (true) {
-                            delay(1000)
-                            ticks++
-                        }
-                    }
-                }
-
                 Text(
                     text = when (callState) {
                         CallState.INCOMING -> "Incoming call..."
                         CallState.OUTGOING -> "Calling..."
-                        CallState.ONGOING -> {
-                            val minutes = ticks / 60
-                            val seconds = ticks % 60
-                            String.format(Locale.getDefault(), "%02d:%02d", minutes, seconds)
-                        }
+                        CallState.ONGOING -> String.format(Locale.getDefault(), "%02d:%02d", seconds / 60, seconds % 60)
                         CallState.ENDED -> "Call ended"
                         CallState.IDLE -> ""
                     },
-                    fontSize = 16.sp,
-                    color = (if (isDark) Color.White else Color.Black).copy(alpha = 0.6f)
+                    color = Color.Black.copy(alpha = 0.6f),
+                    fontSize = 14.sp
                 )
-
-                Spacer(modifier = Modifier.height(40.dp))
-
-                // Action Buttons
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (callState == CallState.INCOMING) {
-                        // Decline Button
-                        IconButton(
-                            onClick = onDecline,
-                            modifier = Modifier
-                                .size(64.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFFFF5252))
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.call),
-                                contentDescription = "Decline",
-                                tint = Color.White,
-                                modifier = Modifier.size(32.dp)
-                            )
-                        }
-
-                        // Accept Button
-                        IconButton(
-                            onClick = onAccept,
-                            modifier = Modifier
-                                .size(64.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFF4CAF50))
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.call),
-                                contentDescription = "Accept",
-                                tint = Color.White,
-                                modifier = Modifier.size(32.dp)
-                            )
-                        }
-                    } else if (callState == CallState.OUTGOING || callState == CallState.ONGOING) {
-                        // End Call Button
-                        IconButton(
-                            onClick = onEnd,
-                            modifier = Modifier
-                                .size(64.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFFFF5252))
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.call),
-                                contentDescription = "End Call",
-                                tint = Color.White,
-                                modifier = Modifier.size(32.dp)
-                            )
-                        }
-                    }
-                }
             }
         }
+        Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (callState == CallState.INCOMING) {
+                CallButton("Decline", Color(0xFFFF3B30), Modifier.weight(1f), onDecline)
+                CallButton("Answer", Color(0xFF34C759), Modifier.weight(1f), onAccept)
+            } else if (callState == CallState.OUTGOING || callState == CallState.ONGOING) {
+                CallButton("End", Color(0xFFFF3B30), Modifier.weight(1f), onEnd)
+            }
+        }
+    }
+}
+
+@Composable
+private fun CallButton(label: String, color: Color, modifier: Modifier, onClick: () -> Unit) {
+    Box(
+        modifier = modifier
+            .height(44.dp)
+            .clip(RoundedCornerShape(percent = 50))
+            .background(color)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(label, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
     }
 }
 
@@ -260,11 +196,6 @@ fun CallOverlay() {
     var showCallSheet by remember { isCallActiveGlobal }
     var currentCallState by remember { currentCallStateGlobal }
     var activeCallData by remember { activeCallDataGlobal }
-
-    // Global BackHandler to prevent closing activity/app during call
-    BackHandler(enabled = showCallSheet) {
-        // Do nothing - blocks back button during call
-    }
 
     // Ringtone Management (Singleton-like approach to prevent double playing)
     DisposableEffect(Unit) {
@@ -394,51 +325,6 @@ fun CallOverlay() {
         }
         outgoingCallRef.addValueEventListener(listener)
         onDispose { outgoingCallRef.removeEventListener(listener) }
-    }
-
-    AnimatedVisibility(
-        visible = showCallSheet,
-        enter = fadeIn(),
-        exit = fadeOut()
-    ) {
-        val partnerName = if (currentCallState == CallState.INCOMING) {
-            activeCallData?.callerName?.let { EncryptionUtils.decrypt(it) } ?: "Unknown"
-        } else {
-            currentCallPartnerName.value
-        }
-        
-        val partnerImage = if (currentCallState == CallState.INCOMING) {
-            activeCallData?.callerImage?.let { EncryptionUtils.decrypt(it) } ?: ""
-        } else {
-            currentCallPartnerImage.value
-        }
-
-        CallBottomSheet(
-            receiverName = partnerName,
-            receiverImage = partnerImage,
-            callState = currentCallState,
-            onAccept = {
-                database.child("calls").child(currentUid).child("status").setValue("accepted")
-                currentCallState = CallState.ONGOING
-            },
-            onDecline = {
-                endCall(currentUid)
-                showCallSheet = false
-                currentCallState = CallState.IDLE
-                activeCallData = null
-            },
-            onEnd = {
-                if (currentCallState == CallState.OUTGOING) {
-                    endCall(outgoingUid ?: "")
-                } else {
-                    endCall(currentUid)
-                }
-                showCallSheet = false
-                currentCallState = CallState.IDLE
-                activeCallData = null
-                outgoingCallReceiverUid.value = null
-            }
-        )
     }
 }
 
