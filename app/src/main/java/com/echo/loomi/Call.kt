@@ -161,17 +161,18 @@ fun CallBottomSheet(
                     val loud = CallController.loudspeaker.value
                     CallButton(
                         if (loud) "Use ear speaker" else "Use loudspeaker",
-                        if (loud) Color(0xFF007AFF) else Color(0xFF8E8E93)
+                        if (loud) Color(0xFF007AFF) else Color(0xFF8E8E93),
+                        icon = R.drawable.volume
                     ) { CallController.toggleLoudspeaker() }
                 }
                 if (callState == CallState.ONGOING && CallController.isVideo.value) {
                     CallButton("Switch camera", Color(0xFF5856D6)) { CallController.switchCamera() }
                 }
                 if (callState == CallState.INCOMING) {
-                    CallButton("Decline", Color(0xFFFF3B30), onDecline)
-                    CallButton("Answer", Color(0xFF34C759), onAccept)
+                    CallButton("Decline", Color(0xFFFF3B30), onClick = onDecline)
+                    CallButton("Answer", Color(0xFF34C759), onClick = onAccept)
                 } else {
-                    CallButton("End", Color(0xFFFF3B30), onEnd)
+                    CallButton("End", Color(0xFFFF3B30), onClick = onEnd)
                 }
             }
         }
@@ -184,7 +185,7 @@ fun CallBottomSheet(
 
 /** Small round button. heart.xml is a temporary icon. */
 @Composable
-private fun CallButton(label: String, color: Color, onClick: () -> Unit) {
+private fun CallButton(label: String, color: Color, icon: Int = R.drawable.heart, onClick: () -> Unit) {
     Box(
         modifier = Modifier
             .size(40.dp)
@@ -194,7 +195,7 @@ private fun CallButton(label: String, color: Color, onClick: () -> Unit) {
         contentAlignment = Alignment.Center
     ) {
         Icon(
-            painter = painterResource(R.drawable.heart),
+            painter = painterResource(icon),
             contentDescription = label,
             tint = Color.White,
             modifier = Modifier.size(20.dp)

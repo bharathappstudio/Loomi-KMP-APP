@@ -2533,7 +2533,7 @@ private fun VoiceInputButton(tint: Color, currentText: () -> String, onText: (St
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                painter = painterResource(R.drawable.ic_google_mic),
+                painter = painterResource(R.drawable.microphone),
                 contentDescription = if (listening) "Stop listening" else "Voice to text",
                 tint = if (listening) Color.White else tint,
                 modifier = Modifier.size(22.dp)
