@@ -1671,6 +1671,7 @@ fun MessageScreen(
                     lastSeen = receiverLastSeen,
                     onBack = onBack,
                     onCallClick = { startCall(context, receiverUid, receiverName, receiverImage) },
+                    onVideoClick = { startVideoCall(context, receiverUid, receiverName, receiverImage) },
                     onProfileClick = { showThemeSheet = true },
                     onSearchClick = { searchMode = true },
                     avatar = avatar,

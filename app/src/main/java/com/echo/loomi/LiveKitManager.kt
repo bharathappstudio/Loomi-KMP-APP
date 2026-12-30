@@ -11,12 +11,17 @@ import io.livekit.android.LiveKitOverrides
 import io.livekit.android.audio.AudioSwitchHandler
 import io.livekit.android.events.RoomEvent
 import io.livekit.android.events.collect
+import io.livekit.android.renderer.TextureViewRenderer
+import io.livekit.android.room.track.LocalVideoTrack
+import io.livekit.android.room.track.Track
+import io.livekit.android.room.track.VideoTrack
 import io.livekit.android.room.Room
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -51,8 +56,18 @@ class LiveKitManager(
     }
 
     // participantIdentity and participantName are kept for CallActivity; the server uses the login uid
-    fun connect(roomName: String, participantIdentity: String, participantName: String = participantIdentity) {
+    fun connect(roomName: String, participantIdentity: String, participantName: String = participantIdentity, video: Boolean = false) {
         if (connectJob?.isActive == true || room != null) return
+
+        // video calls start on the loudspeaker, audio calls on the ear speaker
+        if (video) {
+            audio.preferredDeviceList = listOf(
+                AudioDevice.BluetoothHeadset::class.java,
+                AudioDevice.WiredHeadset::class.java,
+                AudioDevice.Speakerphone::class.java,
+                AudioDevice.Earpiece::class.java
+            )
+        }
 
         connectJob = scope.launch {
             try {
@@ -65,9 +80,14 @@ class LiveKitManager(
                     overrides = LiveKitOverrides(audioOptions = AudioOptions(audioHandler = audio))
                 )
                 room = newRoom
-                launch { watch(newRoom) }
+                launch(start = CoroutineStart.UNDISPATCHED) { watch(newRoom) }
                 newRoom.connect(data.getString("url"), data.getString("token"))
                 newRoom.localParticipant.setMicrophoneEnabled(true)
+                if (video) {
+                    newRoom.localParticipant.setCameraEnabled(true)
+                    val camera = newRoom.localParticipant.getTrackPublication(Track.Source.CAMERA)
+                    listener.onLocalVideo(camera?.track as? VideoTrack)
+                }
                 listener.onConnected()
             } catch (e: CancellationException) {
                 throw e
@@ -106,7 +126,11 @@ class LiveKitManager(
     private suspend fun watch(current: Room) {
         current.events.collect { event ->
             when (event) {
-                is RoomEvent.TrackSubscribed -> listener.onRemoteAudioReceived()
+                is RoomEvent.TrackSubscribed -> {
+                    val track = event.track
+                    if (track is VideoTrack) listener.onRemoteVideo(track) else listener.onRemoteAudioReceived()
+                }
+                is RoomEvent.TrackUnsubscribed -> if (event.track is VideoTrack) listener.onRemoteVideo(null)
                 is RoomEvent.ParticipantDisconnected -> listener.onParticipantLeft()
                 is RoomEvent.Disconnected -> listener.onDisconnected()
                 else -> Unit
@@ -122,7 +146,20 @@ class LiveKitManager(
     /** true = loudspeaker, false = ear speaker (or headset). */
     fun setLoudspeaker(on: Boolean) {
         val speaker = audio.availableAudioDevices.firstOrNull { it is AudioDevice.Speakerphone }
-        audio.selectDevice(if (on) speaker else null)
+        val headset = audio.availableAudioDevices.firstOrNull {
+            it is AudioDevice.BluetoothHeadset || it is AudioDevice.WiredHeadset
+        }
+        val ear = headset ?: audio.availableAudioDevices.firstOrNull { it is AudioDevice.Earpiece }
+        audio.selectDevice(if (on) speaker else ear)
+    }
+
+    fun initRenderer(view: TextureViewRenderer) {
+        room?.initVideoRenderer(view)
+    }
+
+    fun switchCamera() {
+        val camera = room?.localParticipant?.getTrackPublication(Track.Source.CAMERA)?.track
+        (camera as? LocalVideoTrack)?.switchCamera()
     }
 
     fun disconnect() {
@@ -145,6 +182,8 @@ class LiveKitManager(
         fun onConnected()
         fun onDisconnected()
         fun onRemoteAudioReceived()
+        fun onLocalVideo(track: VideoTrack?) {}
+        fun onRemoteVideo(track: VideoTrack?) {}
         fun onParticipantLeft()
         fun onError(message: String)
     }

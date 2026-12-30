@@ -52,6 +52,8 @@ import com.google.firebase.database.DatabaseError
 import com.google.firebase.database.FirebaseDatabase
 import com.google.firebase.database.ServerValue
 import com.google.firebase.database.ValueEventListener
+import io.livekit.android.renderer.TextureViewRenderer
+import io.livekit.android.room.track.VideoTrack
 import kotlinx.coroutines.delay
 import java.util.Locale
 
@@ -143,7 +145,7 @@ fun CallBottomSheet(
                 )
                 Text(
                     text = when (callState) {
-                        CallState.INCOMING -> "Incoming call..."
+                        CallState.INCOMING -> if (CallController.isVideo.value) "Incoming video call..." else "Incoming call..."
                         CallState.OUTGOING -> "Calling..."
                         CallState.ONGOING -> String.format(Locale.getDefault(), "%02d:%02d", seconds / 60, seconds % 60)
                         CallState.ENDED -> "Call ended"
@@ -162,6 +164,9 @@ fun CallBottomSheet(
                         if (loud) Color(0xFF007AFF) else Color(0xFF8E8E93)
                     ) { CallController.toggleLoudspeaker() }
                 }
+                if (callState == CallState.ONGOING && CallController.isVideo.value) {
+                    CallButton("Switch camera", Color(0xFF5856D6)) { CallController.switchCamera() }
+                }
                 if (callState == CallState.INCOMING) {
                     CallButton("Decline", Color(0xFFFF3B30), onDecline)
                     CallButton("Answer", Color(0xFF34C759), onAccept)
@@ -169,6 +174,10 @@ fun CallBottomSheet(
                     CallButton("End", Color(0xFFFF3B30), onEnd)
                 }
             }
+        }
+        if (callState == CallState.ONGOING && CallController.isVideo.value) {
+            Spacer(Modifier.height(12.dp))
+            VideoCallView()
         }
     }
 }
@@ -250,6 +259,19 @@ object CallController {
     private const val MIC_REQUEST = 77
     val seconds = mutableLongStateOf(0L)
     val loudspeaker = mutableStateOf(false)
+    val isVideo = mutableStateOf(false)
+    val frontCamera = mutableStateOf(true)
+    val localVideo = mutableStateOf<VideoTrack?>(null)
+    val remoteVideo = mutableStateOf<VideoTrack?>(null)
+
+    fun initRenderer(view: TextureViewRenderer) {
+        liveKit?.initRenderer(view)
+    }
+
+    fun switchCamera() {
+        liveKit?.switchCamera()
+        frontCamera.value = !frontCamera.value
+    }
 
     fun toggleLoudspeaker() {
         loudspeaker.value = !loudspeaker.value
@@ -312,6 +334,7 @@ object CallController {
                 data?.status == "ringing" && data.callerId.isNotEmpty() && data.callerId != uid -> {
                     if (state != CallState.IDLE) return@listen
                     partnerUid = data.callerId
+                    isVideo.value = data.type == "video"
                     activeCallDataGlobal.value = data
                     currentCallPartnerName.value = EncryptionUtils.decrypt(data.callerName)
                     currentCallPartnerImage.value = EncryptionUtils.decrypt(data.callerImage)
@@ -329,7 +352,10 @@ object CallController {
     fun call(context: Context, receiverUid: String, data: CallData) {
         start(context)
         if (currentCallStateGlobal.value != CallState.IDLE) return
-        askMicrophone(context)
+        val video = data.type == "video"
+        // allow mic (and camera), then tap the call button again
+        if (!askPermissions(context, video)) return
+        isVideo.value = video
         partnerUid = receiverUid
         outgoingCallReceiverUid.value = receiverUid
         show(CallState.OUTGOING)
@@ -346,8 +372,8 @@ object CallController {
     }
 
     fun answer(context: Context) {
-        // allow the microphone first, then tap Answer again
-        if (!askMicrophone(context)) return
+        // allow mic (and camera) first, then tap Answer again
+        if (!askPermissions(context, isVideo.value)) return
         val uid = myUid ?: return
         calls().child(uid).child("status").setValue("accepted")
         talk()
@@ -360,12 +386,18 @@ object CallController {
         node?.let { calls().child(it).removeValue() }
     }
 
-    private fun askMicrophone(context: Context): Boolean {
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
-            PackageManager.PERMISSION_GRANTED
-        ) return true
+    private fun askPermissions(context: Context, video: Boolean): Boolean {
+        val needed = if (video) {
+            listOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
+        } else {
+            listOf(Manifest.permission.RECORD_AUDIO)
+        }
+        val missing = needed.filter {
+            ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isEmpty()) return true
         (context as? Activity)?.let {
-            ActivityCompat.requestPermissions(it, arrayOf(Manifest.permission.RECORD_AUDIO), MIC_REQUEST)
+            ActivityCompat.requestPermissions(it, missing.toTypedArray(), MIC_REQUEST)
         }
         return false
     }
@@ -385,17 +417,25 @@ object CallController {
         NotificationHelper.cancelCallNotification(context)
         show(CallState.ONGOING)
         handler.postDelayed(tick, 1000)
-        proximity = ProximitySensorManager(context).also { it.start() }
+        // video: screen stays on and sound starts on the loudspeaker
+        loudspeaker.value = isVideo.value
+        if (!isVideo.value) proximity = ProximitySensorManager(context).also { it.start() }
         liveKit = LiveKitManager(context, object : LiveKitManager.LiveKitCallListener {
             override fun onConnected() {}
             override fun onDisconnected() {}
             override fun onRemoteAudioReceived() {}
+            override fun onLocalVideo(track: VideoTrack?) {
+                localVideo.value = track
+            }
+            override fun onRemoteVideo(track: VideoTrack?) {
+                remoteVideo.value = track
+            }
             override fun onParticipantLeft() {}
             override fun onError(message: String) {
                 Log.e(TAG, "LiveKit error: $message")
                 Toast.makeText(context, "Call failed: $message", Toast.LENGTH_LONG).show()
             }
-        }).also { it.connect(generateRoomName(me, partner), me) }
+        }).also { it.connect(generateRoomName(me, partner), me, video = isVideo.value) }
     }
 
     private fun finish() {
@@ -403,6 +443,10 @@ object CallController {
         handler.removeCallbacks(tick)
         CallRinger.stop()
         loudspeaker.value = false
+        localVideo.value = null
+        remoteVideo.value = null
+        isVideo.value = false
+        frontCamera.value = true
         proximity?.stop()
         proximity = null
         liveKit?.destroy()
@@ -439,7 +483,13 @@ fun ActiveCallCard(solid: Boolean = false) {
 @Composable
 fun CallOverlay() {}
 
-fun startCall(context: android.content.Context, receiverUid: String, receiverName: String, receiverImage: String) {
+fun startCall(
+    context: android.content.Context,
+    receiverUid: String,
+    receiverName: String,
+    receiverImage: String,
+    video: Boolean = false
+) {
     val auth = FirebaseAuth.getInstance()
     val currentUid = auth.currentUser?.uid ?: return
     currentCallPartnerName.value = receiverName
@@ -453,7 +503,8 @@ fun startCall(context: android.content.Context, receiverUid: String, receiverNam
             receiverId = receiverUid,
             callerName = EncryptionUtils.encrypt(auth.currentUser?.displayName ?: "User"),
             callerImage = EncryptionUtils.encrypt(auth.currentUser?.photoUrl?.toString() ?: ""),
-            status = "ringing"
+            status = "ringing",
+            type = if (video) "video" else "audio"
         )
     )
 }
