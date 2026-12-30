@@ -2,10 +2,6 @@ import { decryptMessage, encryptMessage } from "./message-format.js";
 
 const firebaseVersion = "13.5.1";
 const firebaseSdkBase = `https://www.gstatic.com/firebasejs/${firebaseVersion}`;
-const authScreen = document.querySelector("#auth-screen");
-const authMessage = document.querySelector("#auth-message");
-const googleLogin = document.querySelector("#google-login");
-const googleLoginLabel = document.querySelector("#google-login-label");
 const appShell = document.querySelector("#app-shell");
 const list = document.querySelector("#conversation-list");
 const search = document.querySelector("#search");
@@ -24,6 +20,11 @@ const connectionNotice = document.querySelector("#connection-notice");
 const connectionTitle = document.querySelector("#connection-title");
 const connectionCopy = document.querySelector("#connection-copy");
 
+// Filter Pills
+const filterAllBtn = document.querySelector("#filter-all");
+const filterUnreadBtn = document.querySelector("#filter-unread");
+const filterOnlineBtn = document.querySelector("#filter-online");
+
 let authSdk;
 let databaseSdk;
 let auth;
@@ -39,26 +40,152 @@ let previewUnsubscribers = new Map();
 let latestMessages = new Map();
 let authGeneration = 0;
 let sending = false;
+const chatCache = new Map();
+const shownTimes = new Set();
+let activeFilter = "all"; // "all" | "unread" | "online"
+let authInitPromise = null;
+let authInitError = null;
 
-function setAuthStatus(message, isError = false) {
-  authMessage.textContent = message;
-  authMessage.classList.toggle("is-error", isError);
+function isHomePage() {
+  const path = window.location.pathname.toLowerCase();
+  return Boolean(document.querySelector("#app-shell")) ||
+    path.endsWith("/home.html") ||
+    path.endsWith("/home");
+}
+
+function isLoginPage() {
+  return !isHomePage();
+}
+
+const LOGIN_BUTTON_SELECTOR =
+  '#google-login, .google-button, [data-action="google-login"], [name="google login"], [data-framer-name="google login"], .framer-rOoMp, [data-framer-name="Primary"]';
+
+function ensureLoginButtonCursor() {
+  if (!isLoginPage() || document.querySelector("#loomi-login-style")) return;
+  const style = document.createElement("style");
+  style.id = "loomi-login-style";
+  style.textContent = `
+    ${LOGIN_BUTTON_SELECTOR} {
+      cursor: pointer !important;
+    }
+    #loomi-auth-feedback {
+      position: fixed;
+      left: 50%;
+      bottom: 24px;
+      transform: translateX(-50%);
+      z-index: 2147483647;
+      max-width: min(520px, calc(100vw - 32px));
+      padding: 12px 16px;
+      border-radius: 12px;
+      background: #14191f;
+      color: #f3f6f8;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+      font: 500 14px/1.4 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      display: flex;
+      align-items: flex-start;
+      gap: 12px;
+    }
+    #loomi-auth-feedback.is-error {
+      background: #2b1416;
+      border-color: rgba(255, 107, 107, 0.45);
+      color: #ffd7d7;
+    }
+    #loomi-auth-feedback strong {
+      display: block;
+      margin-bottom: 2px;
+      font-weight: 700;
+    }
+    #loomi-auth-feedback button {
+      margin-left: auto;
+      background: transparent;
+      border: 0;
+      color: inherit;
+      font-size: 18px;
+      line-height: 1;
+      cursor: pointer;
+      padding: 0 2px;
+      opacity: 0.75;
+    }
+    #loomi-auth-feedback button:hover {
+      opacity: 1;
+    }
+  `;
+  document.head.append(style);
+}
+
+function showAuthFeedback(title, message, isError = false) {
+  if (connectionNotice && connectionTitle && connectionCopy) {
+    setConnectionStatus(title, message, isError);
+    return;
+  }
+
+  let banner = document.querySelector("#loomi-auth-feedback");
+  if (!banner) {
+    banner = document.createElement("div");
+    banner.id = "loomi-auth-feedback";
+    banner.setAttribute("role", "alert");
+    banner.setAttribute("aria-live", "polite");
+
+    const textWrap = document.createElement("div");
+    const strong = document.createElement("strong");
+    const span = document.createElement("span");
+    textWrap.append(strong, span);
+
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.setAttribute("aria-label", "Dismiss message");
+    closeBtn.textContent = "×";
+    closeBtn.addEventListener("click", () => banner.remove());
+
+    banner.append(textWrap, closeBtn);
+    document.body.append(banner);
+  }
+
+  banner.classList.toggle("is-error", isError);
+  const strong = banner.querySelector("strong");
+  const span = banner.querySelector("span");
+  if (strong) strong.textContent = title;
+  if (span) span.textContent = message;
+}
+
+// Performance Memoization Cache for Decrypted Messages
+const decryptedCache = new Map();
+function getDecryptedMessage(rawPayload) {
+  if (!rawPayload) return "";
+  let cached = decryptedCache.get(rawPayload);
+  if (!cached) {
+    cached = decryptMessage(rawPayload);
+    if (decryptedCache.size > 1000) decryptedCache.clear();
+    decryptedCache.set(rawPayload, cached);
+  }
+  return cached;
 }
 
 function setConnectionStatus(title, message, isError = false) {
-  connectionTitle.textContent = title;
-  connectionCopy.textContent = message;
-  connectionNotice.classList.toggle("is-error", isError);
+  if (connectionTitle && connectionCopy && connectionNotice) {
+    connectionTitle.textContent = title;
+    connectionCopy.textContent = message;
+    connectionNotice.classList.toggle("is-error", isError);
+  }
 }
 
 function readableError(error) {
   switch (error?.code) {
     case "auth/unauthorized-domain":
-      return `Google sign-in is blocked for ${window.location.hostname}. Add this host to Firebase Authentication's Authorized domains.`;
+      return `Google sign-in is blocked for ${window.location.hostname}. Add "${window.location.hostname}" in Firebase Console → Authentication → Settings → Authorized domains.`;
     case "auth/operation-not-allowed":
-      return "Google sign-in is not enabled for this Firebase project.";
+      return "Google sign-in is not enabled in Firebase Authentication → Sign-in method.";
     case "auth/popup-blocked":
-      return "Your browser blocked the Google sign-in window. Allow pop-ups and try again.";
+      return "Your browser blocked the Google sign-in window. Allow pop-ups for this site and try again.";
+    case "auth/popup-closed-by-user":
+      return "Sign-in window was closed before completing login. Click Google Login to try again.";
+    case "auth/cancelled-popup-request":
+      return "Another sign-in popup was opened. Complete that window or try again.";
+    case "auth/network-request-failed":
+      return "Network error while contacting Google/Firebase. Check your internet connection and try again.";
+    case "auth/internal-error":
+      return "Firebase Authentication returned an internal error. Check Authorized domains and Google sign-in settings in Firebase Console.";
     case "database/permission-denied":
       return "Firebase denied access. Check the Realtime Database rules for this signed-in account.";
     default:
@@ -75,7 +202,7 @@ async function loadFirebaseConfig() {
 
   for (const url of configUrls) {
     try {
-      const response = await fetch(url, { cache: "no-store" });
+      const response = await fetch(url);
       if (!response.ok) {
         lastError = new Error(`Firebase client settings returned HTTP ${response.status}.`);
         continue;
@@ -131,13 +258,14 @@ function colorFor(uid) {
 
 function safeImageSource(value) {
   if (typeof value !== "string") return null;
-  if (/^https:\/\//i.test(value)) return value;
+  if (/^https:\/\//i.test(value)) return value.includes("googleusercontent.com") ? value.replace(/=s\d+-c$/, "=s256-c") : value;
   if (/^data:image\/(?:jpeg|png|webp);base64,/i.test(value)) return value;
+  if (/^\/9j\/[A-Za-z0-9+\/=\s]+$/.test(value)) return `data:image/jpeg;base64,${value.replace(/\s/g, "")}`;
   return null;
 }
 
 function createAvatar(name, uid, imageName, className = "") {
-  const avatar = document.createElement("span");
+  const avatar = document.createElement("div");
   avatar.className = `avatar ${colorFor(uid)} ${className}`.trim();
   avatar.setAttribute("aria-hidden", "true");
 
@@ -147,6 +275,7 @@ function createAvatar(name, uid, imageName, className = "") {
     image.alt = "";
     image.referrerPolicy = "no-referrer";
     image.src = imageSource;
+    image.loading = "lazy";
     image.addEventListener("error", () => image.remove(), { once: true });
     avatar.append(image);
   } else {
@@ -172,16 +301,45 @@ function formatRelativeTime(timestamp) {
   return `${Math.floor(hours / 24)}d`;
 }
 
+function lastSeenText(user) {
+  const ago = formatRelativeTime(user.lastSeen);
+  if (!ago) return "offline";
+  return ago === "now" ? "last seen just now" : `last seen ${ago} ago`;
+}
+
+// Unread is tracked on this device: newest incoming message vs. last one opened here.
+function readSeen() {
+  try { return JSON.parse(localStorage.getItem(`loomi-seen-${currentUser?.uid}`)) || {}; } catch { return {}; }
+}
+function chatVisible() {
+  return !window.matchMedia("(max-width: 760px)").matches || appShell.classList.contains("chat-open");
+}
+function markSeen(uid) {
+  if (!chatVisible()) return;
+  const time = Number(latestMessages.get(uid)?.timestamp);
+  if (!time) return;
+  try { localStorage.setItem(`loomi-seen-${currentUser.uid}`, JSON.stringify({ ...readSeen(), [uid]: time })); } catch {}
+}
+function isUnread(user) {
+  const latest = latestMessages.get(user.uid);
+  if (!latest || latest.senderId === currentUser?.uid || (user.uid === activeContact?.uid && chatVisible())) return false;
+  return Number(latest.timestamp) > (readSeen()[user.uid] || 0);
+}
+
 function conversationPreview(user) {
   const latest = latestMessages.get(user.uid);
   if (!latest) return isOnline(user) ? "Online" : "Offline";
-  const text = decryptMessage(latest.message);
-  return text.startsWith("img:") ? "Sent a photo" : text;
+  const text = getDecryptedMessage(latest.message);
+  const isMine = latest.senderId === currentUser?.uid;
+  const prefix = isMine ? "You: " : "";
+  if (text.startsWith("img:")) return `${prefix}📷 Photo`;
+  return `${prefix}${text}`;
 }
 
 function renderProfile(user) {
   const name = user.displayName || user.email || "Loomi user";
   const avatar = document.querySelector("#current-avatar");
+  if (!avatar) return;
   const imageSource = safeImageSource(user.photoURL);
   avatar.replaceChildren();
   if (imageSource) {
@@ -196,71 +354,98 @@ function renderProfile(user) {
   } else {
     avatar.textContent = initials(name);
   }
-  document.querySelector("#current-name").textContent = name;
-  document.querySelector("#current-email").textContent = user.email || "Google account";
+  const nameEl = document.querySelector("#current-name");
+  const emailEl = document.querySelector("#current-email");
+  if (nameEl) nameEl.textContent = name;
+  if (emailEl) emailEl.textContent = user.email || "Google account";
 }
 
 function updateHeaderAvatar(user) {
+  if (!headerAvatar) return;
   const updated = createAvatar(user.name, user.uid, user.imageName, "header-avatar");
   headerAvatar.className = updated.className;
   headerAvatar.replaceChildren(...updated.childNodes);
 }
 
 function renderConversations() {
-  const query = search.value.trim().toLocaleLowerCase();
+  if (!list) return;
+  const query = search ? search.value.trim().toLocaleLowerCase() : "";
   const visibleContacts = contacts
-    .filter((user) => user.name.toLocaleLowerCase().includes(query))
+    .filter((user) => {
+      const nameMatches = user.name.toLocaleLowerCase().includes(query);
+      if (activeFilter === "unread") return nameMatches && isUnread(user);
+      if (activeFilter === "online") return nameMatches && isOnline(user);
+      return nameMatches;
+    })
     .sort((left, right) => {
       const onlineDifference = Number(isOnline(right)) - Number(isOnline(left));
       const leftTime = Number(latestMessages.get(left.uid)?.timestamp) || 0;
       const rightTime = Number(latestMessages.get(right.uid)?.timestamp) || 0;
-      return onlineDifference || rightTime - leftTime;
+      return rightTime - leftTime || onlineDifference;
     });
 
-  document.querySelector("#online-count").textContent = `${contacts.filter(isOnline).length} online`;
-  list.replaceChildren();
+  const onlineEl = document.querySelector("#online-count");
+  if (onlineEl) onlineEl.textContent = `${contacts.filter(isOnline).length} online`;
+
+  const fragment = document.createDocumentFragment();
 
   if (visibleContacts.length === 0) {
     const empty = document.createElement("p");
     empty.className = "conversation-preview";
-    empty.textContent = query ? "No Loomi users match this search." : "No other Loomi accounts found.";
-    empty.style.padding = "14px 12px";
-    list.append(empty);
+    empty.textContent = query ? "No contacts match search." : "No Loomi contacts available.";
+    empty.style.padding = "16px";
+    empty.style.textAlign = "center";
+    fragment.append(empty);
+    list.replaceChildren(fragment);
     return;
   }
 
   for (const user of visibleContacts) {
     const button = document.createElement("button");
-    button.className = `conversation${user.uid === activeContact?.uid ? " selected" : ""}`;
+    button.className = `conversation${user.uid === activeContact?.uid ? " selected" : ""}${isUnread(user) ? " unread" : ""}`;
     button.type = "button";
-    button.setAttribute("aria-label", `Open conversation with ${user.name}`);
+    button.setAttribute("aria-label", `Open chat with ${user.name}`);
     button.setAttribute("aria-current", user.uid === activeContact?.uid ? "true" : "false");
-    button.append(createAvatar(user.name, user.uid, user.imageName));
 
+    const avatarNode = createAvatar(user.name, user.uid, user.imageName);
     if (isOnline(user)) {
       const presenceDot = document.createElement("span");
       presenceDot.className = "presence-dot";
       presenceDot.setAttribute("aria-label", "Online");
-      button.firstElementChild.append(presenceDot);
+      avatarNode.append(presenceDot);
     }
+    button.append(avatarNode);
 
-    const copy = document.createElement("span");
+    const copy = document.createElement("div");
     copy.className = "conversation-copy";
-    const title = document.createElement("span");
+
+    const title = document.createElement("div");
     title.className = "conversation-title";
     const name = document.createElement("strong");
     name.textContent = user.name;
     const time = document.createElement("time");
-    time.textContent = formatRelativeTime(user.lastMessageTime);
+    time.textContent = formatRelativeTime(latestMessages.get(user.uid)?.timestamp || user.lastSeen);
     title.append(name, time);
 
+    const previewRow = document.createElement("div");
+    previewRow.className = "conversation-preview-row";
     const preview = document.createElement("span");
     preview.className = "conversation-preview";
     preview.textContent = conversationPreview(user);
-    copy.append(title, preview);
+    previewRow.append(preview);
+
+    copy.append(title, previewRow);
     button.append(copy);
     button.addEventListener("click", () => openChat(user.uid));
-    list.append(button);
+    fragment.append(button);
+  }
+
+  list.replaceChildren(fragment);
+  const badge = document.querySelector("#rail-unread-badge");
+  if (badge) {
+    const count = contacts.filter(isUnread).length;
+    badge.textContent = count;
+    badge.hidden = !count;
   }
 }
 
@@ -284,7 +469,7 @@ function formatMessageTime(timestamp) {
 function appendMessageImage(container, payload) {
   const base64 = payload.slice(4).replace(/\s/g, "");
   if (!base64 || !/^[A-Za-z0-9+/=]+$/.test(base64)) {
-    container.textContent = "This photo cannot be displayed.";
+    container.textContent = "Photo unavailable.";
     return;
   }
   const image = document.createElement("img");
@@ -294,21 +479,38 @@ function appendMessageImage(container, payload) {
   image.src = `data:image/jpeg;base64,${base64}`;
   image.addEventListener("error", () => {
     image.remove();
-    container.textContent = "This photo cannot be displayed.";
+    container.textContent = "Photo unavailable.";
   }, { once: true });
   container.append(image);
 }
 
+const seenMessageIds = new Set();
+let seenChatKey = "";
+
 function renderMessages() {
-  thread.replaceChildren();
-  emptyState.hidden = true;
+  if (!thread || !messageArea) return;
+  if (emptyState) emptyState.hidden = true;
   thread.hidden = false;
+
+  const currentChatKey = activeContact?.uid || "";
+  const isInitialLoad = currentChatKey !== seenChatKey;
+  if (isInitialLoad) {
+    seenMessageIds.clear();
+    seenChatKey = currentChatKey;
+  }
+
+  const stick = messageArea.scrollHeight - messageArea.scrollTop - messageArea.clientHeight < 120
+    || messages.at(-1)?.pending;
+  const fragment = document.createDocumentFragment();
 
   if (messages.length === 0) {
     const empty = document.createElement("p");
     empty.className = "conversation-preview";
-    empty.textContent = "No messages yet. Send the first one.";
-    thread.append(empty);
+    empty.textContent = "No messages yet. Send a message to start chatting.";
+    empty.style.textAlign = "center";
+    empty.style.margin = "auto";
+    fragment.append(empty);
+    thread.replaceChildren(fragment);
     return;
   }
 
@@ -318,32 +520,53 @@ function renderMessages() {
     if (day !== previousDay) {
       const divider = document.createElement("div");
       divider.className = "day-divider";
-      divider.textContent = day;
-      thread.append(divider);
+      const pill = document.createElement("span");
+      pill.className = "day-divider-pill";
+      pill.textContent = day;
+      divider.append(pill);
+      fragment.append(divider);
       previousDay = day;
     }
 
     const isMine = message.senderId === currentUser?.uid;
     const row = document.createElement("div");
     row.className = `message-row${isMine ? " mine" : ""}`;
+    const timeKey = `${message.timestamp}-${message.senderId}`;
+    row.dataset.time = timeKey;
+    if (shownTimes.has(timeKey)) row.classList.add("show-time");
     if (!isMine && activeContact) {
       row.append(createAvatar(activeContact.name, activeContact.uid, activeContact.imageName, "message-avatar"));
     }
 
     const bubble = document.createElement("div");
     bubble.className = "message-bubble";
-    const body = decryptMessage(message.message || "");
+    const msgId = message.id || `${message.timestamp}-${message.senderId}`;
+    if (!seenMessageIds.has(msgId)) {
+      seenMessageIds.add(msgId);
+      if (!isInitialLoad) bubble.classList.add("msg-new");
+    }
+    const body = getDecryptedMessage(message.message || "");
     if (body.startsWith("img:")) appendMessageImage(bubble, body);
     else bubble.append(document.createTextNode(body));
 
-    const time = document.createElement("time");
-    time.className = "message-time";
-    time.textContent = formatMessageTime(message.timestamp);
-    bubble.append(time);
+    const meta = document.createElement("span");
+    meta.className = "message-meta";
+    meta.textContent = formatMessageTime(message.timestamp);
+
+    if (isMine) {
+      const tick = document.createElement("span");
+      tick.className = `message-tick ${message.pending ? "" : "sent"}`;
+      tick.textContent = message.pending ? "…" : "✓";
+      meta.append(tick);
+    }
+
+    bubble.append(meta);
     row.append(bubble);
-    thread.append(row);
+    fragment.append(row);
   }
-  messageArea.scrollTop = messageArea.scrollHeight;
+
+  thread.replaceChildren(fragment);
+  if (stick) messageArea.scrollTop = messageArea.scrollHeight;
 }
 
 function chatIdFor(firstUid, secondUid) {
@@ -355,30 +578,54 @@ function openChat(uid) {
   if (!contact || !currentUser || !database) return;
 
   activeContact = contact;
-  messages = [];
-  emptyState.hidden = true;
-  thread.hidden = false;
-  chatName.textContent = contact.name;
-  chatPresence.textContent = isOnline(contact) ? "Online now" : "Last seen recently";
+  try { sessionStorage.setItem("loomi-active-chat", contact.uid); } catch {}
+  markSeen(uid);
+  messages = chatCache.get(uid) || [];
+  if (emptyState) emptyState.hidden = true;
+  if (thread) thread.hidden = false;
+  if (chatName) chatName.textContent = contact.name;
+  if (chatPresence) chatPresence.textContent = isOnline(contact) ? "online" : lastSeenText(contact);
   updateHeaderAvatar(contact);
-  messageInput.disabled = false;
-  messageInput.placeholder = `Write a message to ${contact.name}`;
-  photoButton.disabled = false;
-  appShell.classList.add("chat-open");
+  if (messageInput) {
+    messageInput.disabled = false;
+    messageInput.placeholder = `Write a message to ${contact.name}`;
+  }
+  if (photoButton) photoButton.disabled = false;
+  if (sendButton) sendButton.disabled = false;
+  if (appShell) {
+    const wasOpen = appShell.classList.contains("chat-open");
+    appShell.classList.add("chat-open");
+    if (!wasOpen && window.matchMedia("(max-width: 760px)").matches && !history.state?.chatOpen) {
+      history.pushState({ chatOpen: true }, "");
+    }
+  }
   renderConversations();
+  thread.classList.remove("photos-only");
+  document.querySelector("#media-button").setAttribute("aria-pressed", "false");
   renderMessages();
-  messageInput.focus();
+  messageArea.scrollTop = messageArea.scrollHeight;
+  if (messageInput) messageInput.focus();
 
   chatUnsubscribe?.();
   const path = `chats/${chatIdFor(currentUser.uid, contact.uid)}`;
-  chatUnsubscribe = databaseSdk.onValue(
+
+  const chatQuery = databaseSdk.query(
     databaseSdk.ref(database, path),
+    databaseSdk.orderByKey(),
+    databaseSdk.limitToLast(100)
+  );
+
+  chatUnsubscribe = databaseSdk.onValue(
+    chatQuery,
     (snapshot) => {
       const value = snapshot.val() || {};
       messages = Object.values(value)
         .filter((message) => message && typeof message.message === "string")
         .sort((left, right) => (Number(left.timestamp) || 0) - (Number(right.timestamp) || 0));
+      chatCache.set(uid, messages);
       renderMessages();
+      markSeen(uid);
+      renderConversations();
     },
     (error) => {
       console.error("Loomi chat listener failed.", error);
@@ -401,7 +648,10 @@ function normalizeContacts(snapshot, uid) {
     }));
 }
 
+let heartbeat;
+
 function stopLiveSubscriptions() {
+  clearInterval(heartbeat);
   usersUnsubscribe?.();
   chatUnsubscribe?.();
   presenceUnsubscribe?.();
@@ -457,12 +707,20 @@ function subscribeToContacts(uid) {
     databaseSdk.ref(database, "users"),
     (snapshot) => {
       contacts = normalizeContacts(snapshot, uid);
+      try { localStorage.setItem(`loomi-contacts-${uid}`, JSON.stringify(contacts)); } catch {}
       subscribeToChatPreviews(uid);
       if (activeContact) {
         activeContact = contacts.find((user) => user.uid === activeContact.uid) || activeContact;
-        chatName.textContent = activeContact.name;
-        chatPresence.textContent = isOnline(activeContact) ? "Online now" : "Last seen recently";
+        if (chatName) chatName.textContent = activeContact.name;
+        if (chatPresence) chatPresence.textContent = isOnline(activeContact) ? "online" : lastSeenText(activeContact);
         updateHeaderAvatar(activeContact);
+      } else {
+        try {
+          const savedChatUid = sessionStorage.getItem("loomi-active-chat");
+          if (savedChatUid && contacts.some((user) => user.uid === savedChatUid)) {
+            openChat(savedChatUid);
+          }
+        } catch {}
       }
       renderConversations();
     },
@@ -475,6 +733,12 @@ function subscribeToContacts(uid) {
 
 function connectPresence(uid) {
   presenceUnsubscribe?.();
+  clearInterval(heartbeat);
+  heartbeat = setInterval(() => {
+    databaseSdk.update(databaseSdk.ref(database, `users/${uid}`), { status: "Online", lastSeen: databaseSdk.serverTimestamp() }).catch(console.error);
+    renderConversations();
+    if (activeContact && chatPresence) chatPresence.textContent = isOnline(activeContact) ? "online" : lastSeenText(activeContact);
+  }, 25_000);
   const connected = databaseSdk.ref(database, ".info/connected");
   presenceUnsubscribe = databaseSdk.onValue(connected, (snapshot) => {
     if (snapshot.val() !== true || currentUser?.uid !== uid) return;
@@ -503,20 +767,29 @@ async function enterSession(user, generation) {
   contacts = [];
   activeContact = null;
   messages = [];
-  appShell.hidden = false;
-  authScreen.hidden = true;
-  appShell.classList.remove("chat-open");
+
+  if (isLoginPage()) {
+    window.location.replace("home.html");
+    return;
+  }
+
+  if (appShell) appShell.hidden = false;
   renderProfile(user);
+  try { contacts = JSON.parse(localStorage.getItem(`loomi-contacts-${user.uid}`)) || []; } catch { contacts = []; }
   renderConversations();
-  chatName.textContent = "Choose a conversation";
-  chatPresence.textContent = "Live Loomi conversations";
-  emptyState.hidden = false;
-  thread.hidden = true;
-  messageInput.disabled = true;
-  messageInput.placeholder = "Select a conversation to start chatting";
-  sendButton.disabled = true;
-  photoButton.disabled = true;
-  setConnectionStatus("Connecting to Loomi", "Loading your account and contacts…");
+  if (chatName) chatName.textContent = "Select a contact";
+  if (chatPresence) chatPresence.textContent = "";
+  if (emptyState) emptyState.hidden = false;
+  if (thread) thread.hidden = true;
+  if (messageInput) {
+    messageInput.disabled = true;
+    messageInput.placeholder = "Select a contact to start chatting";
+  }
+  if (sendButton) sendButton.disabled = true;
+  if (photoButton) photoButton.disabled = true;
+  setConnectionStatus("Connected to Loomi", "Messages sync across your devices.");
+
+  subscribeToContacts(user.uid);
 
   try {
     const userRef = databaseSdk.ref(database, `users/${user.uid}`);
@@ -536,9 +809,7 @@ async function enterSession(user, generation) {
     await databaseSdk.update(userRef, updates);
     if (generation !== authGeneration) return;
 
-    subscribeToContacts(user.uid);
     connectPresence(user.uid);
-    setConnectionStatus("Connected to Loomi", "Your account data and conversations sync with Android and Desktop.");
   } catch (error) {
     console.error("Loomi account data could not be loaded.", error);
     setConnectionStatus("Loomi data unavailable", readableError(error), true);
@@ -553,17 +824,53 @@ function handleAuthState(user) {
   contacts = [];
   messages = [];
 
+  const onLoginPage = isLoginPage();
+
+  // Remembered so the login page can skip itself instantly
+  try {
+    if (user) localStorage.setItem("loomi-signed-in", "1");
+    else localStorage.removeItem("loomi-signed-in");
+  } catch {}
+
   if (!user) {
-    appShell.hidden = true;
-    authScreen.hidden = false;
-    googleLogin.disabled = false;
-    googleLoginLabel.textContent = "Continue with Google";
-    setAuthStatus("Sign in to load your Loomi account.");
-    renderConversations();
+    if (!onLoginPage) {
+      if (messageInput) {
+        messageInput.disabled = true;
+        messageInput.placeholder = "Please login to send messages";
+      }
+      if (photoButton) photoButton.disabled = true;
+      if (sendButton) sendButton.disabled = true;
+      showLoginOverlay();
+    }
+    return;
+  }
+  hideLoginOverlay();
+
+  // User IS authenticated! If on index.html (login page), redirect to home.html
+  if (onLoginPage) {
+    window.location.replace("home.html");
     return;
   }
 
   void enterSession(user, generation);
+}
+
+function showLoginOverlay() {
+  let el = document.querySelector("#login-overlay");
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "login-overlay";
+    el.className = "login-overlay";
+    el.setAttribute("role", "status");
+    el.innerHTML = '<span>Please login for Loomi message service (preview only).</span><a class="login-overlay-btn" href="index.html">Login</a>';
+    document.body.appendChild(el);
+  }
+  el.hidden = false;
+}
+
+function hideLoginOverlay() {
+  const el = document.querySelector("#login-overlay");
+  if (el) el.hidden = true;
 }
 
 async function sendPayload(payload, clearComposerText = false) {
@@ -583,37 +890,47 @@ async function sendPayload(payload, clearComposerText = false) {
   }
 
   const timestamp = Date.now();
-  const message = {
+  const tempMessage = {
     id: messageRef.key,
     senderId: uid,
     receiverId: recipientUid,
     message: payload,
     timestamp,
-    idempotencyKey: messageRef.key,
+    pending: true,
   };
+
+  messages.push(tempMessage);
+  renderMessages();
+
   sending = true;
-  const composerText = messageInput.value;
-  messageInput.disabled = true;
-  sendButton.disabled = true;
-  photoButton.disabled = true;
+  const composerText = messageInput ? messageInput.value : "";
+  if (clearComposerText && messageInput) messageInput.value = "";
 
   try {
-    await databaseSdk.set(messageRef, message);
-    if (clearComposerText && messageInput.value === composerText) messageInput.value = "";
-    setConnectionStatus("Connected to Loomi", "Message sent to your live conversation.");
+    await databaseSdk.set(messageRef, {
+      id: messageRef.key,
+      senderId: uid,
+      receiverId: recipientUid,
+      message: payload,
+      timestamp,
+      idempotencyKey: messageRef.key,
+    });
+    tempMessage.pending = false;
+    renderMessages();
   } catch (error) {
     console.error("Loomi message could not be sent.", error);
+    messages = messages.filter((m) => m.id !== tempMessage.id);
+    if (clearComposerText && messageInput && !messageInput.value && activeContact?.uid === recipientUid) messageInput.value = composerText;
+    renderMessages();
     setConnectionStatus("Message not sent", readableError(error), true);
   } finally {
     sending = false;
-    messageInput.disabled = !activeContact;
-    sendButton.disabled = !activeContact;
-    photoButton.disabled = !activeContact;
   }
 }
 
 function handleSendText(event) {
   event.preventDefault();
+  if (!messageInput) return;
   const text = messageInput.value.trim();
   if (!text || text.length > 10_000) return;
   const encrypted = encryptMessage(text);
@@ -626,7 +943,7 @@ async function compressPhoto(file) {
   if (typeof createImageBitmap !== "function") throw new Error("This browser cannot resize photos.");
 
   const bitmap = await createImageBitmap(file);
-  const scale = Math.min(1, 2000 / Math.max(bitmap.width, bitmap.height));
+  const scale = Math.min(1, 2560 / Math.max(bitmap.width, bitmap.height));
   const canvas = document.createElement("canvas");
   canvas.width = Math.max(1, Math.round(bitmap.width * scale));
   canvas.height = Math.max(1, Math.round(bitmap.height * scale));
@@ -639,7 +956,7 @@ async function compressPhoto(file) {
     canvas.toBlob((result) => {
       if (result) resolve(result);
       else reject(new Error("This browser could not encode the photo."));
-    }, "image/jpeg", 0.9);
+    }, "image/jpeg", 0.92);
   });
   const dataUrl = await new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -651,6 +968,7 @@ async function compressPhoto(file) {
 }
 
 async function handlePhotoSelection() {
+  if (!photoInput) return;
   const file = photoInput.files?.[0];
   photoInput.value = "";
   if (!file) return;
@@ -664,20 +982,50 @@ async function handlePhotoSelection() {
   }
 }
 
+let signInInProgress = false;
+
 async function signIn() {
-  if (!auth || !authSdk) return;
-  googleLogin.disabled = true;
-  googleLoginLabel.textContent = "Opening Google…";
-  setAuthStatus("Waiting for Google sign-in…");
+  if (signInInProgress) return;
+  const loginBtns = document.querySelectorAll(LOGIN_BUTTON_SELECTOR);
+  const setButtonsBusy = (busy) => {
+    loginBtns.forEach((btn) => {
+      btn.style.opacity = busy ? "0.7" : "1";
+      btn.style.pointerEvents = busy ? "none" : "auto";
+    });
+  };
+
+  if (!auth || !authSdk) {
+    showAuthFeedback("Starting Google sign-in", "Connecting to Firebase Authentication…");
+    if (authInitPromise) await authInitPromise;
+    if (!auth || !authSdk) {
+      showAuthFeedback("Google sign-in unavailable", readableError(authInitError), true);
+      return;
+    }
+  }
+
+  signInInProgress = true;
+  setButtonsBusy(true);
+
   const provider = new authSdk.GoogleAuthProvider();
   provider.setCustomParameters({ prompt: "select_account" });
   try {
-    await authSdk.signInWithPopup(auth, provider);
+    const result = await authSdk.signInWithPopup(auth, provider);
+    if (result?.user && isLoginPage()) {
+      try { localStorage.setItem("loomi-signed-in", "1"); } catch {}
+      window.location.replace("home.html");
+      return;
+    }
   } catch (error) {
     console.error("Loomi Google sign-in failed.", error);
-    googleLogin.disabled = false;
-    googleLoginLabel.textContent = "Continue with Google";
-    setAuthStatus(readableError(error), true);
+    const isCancel = error?.code === "auth/popup-closed-by-user" || error?.code === "auth/cancelled-popup-request";
+    showAuthFeedback(
+      isCancel ? "Sign-in cancelled" : "Google sign-in failed",
+      readableError(error),
+      !isCancel,
+    );
+  } finally {
+    setButtonsBusy(false);
+    signInInProgress = false;
   }
 }
 
@@ -685,7 +1033,7 @@ async function signOut() {
   if (!auth || !currentUser) return;
   const uid = currentUser.uid;
   const button = document.querySelector("#sign-out");
-  button.disabled = true;
+  if (button) button.disabled = true;
   try {
     await databaseSdk.update(databaseSdk.ref(database, `users/${uid}`), {
       status: "Offline",
@@ -697,10 +1045,14 @@ async function signOut() {
   }
   try {
     await authSdk.signOut(auth);
+    try { localStorage.removeItem("loomi-signed-in"); } catch {}
+    chatCache.clear();
+    try { localStorage.removeItem(`loomi-contacts-${uid}`); } catch {}
+    window.location.replace("./");
   } catch (error) {
     console.error("Loomi sign-out failed.", error);
     setConnectionStatus("Sign-out failed", readableError(error), true);
-    button.disabled = false;
+    if (button) button.disabled = false;
   }
 }
 
@@ -717,54 +1069,357 @@ async function initializeLoomi() {
     const firebaseApp = appModule.initializeApp(firebaseConfig);
     auth = authSdk.getAuth(firebaseApp);
     database = databaseSdk.getDatabase(firebaseApp);
-    googleLogin.disabled = false;
-    googleLoginLabel.textContent = "Continue with Google";
-    setAuthStatus("Sign in to load your Loomi account.");
+
+    // Stay signed in until the user taps Sign out
+    try {
+      await authSdk.setPersistence(auth, authSdk.browserLocalPersistence);
+    } catch (pErr) {
+      console.warn("Session persistence note:", pErr);
+    }
+
     authSdk.onAuthStateChanged(auth, handleAuthState, (error) => {
       console.error("Loomi authentication state could not be read.", error);
-      setAuthStatus(readableError(error), true);
     });
   } catch (error) {
+    authInitError = error;
     console.error("Loomi web authentication could not initialize.", error);
-    googleLogin.disabled = true;
-    googleLoginLabel.textContent = "Sign-in unavailable";
-    setAuthStatus(readableError(error), true);
+    showAuthFeedback("Google sign-in unavailable", readableError(error), true);
   }
 }
 
-search.addEventListener("input", renderConversations);
-composer.addEventListener("submit", handleSendText);
-document.querySelector("#back-button").addEventListener("click", () => appShell.classList.remove("chat-open"));
-document.querySelector("#theme-toggle").addEventListener("click", () => {
-  document.body.classList.toggle("dark");
+// Global Event Listeners
+function applyTheme(name) {
+  document.body.dataset.theme = name;
+  document.body.classList.remove("dark");
+  document.body.classList.add("light");
+  document.querySelectorAll(".swatch").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.pick === name)));
   try {
-    localStorage.setItem("loomi-web-theme", document.body.classList.contains("dark") ? "dark" : "light");
-  } catch {
-    // Theme changes still apply for this page when browser storage is unavailable.
-  }
+    localStorage.setItem("loomi-color", name);
+    localStorage.setItem("loomi-web-theme", "light");
+  } catch {}
+}
+document.querySelectorAll(".swatch").forEach((b) => b.addEventListener("click", () => applyTheme(b.dataset.pick)));
+if (document.querySelector(".swatch")) {
+  let saved = "purple", mode = "light";
+  try {
+    saved = localStorage.getItem("loomi-color") || saved;
+    mode = localStorage.getItem("loomi-web-theme") || mode;
+  } catch {}
+  applyTheme(["purple", "blue", "green", "red", "orange", "teal"].includes(saved) ? saved : "purple");
+  if (mode === "dark") try { localStorage.setItem("loomi-web-theme", "dark"); } catch {}
+}
+
+// Tap a photo to see it full size
+const viewer = document.querySelector("#viewer");
+thread?.addEventListener("click", (event) => {
+  if (!event.target.matches(".message-photo")) return;
+  viewer.querySelector("img").src = event.target.src;
+  viewer.showModal();
 });
-document.querySelector("#new-chat").addEventListener("click", () => {
-  search.focus();
-  search.placeholder = "Find a Loomi user";
+viewer?.addEventListener("click", () => viewer.close());
+document.querySelector("#media-button")?.addEventListener("click", (event) => {
+  const on = thread.classList.toggle("photos-only");
+  event.currentTarget.setAttribute("aria-pressed", String(on));
 });
-document.querySelector("#sign-out").addEventListener("click", () => void signOut());
-googleLogin.addEventListener("click", () => void signIn());
-photoButton.addEventListener("click", () => photoInput.click());
-photoInput.addEventListener("change", () => void handlePhotoSelection());
-document.addEventListener("keydown", (event) => {
-  if (event.key === "/" && document.activeElement !== search && document.activeElement !== messageInput) {
-    event.preventDefault();
-    search.focus();
+if (search) search.addEventListener("input", renderConversations);
+if (composer) composer.addEventListener("submit", handleSendText);
+
+const backBtn = document.querySelector("#back-button");
+const callBtn = document.querySelector("#call-button");
+const callOverlay = document.querySelector("#call-overlay");
+const callAvatar = document.querySelector("#call-avatar");
+const callNameEl = document.querySelector("#call-name");
+const callStatusEl = document.querySelector("#call-status");
+const callMuteBtn = document.querySelector("#call-mute");
+const callEndBtn = document.querySelector("#call-end");
+const callAudioContainer = document.querySelector("#call-audio-container");
+const LIVEKIT_TOKEN_ENDPOINT = "https://caxrggxymptrpujvtszr.supabase.co/functions/v1/livekit-token";
+let activeCallRoom = null;
+let activeCallPath = null;
+let callMuted = false;
+
+async function signalCallState(path, payload) {
+  if (!databaseSdk || !database || !path) return;
+  try {
+    await databaseSdk.set(databaseSdk.ref(database, path), payload);
+  } catch (err) {
+    console.warn("Loomi call signaling failed:", err);
   }
-  if (event.key === "Escape" && window.matchMedia("(max-width: 760px)").matches) {
+}
+
+async function endCall(finalStatus = "ended") {
+  if (activeCallPath) {
+    const pathToClose = activeCallPath;
+    activeCallPath = null;
+    void signalCallState(`${pathToClose}/status`, finalStatus);
+  }
+  if (activeCallRoom) {
+    try { await activeCallRoom.disconnect(); } catch {}
+    activeCallRoom = null;
+  }
+  if (callAudioContainer) callAudioContainer.replaceChildren();
+  callMuted = false;
+  if (callMuteBtn) callMuteBtn.setAttribute("aria-pressed", "false");
+  if (callOverlay) callOverlay.hidden = true;
+}
+
+async function startCall() {
+  if (!currentUser || !activeContact || !callOverlay) return;
+  if (callNameEl) callNameEl.textContent = activeContact.name || "Call";
+  if (callAvatar) {
+    callAvatar.textContent = (activeContact.name || "?").trim().charAt(0).toUpperCase();
+  }
+  if (callStatusEl) callStatusEl.textContent = "Calling…";
+  callOverlay.hidden = false;
+
+  try {
+    const idToken = await currentUser.getIdToken();
+    const pair = [currentUser.uid.slice(0, 8), activeContact.uid.slice(0, 8)].sort();
+    const room = `loomi-call-${pair[0]}-${pair[1]}`;
+    activeCallPath = `calls/${room}`;
+
+    void signalCallState(activeCallPath, {
+      room,
+      callerId: currentUser.uid,
+      callerName: currentUser.displayName || "Loomi User",
+      calleeId: activeContact.uid,
+      status: "ringing",
+      timestamp: Date.now(),
+    });
+
+    const res = await fetch(LIVEKIT_TOKEN_ENDPOINT, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({ room }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.url || !data.token) {
+      throw new Error(data.error || "Unable to start call");
+    }
+
+    const { Room, RoomEvent } = await import("https://esm.sh/livekit-client@2.9.2");
+    const lkRoom = new Room({ adaptiveStream: true, dynacast: true });
+    activeCallRoom = lkRoom;
+
+    lkRoom.on(RoomEvent.TrackSubscribed, (track) => {
+      if (track.kind === "audio" && callAudioContainer) {
+        const el = track.attach();
+        callAudioContainer.append(el);
+      }
+    });
+    lkRoom.on(RoomEvent.Disconnected, () => { void endCall("ended"); });
+
+    await lkRoom.connect(data.url, data.token);
+    await lkRoom.localParticipant.setMicrophoneEnabled(true);
+    if (callStatusEl) callStatusEl.textContent = "Connected";
+  } catch (error) {
+    console.error("Loomi call failed:", error);
+    if (callStatusEl) callStatusEl.textContent = error?.message || "Call failed";
+  }
+}
+
+if (callBtn) callBtn.addEventListener("click", () => void startCall());
+if (callEndBtn) callEndBtn.addEventListener("click", () => void endCall("ended"));
+if (callMuteBtn) {
+  callMuteBtn.addEventListener("click", async () => {
+    if (!activeCallRoom) return;
+    callMuted = !callMuted;
+    await activeCallRoom.localParticipant.setMicrophoneEnabled(!callMuted);
+    callMuteBtn.setAttribute("aria-pressed", callMuted ? "true" : "false");
+  });
+}
+function goBackStep() {
+  const viewer = document.querySelector("#viewer");
+  if (viewer?.open) {
+    viewer.close();
+    return;
+  }
+  if (appShell?.classList.contains("chat-open")) {
+    try { sessionStorage.removeItem("loomi-active-chat"); } catch {}
+    if (history.state?.chatOpen) {
+      history.back();
+    } else {
+      appShell.classList.remove("chat-open");
+    }
+  }
+}
+if (backBtn) backBtn.addEventListener("click", goBackStep);
+window.addEventListener("popstate", () => {
+  const viewer = document.querySelector("#viewer");
+  if (viewer?.open) {
+    viewer.close();
+    return;
+  }
+  if (appShell?.classList.contains("chat-open")) {
+    try { sessionStorage.removeItem("loomi-active-chat"); } catch {}
     appShell.classList.remove("chat-open");
   }
 });
 
-try {
-  if (localStorage.getItem("loomi-web-theme") === "dark") document.body.classList.add("dark");
-} catch {
-  // Theme preference is optional in private browsing.
+// Filter Pills Click Handlers
+function setFilter(filterName, activeBtn) {
+  activeFilter = filterName;
+  [filterAllBtn, filterUnreadBtn, filterOnlineBtn].forEach((btn) => {
+    if (btn) {
+      btn.classList.toggle("active", btn === activeBtn);
+      btn.setAttribute("aria-selected", btn === activeBtn ? "true" : "false");
+    }
+  });
+  renderConversations();
 }
 
-initializeLoomi();
+if (filterAllBtn) filterAllBtn.addEventListener("click", () => setFilter("all", filterAllBtn));
+if (filterUnreadBtn) filterUnreadBtn.addEventListener("click", () => setFilter("unread", filterUnreadBtn));
+if (filterOnlineBtn) filterOnlineBtn.addEventListener("click", () => setFilter("online", filterOnlineBtn));
+
+const themeBtn = document.querySelector("#theme-toggle");
+if (themeBtn) {
+  themeBtn.addEventListener("click", () => {
+    const isDark = document.body.classList.toggle("dark");
+    document.body.classList.toggle("light", !isDark);
+    try {
+      localStorage.setItem("loomi-web-theme", isDark ? "dark" : "light");
+    } catch {}
+  });
+}
+
+const newChatBtn = document.querySelector("#new-chat");
+if (newChatBtn) {
+  newChatBtn.addEventListener("click", () => {
+    if (search) {
+      search.focus();
+      search.placeholder = "Search contacts…";
+    }
+  });
+}
+
+const signOutBtn = document.querySelector("#sign-out");
+if (signOutBtn) signOutBtn.addEventListener("click", () => void signOut());
+
+const currentAvatarBtn = document.querySelector("#current-avatar");
+if (currentAvatarBtn) {
+  currentAvatarBtn.style.cursor = "pointer";
+  currentAvatarBtn.addEventListener("click", () => {
+    try { sessionStorage.removeItem("loomi-active-chat"); } catch {}
+    activeContact = null;
+    if (thread) thread.hidden = true;
+    if (appShell) appShell.classList.remove("chat-open");
+    renderConversations();
+  });
+}
+
+const m3ShapesBg = document.querySelector(".m3-shapes-bg");
+if (m3ShapesBg) {
+  const shapes = [...m3ShapesBg.querySelectorAll(".m3-shape")];
+  const radiusCycle = [
+    "42% 58% 70% 30% / 45% 45% 55% 55%",
+    "20% 50% 20% 50%",
+    "50%",
+    "28px",
+    "999px",
+    "50% 50% 16px 50%",
+  ];
+
+  // Tap one shape -> only that shape rotates and morphs once
+  shapes.forEach((shape, idx) => {
+    let step = idx % radiusCycle.length;
+    let timer = null;
+    shape.style.cursor = "pointer";
+    shape.addEventListener("click", (event) => {
+      event.stopPropagation();
+      step = (step + 1) % radiusCycle.length;
+      shape.style.borderRadius = radiusCycle[step];
+      shape.classList.remove("is-morphing");
+      void shape.offsetWidth;
+      shape.classList.add("is-morphing");
+      clearTimeout(timer);
+      timer = setTimeout(() => shape.classList.remove("is-morphing"), 1220);
+    });
+  });
+
+  m3ShapesBg.addEventListener("mousemove", (event) => {
+    const rect = m3ShapesBg.getBoundingClientRect();
+    const nx = (event.clientX - rect.left) / rect.width - 0.5;
+    const ny = (event.clientY - rect.top) / rect.height - 0.5;
+    shapes.forEach((shape, idx) => {
+      const depth = (idx + 1) * 14;
+      shape.style.transform = `translate3d(${(nx * depth).toFixed(1)}px, ${(ny * depth).toFixed(1)}px, 0)`;
+    });
+  });
+
+  m3ShapesBg.addEventListener("mouseleave", () => {
+    shapes.forEach((shape) => {
+      shape.style.transform = "";
+    });
+  });
+}
+
+// Global Event Delegation for Google Login (only active on login page)
+document.addEventListener("click", (event) => {
+  if (!isLoginPage()) return;
+  const target = event.target instanceof Element ? event.target : null;
+  const loginMatch = target?.closest(LOGIN_BUTTON_SELECTOR);
+
+  if (loginMatch) {
+    event.preventDefault();
+    event.stopPropagation();
+    void signIn();
+  }
+}, true);
+
+if (photoButton) photoButton.addEventListener("click", () => photoInput?.click());
+if (photoInput) photoInput.addEventListener("change", () => void handlePhotoSelection());
+
+document.addEventListener("keydown", (event) => {
+  if (event.key === "/" && document.activeElement !== search && document.activeElement !== messageInput) {
+    event.preventDefault();
+    if (search) search.focus();
+  }
+  if (event.key === "Escape" && window.matchMedia("(max-width: 760px)").matches) {
+    goBackStep();
+  }
+});
+
+try {
+  const savedTheme = localStorage.getItem("loomi-web-theme");
+  if (savedTheme === "dark") {
+    document.body.classList.add("dark");
+    document.body.classList.remove("light");
+  } else {
+    document.body.classList.add("light");
+    document.body.classList.remove("dark");
+  }
+} catch {}
+
+ensureLoginButtonCursor();
+authInitPromise = initializeLoomi();
+
+// Hide file names in the address bar
+async function cleanAddress() {
+  const path = window.location.pathname;
+  const rest = window.location.search + window.location.hash;
+  if (path.endsWith("/index.html")) {
+    history.replaceState(null, "", "./" + rest);
+  } else if (path.endsWith("/home.html")) {
+    // Only if the host can also open the short address, so refresh keeps working
+    const short = await fetch("home", { method: "HEAD" }).catch(() => null);
+    if (short?.ok) history.replaceState(null, "", "home" + rest);
+  }
+}
+void cleanAddress();
+
+// A page restored by the Back button must check the login again
+window.addEventListener("pageshow", (event) => {
+  if (event.persisted) window.location.reload();
+});
+
+// Tap a message to show or hide its time
+thread?.addEventListener("click", (event) => {
+  const row = event.target.closest(".message-bubble")?.closest(".message-row");
+  if (!row) return;
+  if (row.classList.toggle("show-time")) shownTimes.add(row.dataset.time);
+  else shownTimes.delete(row.dataset.time);
+});
