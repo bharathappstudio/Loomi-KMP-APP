@@ -1,6 +1,7 @@
 package com.echo.loomi
 
-import android.content.ActivityNotFoundException
+import android.speech.SpeechRecognizer
+import android.speech.RecognitionListener
 import android.content.Intent
 import android.speech.RecognizerIntent
 import android.annotation.SuppressLint
@@ -2414,9 +2415,8 @@ private fun ChatInputBar(
 
                 VoiceInputButton(
                     tint = palette.onBar.copy(alpha = 0.6f),
-                    onSpoken = { spoken ->
-                        onTextChange(if (latestText.isBlank()) spoken else "${latestText.trimEnd()} $spoken")
-                    }
+                    currentText = { latestText },
+                    onText = onTextChange
                 )
 
                 // send button pops in only when there is text
@@ -2448,46 +2448,97 @@ private fun ChatInputBar(
     }
 }
 
-/** Google speech to text. The words are added to the message box, so you can check before sending. */
+/** Voice to text inside the app, no popup. Words appear in the message box while you speak. */
 @Composable
-private fun VoiceInputButton(tint: Color, onSpoken: (String) -> Unit) {
+private fun VoiceInputButton(tint: Color, currentText: () -> String, onText: (String) -> Unit) {
     val context = LocalContext.current
+    var listening by remember { mutableStateOf(false) }
+    var level by remember { mutableStateOf(0f) }
+    var recognizer by remember { mutableStateOf<SpeechRecognizer?>(null) }
 
-    val speech = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
-            ?.firstOrNull()
-            ?.let(onSpoken)
+    fun toast(message: String) = Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+
+    fun release() {
+        recognizer?.destroy()
+        recognizer = null
+        listening = false
+        level = 0f
     }
 
     fun listen() {
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            .putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak now")
-        try {
-            speech.launch(intent)
-        } catch (e: ActivityNotFoundException) {
-            Toast.makeText(context, "Google voice typing is not available", Toast.LENGTH_SHORT).show()
+        if (!SpeechRecognizer.isRecognitionAvailable(context)) {
+            toast("This phone has no speech service")
+            return
         }
+        val before = currentText().trimEnd()
+        fun write(results: Bundle?) {
+            val words = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+            if (!words.isNullOrBlank()) onText(if (before.isEmpty()) words else "$before $words")
+        }
+
+        val speech = SpeechRecognizer.createSpeechRecognizer(context)
+        speech.setRecognitionListener(object : RecognitionListener {
+            override fun onPartialResults(partialResults: Bundle?) = write(partialResults)
+            override fun onResults(results: Bundle?) {
+                write(results)
+                release()
+            }
+            override fun onError(error: Int) {
+                release()
+                toast("Did not hear you, try again")
+            }
+            override fun onRmsChanged(rmsdB: Float) {
+                level = (rmsdB / 10f).coerceIn(0f, 1f)
+            }
+            override fun onReadyForSpeech(params: Bundle?) {}
+            override fun onBeginningOfSpeech() {}
+            override fun onBufferReceived(buffer: ByteArray?) {}
+            override fun onEndOfSpeech() {}
+            override fun onEvent(eventType: Int, params: Bundle?) {}
+        })
+        recognizer = speech
+        listening = true
+        speech.startListening(
+            Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+        )
     }
 
+    // stop when the chat closes
+    DisposableEffect(Unit) { onDispose { recognizer?.destroy() } }
+
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) listen() else Toast.makeText(context, "Allow the microphone", Toast.LENGTH_SHORT).show()
+        if (granted) listen() else toast("Allow the microphone")
     }
 
     IconButton(
         onClick = {
             val granted = context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
                 android.content.pm.PackageManager.PERMISSION_GRANTED
-            if (granted) listen() else permission.launch(android.Manifest.permission.RECORD_AUDIO)
+            when {
+                listening -> recognizer?.stopListening()
+                granted -> listen()
+                else -> permission.launch(android.Manifest.permission.RECORD_AUDIO)
+            }
         },
         modifier = Modifier.size(38.dp)
     ) {
-        Icon(
-            painter = painterResource(R.drawable.ic_google_mic),
-            contentDescription = "Voice typing",
-            tint = tint,
-            modifier = Modifier.size(23.dp)
-        )
+        // red circle while listening; it grows with your voice
+        Box(
+            modifier = Modifier
+                .size(if (listening) (30f + 8f * level).dp else 30.dp)
+                .clip(CircleShape)
+                .background(if (listening) Color(0xFFFF3B30) else Color.Transparent),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_google_mic),
+                contentDescription = if (listening) "Stop listening" else "Voice to text",
+                tint = if (listening) Color.White else tint,
+                modifier = Modifier.size(22.dp)
+            )
+        }
     }
 }
 
