@@ -34,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -169,10 +170,10 @@ fun CallBottomSheet(
                     CallButton("Switch camera", Color(0xFF5856D6)) { CallController.switchCamera() }
                 }
                 if (callState == CallState.INCOMING) {
-                    CallButton("Decline", Color(0xFFFF3B30), onClick = onDecline)
-                    CallButton("Answer", Color(0xFF34C759), onClick = onAccept)
+                    CallButton("Decline", Color(0xFFFF3B30), icon = R.drawable.call, turn = 135f, onClick = onDecline)
+                    CallButton("Answer", Color(0xFF34C759), icon = R.drawable.call, onClick = onAccept)
                 } else {
-                    CallButton("End", Color(0xFFFF3B30), onClick = onEnd)
+                    CallButton("End", Color(0xFFFF3B30), icon = R.drawable.call, turn = 135f, onClick = onEnd)
                 }
             }
         }
@@ -183,9 +184,9 @@ fun CallBottomSheet(
     }
 }
 
-/** Small round button. heart.xml is a temporary icon. */
+/** Small round button. heart.xml is the temporary icon where none is given. */
 @Composable
-private fun CallButton(label: String, color: Color, icon: Int = R.drawable.heart, onClick: () -> Unit) {
+private fun CallButton(label: String, color: Color, icon: Int = R.drawable.heart, turn: Float = 0f, onClick: () -> Unit) {
     Box(
         modifier = Modifier
             .size(40.dp)
@@ -198,7 +199,7 @@ private fun CallButton(label: String, color: Color, icon: Int = R.drawable.heart
             painter = painterResource(icon),
             contentDescription = label,
             tint = Color.White,
-            modifier = Modifier.size(20.dp)
+            modifier = Modifier.size(20.dp).rotate(turn)
         )
     }
 }
