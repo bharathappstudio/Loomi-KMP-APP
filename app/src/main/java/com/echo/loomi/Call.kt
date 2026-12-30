@@ -1,5 +1,16 @@
 package com.echo.loomi
 
+import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.widget.Toast
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
+import com.google.firebase.database.DatabaseReference
 import android.graphics.drawable.BitmapDrawable
 import android.media.MediaPlayer
 import android.media.RingtoneManager
@@ -98,24 +109,15 @@ fun CallBottomSheet(
         (drawable as? BitmapDrawable)?.bitmap?.let { tint = photoColor(it) }
     }
 
-    var seconds by remember { mutableLongStateOf(0L) }
-    if (callState == CallState.ONGOING) {
-        LaunchedEffect(Unit) {
-            while (true) {
-                delay(1000)
-                seconds++
-            }
-        }
-    }
-
+    val seconds = CallController.seconds.longValue
+    val glass = if (Build.VERSION.SDK_INT >= 31) backdropBlur() else Modifier.background(Color(0xFFF2F2F7))
     val clover = cloverShape()
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .statusBarsPadding()
-            .padding(horizontal = 12.dp, vertical = 8.dp)
             .clip(RoundedCornerShape(24.dp))
-            .background(tint.copy(alpha = 0.96f))
+            .then(glass)
+            .background(tint.copy(alpha = 0.3f))
             .padding(14.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -184,187 +186,228 @@ val currentCallStateGlobal = mutableStateOf(CallState.IDLE)
 val activeCallDataGlobal = mutableStateOf<CallData?>(null)
 var isAppInForeground = false
 
-private var globalRingtonePlayer: MediaPlayer? = null
+/** Runs the whole call. The card is drawn by MessageOverlay on the current screen. */
+object CallController {
+    private const val TAG = "CallController"
+    private const val MIC_REQUEST = 77
+    val seconds = mutableLongStateOf(0L)
 
-@Composable
-fun CallOverlay() {
-    val auth = FirebaseAuth.getInstance()
-    val currentUid = auth.currentUser?.uid ?: return
-    val database = FirebaseDatabase.getInstance("https://echo-loomi-app-default-rtdb.firebaseio.com/").reference
-    val context = LocalContext.current
+    private val handler = Handler(Looper.getMainLooper())
+    private var app: Context? = null
+    private var myUid: String? = null
+    private var partnerUid: String? = null
+    private var incoming: Pair<DatabaseReference, ValueEventListener>? = null
+    private var outgoing: Pair<DatabaseReference, ValueEventListener>? = null
+    private var liveKit: LiveKitManager? = null
+    private var ringtone: MediaPlayer? = null
+    private var proximity: ProximitySensorManager? = null
 
-    var showCallSheet by remember { isCallActiveGlobal }
-    var currentCallState by remember { currentCallStateGlobal }
-    var activeCallData by remember { activeCallDataGlobal }
+    private fun calls() =
+        FirebaseDatabase.getInstance("https://echo-loomi-app-default-rtdb.firebaseio.com/").reference.child("calls")
 
-    // Ringtone Management (Singleton-like approach to prevent double playing)
-    DisposableEffect(Unit) {
-        if (globalRingtonePlayer == null) {
-            globalRingtonePlayer = try {
-                MediaPlayer.create(context, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)).apply {
-                    isLooping = true
-                }
-            } catch (e: Exception) {
-                null
-            }
-        }
-        onDispose {
-            // We don't release here because other activities might still need it
+    private val tick = object : Runnable {
+        override fun run() {
+            seconds.longValue++
+            handler.postDelayed(this, 1000)
         }
     }
 
-    LaunchedEffect(currentCallState) {
-        if (currentCallState == CallState.INCOMING) {
-            if (globalRingtonePlayer?.isPlaying == false) {
-                globalRingtonePlayer?.start()
-            }
-            // 90s Ringing Timeout
-            delay(90000)
-            if (currentCallState == CallState.INCOMING) {
-                endCall(currentUid)
-            }
-        } else if (currentCallState == CallState.OUTGOING) {
-            // Outgoing also times out after 90s if not answered
-            delay(90000)
-            if (currentCallState == CallState.OUTGOING) {
-                outgoingCallReceiverUid.value?.let { endCall(it) }
-            }
-        } else {
-            if (globalRingtonePlayer?.isPlaying == true) {
-                globalRingtonePlayer?.pause()
-                globalRingtonePlayer?.seekTo(0)
-            }
+    // nobody answered
+    private val timeout = Runnable { hangUp() }
+
+    /** Called once from MessageOverlay.install. */
+    fun start(context: Context) {
+        if (app != null) return
+        app = context.applicationContext
+        FirebaseAuth.getInstance().addAuthStateListener { auth ->
+            val uid = auth.currentUser?.uid
+            if (uid == myUid) return@addAuthStateListener
+            finish()
+            incoming?.let { it.first.removeEventListener(it.second) }
+            incoming = null
+            myUid = uid
+            if (uid != null) listenIncoming(uid)
         }
     }
 
-    // Listen for incoming calls
-    DisposableEffect(currentUid) {
-        val incomingCallRef = database.child("calls").child(currentUid)
+    private fun listen(ref: DatabaseReference, onCall: (CallData?) -> Unit): Pair<DatabaseReference, ValueEventListener> {
         val listener = object : ValueEventListener {
-            override fun onDataChange(snapshot: DataSnapshot) {
-                val callData = snapshot.getValue(CallData::class.java)
-                if (callData != null) {
-                    activeCallData = callData
-                    when (callData.status) {
-                        "ringing" -> {
-                            currentCallState = CallState.INCOMING
-                            showCallSheet = true
-                            // Launch CallActivity for incoming call full-screen experience
-                            val intent = android.content.Intent(context, CallActivity::class.java).apply {
-                                putExtra("receiverUid", callData.callerId)
-                                putExtra("receiverName", callData.callerName)
-                                putExtra("receiverImage", callData.callerImage)
-                                putExtra("isIncoming", true)
-                                flags = android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP
-                            }
-                            try {
-                                context.startActivity(intent)
-                            } catch (e: Exception) {
-                                Log.e("CallOverlay", "Failed to launch CallActivity: ${e.message}")
-                            }
-                        }
-                        "accepted" -> {
-                            currentCallState = CallState.ONGOING
-                            showCallSheet = true
-                        }
-                        "declined", "ended" -> {
-                            showCallSheet = false
-                            currentCallState = CallState.IDLE
-                            activeCallData = null
-                        }
-                    }
-                } else if (currentCallState == CallState.INCOMING || currentCallState == CallState.ONGOING) {
-                    if (outgoingCallReceiverUid.value == null) {
-                        showCallSheet = false
-                        currentCallState = CallState.IDLE
-                        activeCallData = null
-                    }
-                }
+            override fun onDataChange(snapshot: DataSnapshot) = onCall(snapshot.getValue(CallData::class.java))
+            override fun onCancelled(error: DatabaseError) {
+                Log.e(TAG, "Database error: ${error.message}")
             }
-            override fun onCancelled(error: DatabaseError) {}
         }
-        incomingCallRef.addValueEventListener(listener)
-        onDispose { incomingCallRef.removeEventListener(listener) }
+        ref.addValueEventListener(listener)
+        return ref to listener
     }
 
-    // Listen for outgoing calls
-    val outgoingUid = outgoingCallReceiverUid.value
-    DisposableEffect(outgoingUid) {
-        if (outgoingUid == null) return@DisposableEffect onDispose {}
-        
-        val outgoingCallRef = database.child("calls").child(outgoingUid)
-        val listener = object : ValueEventListener {
-            override fun onDataChange(snapshot: DataSnapshot) {
-                val callData = snapshot.getValue(CallData::class.java)
-                if (callData != null) {
-                    activeCallData = callData
-                    when (callData.status) {
-                        "ringing" -> {
-                            currentCallState = CallState.OUTGOING
-                            showCallSheet = true
-                        }
-                        "accepted" -> {
-                            currentCallState = CallState.ONGOING
-                            showCallSheet = true
-                        }
-                        "declined", "ended" -> {
-                            showCallSheet = false
-                            currentCallState = CallState.IDLE
-                            activeCallData = null
-                            outgoingCallReceiverUid.value = null
-                        }
-                    }
-                } else {
-                    showCallSheet = false
-                    currentCallState = CallState.IDLE
-                    activeCallData = null
-                    outgoingCallReceiverUid.value = null
+    private fun listenIncoming(uid: String) {
+        incoming = listen(calls().child(uid)) { data ->
+            if (outgoingCallReceiverUid.value != null) return@listen // already calling someone
+            val state = currentCallStateGlobal.value
+            when {
+                data?.status == "ringing" && data.callerId.isNotEmpty() && data.callerId != uid -> {
+                    if (state != CallState.IDLE) return@listen
+                    partnerUid = data.callerId
+                    activeCallDataGlobal.value = data
+                    currentCallPartnerName.value = EncryptionUtils.decrypt(data.callerName)
+                    currentCallPartnerImage.value = EncryptionUtils.decrypt(data.callerImage)
+                    show(CallState.INCOMING)
+                    startRinging()
+                    handler.postDelayed(timeout, 40_000)
                 }
+                data?.status == "accepted" -> if (state == CallState.INCOMING) talk()
+                data == null || data.status == "declined" || data.status == "ended" ->
+                    if (state != CallState.IDLE) finish()
             }
-            override fun onCancelled(error: DatabaseError) {}
         }
-        outgoingCallRef.addValueEventListener(listener)
-        onDispose { outgoingCallRef.removeEventListener(listener) }
+    }
+
+    fun call(context: Context, receiverUid: String, data: CallData) {
+        start(context)
+        if (currentCallStateGlobal.value != CallState.IDLE) return
+        askMicrophone(context)
+        partnerUid = receiverUid
+        outgoingCallReceiverUid.value = receiverUid
+        show(CallState.OUTGOING)
+        handler.postDelayed(timeout, 90_000)
+        val ref = calls().child(receiverUid)
+        ref.setValue(data)
+        outgoing = listen(ref) { current ->
+            when (current?.status) {
+                "ringing" -> Unit
+                "accepted" -> if (currentCallStateGlobal.value == CallState.OUTGOING) talk()
+                else -> finish()
+            }
+        }
+    }
+
+    fun answer(context: Context) {
+        // allow the microphone first, then tap Answer again
+        if (!askMicrophone(context)) return
+        val uid = myUid ?: return
+        calls().child(uid).child("status").setValue("accepted")
+        talk()
+    }
+
+    /** Decline and End. */
+    fun hangUp() {
+        val node = outgoingCallReceiverUid.value ?: myUid
+        finish()
+        node?.let { calls().child(it).removeValue() }
+    }
+
+    private fun askMicrophone(context: Context): Boolean {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        ) return true
+        (context as? Activity)?.let {
+            ActivityCompat.requestPermissions(it, arrayOf(Manifest.permission.RECORD_AUDIO), MIC_REQUEST)
+        }
+        return false
+    }
+
+    private fun show(state: CallState) {
+        currentCallStateGlobal.value = state
+        isCallActiveGlobal.value = true
+        seconds.longValue = 0L
+    }
+
+    private fun talk() {
+        val context = app ?: return
+        val me = myUid ?: return
+        val partner = partnerUid ?: return
+        handler.removeCallbacks(timeout)
+        stopRinging()
+        NotificationHelper.cancelCallNotification(context)
+        show(CallState.ONGOING)
+        handler.postDelayed(tick, 1000)
+        proximity = ProximitySensorManager(context).also { it.start() }
+        liveKit = LiveKitManager(context, object : LiveKitManager.LiveKitCallListener {
+            override fun onConnected() {}
+            override fun onDisconnected() {}
+            override fun onRemoteAudioReceived() {}
+            override fun onParticipantLeft() {}
+            override fun onError(message: String) {
+                Log.e(TAG, "LiveKit error: $message")
+                Toast.makeText(context, "Call failed: $message", Toast.LENGTH_LONG).show()
+            }
+        }).also { it.connect(generateRoomName(me, partner), me) }
+    }
+
+    private fun startRinging() {
+        val context = app ?: return
+        ringtone = try {
+            MediaPlayer.create(context, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE))?.apply {
+                isLooping = true
+                start()
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private fun stopRinging() {
+        ringtone?.release()
+        ringtone = null
+    }
+
+    private fun finish() {
+        handler.removeCallbacks(timeout)
+        handler.removeCallbacks(tick)
+        stopRinging()
+        proximity?.stop()
+        proximity = null
+        liveKit?.destroy()
+        liveKit = null
+        outgoing?.let { it.first.removeEventListener(it.second) }
+        outgoing = null
+        outgoingCallReceiverUid.value = null
+        partnerUid = null
+        activeCallDataGlobal.value = null
+        currentCallStateGlobal.value = CallState.IDLE
+        isCallActiveGlobal.value = false
+        app?.let { NotificationHelper.cancelCallNotification(it) }
     }
 }
+
+/** The card for the current call, or nothing. */
+@Composable
+fun ActiveCallCard() {
+    val state = currentCallStateGlobal.value
+    if (state == CallState.IDLE) return
+    val context = LocalContext.current
+    CallBottomSheet(
+        receiverName = currentCallPartnerName.value,
+        receiverImage = currentCallPartnerImage.value,
+        callState = state,
+        onAccept = { CallController.answer(context) },
+        onDecline = { CallController.hangUp() },
+        onEnd = { CallController.hangUp() }
+    )
+}
+
+// kept so old code that calls CallOverlay() still builds
+@Composable
+fun CallOverlay() {}
 
 fun startCall(context: android.content.Context, receiverUid: String, receiverName: String, receiverImage: String) {
     val auth = FirebaseAuth.getInstance()
     val currentUid = auth.currentUser?.uid ?: return
-    val database = FirebaseDatabase.getInstance("https://echo-loomi-app-default-rtdb.firebaseio.com/").reference
-
-    // Update global state for CallOverlay
     currentCallPartnerName.value = receiverName
     currentCallPartnerImage.value = receiverImage
-    outgoingCallReceiverUid.value = receiverUid
 
-    // Encrypt metadata for privacy
-    val encryptedName = EncryptionUtils.encrypt(auth.currentUser?.displayName ?: "User")
-    val encryptedImage = EncryptionUtils.encrypt(auth.currentUser?.photoUrl?.toString() ?: "")
-
-    val callData = CallData(
-        callerId = currentUid,
-        receiverId = receiverUid,
-        callerName = encryptedName,
-        callerImage = encryptedImage,
-        status = "ringing"
+    CallController.call(
+        context,
+        receiverUid,
+        CallData(
+            callerId = currentUid,
+            receiverId = receiverUid,
+            callerName = EncryptionUtils.encrypt(auth.currentUser?.displayName ?: "User"),
+            callerImage = EncryptionUtils.encrypt(auth.currentUser?.photoUrl?.toString() ?: ""),
+            status = "ringing"
+        )
     )
-
-    database.child("calls").child(receiverUid).setValue(callData)
-
-    // Launch CallActivity for outgoing call
-    val intent = android.content.Intent(context, CallActivity::class.java).apply {
-        putExtra("receiverUid", receiverUid)
-        putExtra("receiverName", receiverName)
-        putExtra("receiverImage", receiverImage)
-        putExtra("isIncoming", false)
-        flags = android.content.Intent.FLAG_ACTIVITY_NEW_TASK
-    }
-    try {
-        context.startActivity(intent)
-    } catch (e: Exception) {
-        Log.e("CallOverlay", "Failed to launch CallActivity on startCall: ${e.message}")
-    }
 }
 
 fun endCall(receiverUid: String) {

@@ -87,6 +87,7 @@ object MessageOverlay {
 
     /** Call once in LoomiApplication.onCreate. It puts the card layer on every screen. */
     fun install(app: Application) {
+        CallController.start(app)
         app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
             override fun onActivityResumed(activity: Activity) {
                 attach(activity)
@@ -239,11 +240,12 @@ private val Minimal = FontFamily.Default // the phone's normal font
 
 @Composable
 private fun OverlayCards() {
-    if (MessageOverlay.banners.isEmpty()) return
+    if (MessageOverlay.banners.isEmpty() && currentCallStateGlobal.value == CallState.IDLE) return
     Column(
         modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        ActiveCallCard()
         MessageOverlay.banners.forEach { banner ->
             key(banner.key) { MessageCard(banner) }
         }
@@ -390,7 +392,7 @@ private fun MessageCard(banner: Banner) {
 /** Blurs the screen behind the card. */
 @RequiresApi(31)
 @Composable
-private fun backdropBlur(): Modifier {
+internal fun backdropBlur(): Modifier {
     val host = LocalView.current
     val node = remember {
         RenderNode("cardBlur").apply {
