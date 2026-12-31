@@ -9,3 +9,4 @@ local.properties
 *.jks
 
 node_modules/
+web/id_ed25519
