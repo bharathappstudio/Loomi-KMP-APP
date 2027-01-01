@@ -364,6 +364,7 @@ object CallController {
         handler.postDelayed(timeout, 90_000)
         val ref = calls().child(receiverUid)
         ref.setValue(data)
+        CallerTune.start(context) // caller hears the song
         outgoing = listen(ref) { current ->
             when (current?.status) {
                 "ringing" -> Unit
@@ -416,6 +417,7 @@ object CallController {
         val partner = partnerUid ?: return
         handler.removeCallbacks(timeout)
         CallRinger.stop()
+        CallerTune.stop()
         NotificationHelper.cancelCallNotification(context)
         show(CallState.ONGOING)
         handler.postDelayed(tick, 1000)
@@ -444,6 +446,7 @@ object CallController {
         handler.removeCallbacks(timeout)
         handler.removeCallbacks(tick)
         CallRinger.stop()
+        CallerTune.stop()
         loudspeaker.value = false
         localVideo.value = null
         remoteVideo.value = null
