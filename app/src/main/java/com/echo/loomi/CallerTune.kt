@@ -9,10 +9,10 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
-import org.json.JSONObject
-import java.net.URL
-import java.net.URLEncoder
-import kotlin.concurrent.thread
+import android.widget.Toast
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 /** What the CALLER hears while the other phone is ringing. */
 object CallerTune {
@@ -20,6 +20,7 @@ object CallerTune {
     private const val SONG = "Right Now (Na Na Na) Akon"
 
     private val handler = Handler(Looper.getMainLooper())
+    private val scope = CoroutineScope(Dispatchers.Main)
     private var player: MediaPlayer? = null
     private var tone: ToneGenerator? = null
     private var session = 0 // changes on stop, so a late download never plays
@@ -29,6 +30,13 @@ object CallerTune {
         handler.post {
             release()
             val mine = ++session
+            Log.d(TAG, "Start")
+
+            // Media volume at zero means no sound at all: tell the user
+            val audio = app.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            if (audio.getStreamVolume(AudioManager.STREAM_MUSIC) == 0) {
+                Toast.makeText(app, "Turn up media volume to hear the caller tune", Toast.LENGTH_LONG).show()
+            }
 
             // 1. Full song from res/raw/callertune.mp3, if you added one
             val raw = app.resources.getIdentifier("callertune", "raw", app.packageName)
@@ -39,11 +47,11 @@ object CallerTune {
 
             // 2. Otherwise the same iTunes search as Story (30 second preview)
             beep() // normal ringing while the song loads
-            thread {
-                val url = findPreview()
-                handler.post {
-                    if (mine == session && url != null) play(app, Uri.parse(url), mine)
-                }
+            scope.launch {
+                val songs = searchMusic(SONG).filter { it.previewUrl.isNotBlank() } // Story's search
+                val song = songs.firstOrNull { it.artistName.contains("Akon") } ?: songs.firstOrNull()
+                Log.d(TAG, "Found ${songs.size} songs, using ${song?.trackName}")
+                if (mine == session && song != null) play(app, Uri.parse(song.previewUrl), mine)
             }
         }
     }
@@ -71,6 +79,7 @@ object CallerTune {
                         tone?.release()
                         tone = null
                         it.start()
+                        Log.d(TAG, "Song playing")
                     }
                 }
                 setOnErrorListener { _, what, _ ->
@@ -95,23 +104,6 @@ object CallerTune {
         } catch (e: RuntimeException) {
             null
         }
-    }
-
-    private fun findPreview(): String? = try {
-        val query = URLEncoder.encode(SONG, "UTF-8")
-        val text = URL("https://itunes.apple.com/search?term=$query&media=music&limit=10").readText()
-        val results = JSONObject(text).getJSONArray("results")
-        (0 until results.length())
-            .map { results.getJSONObject(it) }
-            .firstOrNull {
-                it.optString("trackName").startsWith("Right Now") &&
-                    it.optString("artistName").contains("Akon")
-            }
-            ?.optString("previewUrl")
-            ?.takeIf { it.isNotBlank() }
-    } catch (e: Exception) {
-        Log.e(TAG, "Song search failed", e)
-        null
     }
 
     private fun release() {

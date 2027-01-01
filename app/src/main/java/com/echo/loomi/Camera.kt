@@ -755,7 +755,7 @@ fun CameraView(isActive: Boolean, onBack: () -> Unit, onImageCaptured: (Uri) -> 
     }
 }
 
-private suspend fun searchMusic(query: String): List<MusicTrack> = withContext(Dispatchers.IO) {
+internal suspend fun searchMusic(query: String): List<MusicTrack> = withContext(Dispatchers.IO) {
     val results = mutableListOf<MusicTrack>()
     try {
         val encodedQuery = java.net.URLEncoder.encode(query, "UTF-8")
