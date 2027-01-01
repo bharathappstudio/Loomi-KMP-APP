@@ -239,7 +239,7 @@ object CallRinger {
                     prepare()
                     start()
                 }
-                handler.postDelayed(timeout, 40_000)
+                handler.postDelayed(timeout, 60_000) // 60s auto stop
             } catch (e: Exception) {
                 Log.e("CallRinger", "Cannot ring: ${e.message}")
                 player = null
@@ -260,8 +260,10 @@ object CallRinger {
 object CallController {
     private const val TAG = "CallController"
     private const val MIC_REQUEST = 77
+    private const val RING_TIMEOUT_MS = 60_000L   // 60 seconds auto cut
+
     val seconds = mutableLongStateOf(0L)
-    val loudspeaker = mutableStateOf(false)
+    val loudspeaker = mutableStateOf(false)       // always start false = earpiece
     val isVideo = mutableStateOf(false)
     val frontCamera = mutableStateOf(true)
     val localVideo = mutableStateOf<VideoTrack?>(null)
@@ -279,7 +281,7 @@ object CallController {
     fun toggleLoudspeaker() {
         loudspeaker.value = !loudspeaker.value
         if (currentCallStateGlobal.value == CallState.OUTGOING) {
-            CallerTune.setLoudspeaker(loudspeaker.value) // while ringing
+            CallerTune.setLoudspeaker(loudspeaker.value) // only when user taps
         } else {
             liveKit?.setLoudspeaker(loudspeaker.value)
         }
@@ -304,7 +306,7 @@ object CallController {
         }
     }
 
-    // nobody answered
+    // nobody answered → auto hang up after 60s
     private val timeout = Runnable { hangUp() }
 
     /** Called once from MessageOverlay.install. */
@@ -347,7 +349,7 @@ object CallController {
                     currentCallPartnerImage.value = EncryptionUtils.decrypt(data.callerImage)
                     show(CallState.INCOMING)
                     app?.let { CallRinger.start(it) }
-                    handler.postDelayed(timeout, 40_000)
+                    handler.postDelayed(timeout, RING_TIMEOUT_MS) // 60s
                 }
                 data?.status == "accepted" -> if (state == CallState.INCOMING) talk()
                 data == null || data.status == "declined" || data.status == "ended" ->
@@ -365,11 +367,12 @@ object CallController {
         isVideo.value = video
         partnerUid = receiverUid
         outgoingCallReceiverUid.value = receiverUid
+        loudspeaker.value = false          // always start on earpiece
         show(CallState.OUTGOING)
-        handler.postDelayed(timeout, 90_000)
+        handler.postDelayed(timeout, RING_TIMEOUT_MS) // 60s
         val ref = calls().child(receiverUid)
         ref.setValue(data)
-        CallerTune.start(context) // caller hears the song
+        CallerTune.start(context) // starts on ear speaker only
         outgoing = listen(ref) { current ->
             when (current?.status) {
                 "ringing" -> Unit
