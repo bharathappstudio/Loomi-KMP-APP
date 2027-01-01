@@ -158,12 +158,13 @@ fun CallBottomSheet(
             }
             Spacer(Modifier.width(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (callState == CallState.ONGOING) {
+                if (callState == CallState.OUTGOING || callState == CallState.ONGOING) {
                     val loud = CallController.loudspeaker.value
+                    // grey ear icon = ear speaker, blue speaker icon = loudspeaker
                     CallButton(
                         if (loud) "Use ear speaker" else "Use loudspeaker",
                         if (loud) Color(0xFF007AFF) else Color(0xFF8E8E93),
-                        icon = R.drawable.volume
+                        icon = if (loud) R.drawable.ic_loud_speaker else R.drawable.ic_ear_speaker
                     ) { CallController.toggleLoudspeaker() }
                 }
                 if (callState == CallState.ONGOING && CallController.isVideo.value) {
@@ -277,7 +278,11 @@ object CallController {
 
     fun toggleLoudspeaker() {
         loudspeaker.value = !loudspeaker.value
-        liveKit?.setLoudspeaker(loudspeaker.value)
+        if (currentCallStateGlobal.value == CallState.OUTGOING) {
+            CallerTune.setLoudspeaker(loudspeaker.value) // while ringing
+        } else {
+            liveKit?.setLoudspeaker(loudspeaker.value)
+        }
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -421,11 +426,12 @@ object CallController {
         NotificationHelper.cancelCallNotification(context)
         show(CallState.ONGOING)
         handler.postDelayed(tick, 1000)
-        // video: screen stays on and sound starts on the loudspeaker
-        loudspeaker.value = isVideo.value
+        // ear speaker by default; keeps the choice made while ringing
         if (!isVideo.value) proximity = ProximitySensorManager(context).also { it.start() }
         liveKit = LiveKitManager(context, object : LiveKitManager.LiveKitCallListener {
-            override fun onConnected() {}
+            override fun onConnected() {
+                handler.post { liveKit?.setLoudspeaker(loudspeaker.value) }
+            }
             override fun onDisconnected() {}
             override fun onRemoteAudioReceived() {}
             override fun onLocalVideo(track: VideoTrack?) {
@@ -439,7 +445,10 @@ object CallController {
                 Log.e(TAG, "LiveKit error: $message")
                 Toast.makeText(context, "Call failed: $message", Toast.LENGTH_LONG).show()
             }
-        }).also { it.connect(generateRoomName(me, partner), me, video = isVideo.value) }
+        }).also {
+            it.connect(generateRoomName(me, partner), me, video = isVideo.value)
+            it.setLoudspeaker(loudspeaker.value)
+        }
     }
 
     private fun finish() {
