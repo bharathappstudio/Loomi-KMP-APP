@@ -299,6 +299,13 @@ object CallController {
     private fun calls() =
         FirebaseDatabase.getInstance("https://echo-loomi-app-default-rtdb.firebaseio.com/").reference.child("calls")
 
+    /** Start proximity sensor for the whole call (ringing + ongoing). Only for audio. */
+    private fun startProximity(context: Context) {
+        if (isVideo.value) return
+        if (proximity != null) return
+        proximity = ProximitySensorManager(context).also { it.start() }
+    }
+
     private val tick = object : Runnable {
         override fun run() {
             seconds.longValue++
@@ -348,7 +355,10 @@ object CallController {
                     currentCallPartnerName.value = EncryptionUtils.decrypt(data.callerName)
                     currentCallPartnerImage.value = EncryptionUtils.decrypt(data.callerImage)
                     show(CallState.INCOMING)
-                    app?.let { CallRinger.start(it) }
+                    app?.let { 
+                        CallRinger.start(it)
+                        startProximity(it)   // proximity for full call (incoming ringing too)
+                    }
                     handler.postDelayed(timeout, RING_TIMEOUT_MS) // 60s
                 }
                 data?.status == "accepted" -> if (state == CallState.INCOMING) talk()
@@ -369,6 +379,7 @@ object CallController {
         outgoingCallReceiverUid.value = receiverUid
         loudspeaker.value = false          // always start on earpiece
         show(CallState.OUTGOING)
+        startProximity(context)            // proximity for full call (outgoing ringing too)
         handler.postDelayed(timeout, RING_TIMEOUT_MS) // 60s
         val ref = calls().child(receiverUid)
         ref.setValue(data)
@@ -429,8 +440,8 @@ object CallController {
         NotificationHelper.cancelCallNotification(context)
         show(CallState.ONGOING)
         handler.postDelayed(tick, 1000)
-        // ear speaker by default; keeps the choice made while ringing
-        if (!isVideo.value) proximity = ProximitySensorManager(context).also { it.start() }
+        // proximity already started during ringing; keep it for whole call
+        startProximity(context)
         liveKit = LiveKitManager(context, object : LiveKitManager.LiveKitCallListener {
             override fun onConnected() {
                 handler.post { liveKit?.setLoudspeaker(loudspeaker.value) }
