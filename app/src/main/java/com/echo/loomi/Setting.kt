@@ -400,23 +400,57 @@ fun SettingUI(driveBackup: DriveBackupManager, onLogout: () -> Unit) {
 @Composable
 fun DriveStorageCard(driveBackup: DriveBackupManager) {
     val isDark = isSystemInDarkTheme()
-    var usage by remember { mutableStateOf<DriveStorageUsage?>(null) }
+    // last known value (per account), so the bar shows as soon as the screen opens
+    val context = LocalContext.current
+    val cache = remember {
+        val uid = FirebaseAuth.getInstance().currentUser?.uid.orEmpty()
+        context.getSharedPreferences("drive_usage_$uid", Context.MODE_PRIVATE)
+    }
+    var usage by remember {
+        mutableStateOf(
+            if (cache.contains("total")) {
+                DriveStorageUsage(
+                    totalBytes = cache.getLong("total", 0L),
+                    usedBytes = cache.getLong("used", 0L),
+                    appUsedBytes = cache.getLong("app", 0L)
+                )
+            } else null
+        )
+    }
+    var failed by remember { mutableStateOf(false) }
+    var retry by remember { mutableStateOf(0) }
 
-    // refresh every 10 seconds while this screen is visible
+    // live: refresh every 10 seconds, or every 3 seconds after a failure
     val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
-    LaunchedEffect(lifecycleOwner) {
-        driveBackup.fetchStorageUsage {
-            if (it != null) {
-                usage = it
-                // Upload storage values once each time Settings is opened
-                SupabaseProfileSync.syncCurrentUser(it)
-            }
-        }
+    LaunchedEffect(lifecycleOwner, retry) {
+        var askConsent = true // only the first try may open the Drive permission screen
+        var synced = false
+        var loading = false
         while (true) {
-            delay(10_000)
             val visible = lifecycleOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
-            // only after one success, so the Drive permission screen is not opened again and again
-            if (visible && usage != null) driveBackup.fetchStorageUsage { if (it != null) usage = it }
+            if ((askConsent || visible) && !loading) {
+                loading = true
+                driveBackup.fetchStorageUsage(askConsent) { result ->
+                    loading = false
+                    failed = result == null
+                    if (result != null) {
+                        val app = if (result.appUsedBytes >= 0) result.appUsedBytes else usage?.appUsedBytes ?: 0L
+                        val fresh = result.copy(appUsedBytes = app)
+                        usage = fresh
+                        cache.edit()
+                            .putLong("total", fresh.totalBytes)
+                            .putLong("used", fresh.usedBytes)
+                            .putLong("app", fresh.appUsedBytes)
+                            .apply()
+                        if (!synced) {
+                            synced = true
+                            SupabaseProfileSync.syncCurrentUser(fresh)
+                        }
+                    }
+                }
+                askConsent = false
+            }
+            delay(if (failed) 3_000 else 10_000)
         }
     }
 
@@ -472,7 +506,12 @@ fun DriveStorageCard(driveBackup: DriveBackupManager) {
 
         Spacer(Modifier.height(10.dp))
 
-        BoxWithConstraints(
+        // first time only: a moving bar while loading
+        if (usage == null && !failed) {
+            LinearProgressIndicator(
+                modifier = Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(50))
+            )
+        } else BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(10.dp)
@@ -495,6 +534,15 @@ fun DriveStorageCard(driveBackup: DriveBackupManager) {
                         .background(messageColor)
                 )
             }
+        }
+
+        if (failed) {
+            Text(
+                "Could not update storage. Tap to try again.",
+                modifier = Modifier.clickable { failed = false; retry++ }.padding(top = 8.dp),
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.error
+            )
         }
 
         Spacer(Modifier.height(12.dp))

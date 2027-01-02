@@ -69,6 +69,10 @@ class DriveBackupManager(private val activity: ComponentActivity) {
         /** One queue for all screens, so two writes never overwrite each other. */
         private val io = Executors.newSingleThreadExecutor()
 
+        /** Own queue for the storage bar, so it never waits behind message backups. */
+        private val usageIo = Executors.newSingleThreadExecutor()
+        private const val TIMEOUT_MS = 15_000
+
         /** Google's standard free-tier quota, used only if Drive's own "limit" field is ever missing. */
         const val DEFAULT_TOTAL_BYTES = 15L * 1024 * 1024 * 1024
     }
@@ -98,7 +102,7 @@ class DriveBackupManager(private val activity: ComponentActivity) {
      * Silent and instant if the user already granted it in a past session;
      * shows a one-time Google consent screen the first time.
      */
-    fun ensureAccess(onResult: (Boolean) -> Unit) {
+    fun ensureAccess(askConsent: Boolean = true, onResult: (Boolean) -> Unit) {
         if (cachedToken != null && System.currentTimeMillis() < tokenExpiresAtMs) {
             onResult(true)
             return
@@ -107,6 +111,11 @@ class DriveBackupManager(private val activity: ComponentActivity) {
         Identity.getAuthorizationClient(activity).authorize(request)
             .addOnSuccessListener { authResult ->
                 if (authResult.hasResolution()) {
+                    // quiet retries must not open the consent screen again
+                    if (!askConsent) {
+                        onResult(false)
+                        return@addOnSuccessListener
+                    }
                     pendingConsentCallbacks.add(onResult)
                     // the consent screen is already opening: just wait for it
                     if (pendingConsentCallbacks.size > 1) return@addOnSuccessListener
@@ -296,13 +305,13 @@ class DriveBackupManager(private val activity: ComponentActivity) {
      * Drive backup (the appDataFolder files) is part of that usage. Always
      * delivered on the MAIN thread; null if Drive isn't reachable right now.
      */
-    fun fetchStorageUsage(callback: (DriveStorageUsage?) -> Unit) {
-        ensureAccess { granted ->
+    fun fetchStorageUsage(askConsent: Boolean = true, callback: (DriveStorageUsage?) -> Unit) {
+        ensureAccess(askConsent) { granted ->
             if (!granted) {
                 mainHandler.post { callback(null) }
                 return@ensureAccess
             }
-            io.execute {
+            usageIo.execute {
                 val token = cachedToken
                 var result: DriveStorageUsage? = null
                 if (token != null) {
@@ -313,7 +322,8 @@ class DriveBackupManager(private val activity: ComponentActivity) {
                             result = DriveStorageUsage(
                                 totalBytes = limit ?: DEFAULT_TOTAL_BYTES,
                                 usedBytes = usage,
-                                appUsedBytes = fetchAppDataUsageBytes(token)
+                                // -1 = not known this time; the total still shows
+                                appUsedBytes = runCatching { fetchAppDataUsageBytes(token) }.getOrDefault(-1L)
                             )
                         }
                     } catch (e: Exception) {
@@ -330,9 +340,16 @@ class DriveBackupManager(private val activity: ComponentActivity) {
         val url = URL("https://www.googleapis.com/drive/v3/about?fields=storageQuota")
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
+            connectTimeout = TIMEOUT_MS
+            readTimeout = TIMEOUT_MS
             setRequestProperty("Authorization", "Bearer $token")
         }
         return try {
+            // old token: forget it, so the next try gets a new one
+            if (conn.responseCode == 401) {
+                cachedToken = null
+                tokenExpiresAtMs = 0L
+            }
             if (conn.responseCode != 200) return null
             val body = conn.inputStream.bufferedReader().use { it.readText() }
             val quota = JSONObject(body).optJSONObject("storageQuota") ?: return null
@@ -359,6 +376,8 @@ class DriveBackupManager(private val activity: ComponentActivity) {
             )
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
+                connectTimeout = TIMEOUT_MS
+                readTimeout = TIMEOUT_MS
                 setRequestProperty("Authorization", "Bearer $token")
             }
             try {
