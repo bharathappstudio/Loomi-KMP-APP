@@ -742,14 +742,6 @@ private fun CrateSleeve(
         )
     }
     val spinDeg = remember { Animatable(0f) }
-    LaunchedEffect(vinylOut) {
-        if (vinylOut) {
-            while (true) {
-                spinDeg.snapTo(spinDeg.value % 360f)
-                spinDeg.animateTo(spinDeg.value + 360f, tween((spin * 1000f).toInt(), easing = LinearEasing))
-            }
-        }
-    }
 
     // ---- content ----
     val bitmap = rememberStoryBitmap(story)
@@ -957,7 +949,7 @@ private fun mainColor(image: ImageBitmap): Color {
     return Color(ColorUtils.HSLToColor(hsl))
 }
 
-/** The record: the song image as a full circle that spins. */
+/** The record: the song image as a full circle (it stays still). */
 @Composable
 private fun CrateVinyl(
     diameter: Dp,
@@ -970,9 +962,9 @@ private fun CrateVinyl(
     Box(
         modifier = modifier
             .size(diameter)
-            .graphicsLayer { rotationZ = spinDeg.value }
             .clip(CircleShape)
             .background(labelColor)
+            .border(1.dp, Color.White, CircleShape)
     ) {
         // story photo first, the song image covers it when loaded
         if (coverBitmap != null) {
@@ -1037,7 +1029,7 @@ private fun CrateThumb(
 ) {
     val bitmap = rememberStoryBitmap(story)
     val scale by animateFloatAsState(if (active) 1.12f else 1f, label = "thumb_scale")
-    val shape = CircleShape
+    val shape = RoundedCornerShape(11.dp)
 
     Box(
         modifier = Modifier
@@ -1049,7 +1041,7 @@ private fun CrateThumb(
             }
             .clip(shape)
             .background(Color(0xFFE9E3D3))
-            .then(if (active) Modifier.border(2.dp, accent, shape) else Modifier)
+            .border(1.dp, Color.White, shape)
             .clickable(onClick = onClick)
     ) {
         if (bitmap != null) {
