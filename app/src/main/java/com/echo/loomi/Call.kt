@@ -71,7 +71,8 @@ data class CallData(
     val timestamp: Long = System.currentTimeMillis(),
     val sdp: String? = null,
     val type: String? = null, // offer, answer
-    val iceCandidates: Map<String, Map<String, Any>>? = null
+    val iceCandidates: Map<String, Map<String, Any>>? = null,
+    val heldBy: String? = null // uid of the person who put the call on hold
 )
 
 /** Call UI as a small card at the top, same style as the message card. */
@@ -136,19 +137,33 @@ fun CallBottomSheet(
             )
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(
-                    text = receiverName,
-                    color = Color.Black,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = receiverName,
+                        modifier = Modifier.weight(1f, fill = false),
+                        color = Color.Black,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Icon(
+                        painter = painterResource(R.drawable.hd),
+                        contentDescription = "HD",
+                        tint = Color.Black.copy(alpha = 0.6f),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
                 Text(
                     text = when (callState) {
                         CallState.INCOMING -> if (CallController.isVideo.value) "Incoming video call..." else "Incoming call..."
                         CallState.OUTGOING -> "Calling..."
-                        CallState.ONGOING -> String.format(Locale.getDefault(), "%02d:%02d", seconds / 60, seconds % 60)
+                        CallState.ONGOING -> when {
+                            CallController.onHold.value -> "On hold"
+                            CallController.remoteHold.value -> "$receiverName put you on hold"
+                            else -> String.format(Locale.getDefault(), "%02d:%02d", seconds / 60, seconds % 60)
+                        }
                         CallState.ENDED -> "Call ended"
                         CallState.IDLE -> ""
                     },
@@ -156,31 +171,57 @@ fun CallBottomSheet(
                     fontSize = 14.sp
                 )
             }
-            Spacer(Modifier.width(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (callState == CallState.OUTGOING || callState == CallState.ONGOING) {
-                    val loud = CallController.loudspeaker.value
-                    // grey ear icon = ear speaker, blue speaker icon = loudspeaker
-                    CallButton(
-                        if (loud) "Use ear speaker" else "Use loudspeaker",
-                        if (loud) Color(0xFF007AFF) else Color(0xFF8E8E93),
-                        icon = if (loud) R.drawable.ic_loud_speaker else R.drawable.ic_ear_speaker
-                    ) { CallController.toggleLoudspeaker() }
-                }
-                if (callState == CallState.ONGOING && CallController.isVideo.value) {
-                    CallButton("Switch camera", Color(0xFF5856D6)) { CallController.switchCamera() }
-                }
-                if (callState == CallState.INCOMING) {
-                    CallButton("Decline", Color(0xFFFF3B30), icon = R.drawable.call, turn = 135f, onClick = onDecline)
-                    CallButton("Answer", Color(0xFF34C759), icon = R.drawable.call, onClick = onAccept)
-                } else {
-                    CallButton("End", Color(0xFFFF3B30), icon = R.drawable.call, turn = 135f, onClick = onEnd)
-                }
+            if (callState != CallState.ONGOING) {
+                Spacer(Modifier.width(8.dp))
+                CallButtons(callState, onAccept, onDecline, onEnd)
             }
         }
-        if (callState == CallState.ONGOING && CallController.isVideo.value) {
+        if (callState == CallState.ONGOING) {
+            Spacer(Modifier.height(12.dp))
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                CallButtons(callState, onAccept, onDecline, onEnd)
+            }
+        }
+        if (callState == CallState.ONGOING && CallController.isVideo.value && !CallController.onHold.value) {
             Spacer(Modifier.height(12.dp))
             VideoCallView()
+        }
+    }
+}
+
+@Composable
+private fun CallButtons(
+    callState: CallState,
+    onAccept: () -> Unit,
+    onDecline: () -> Unit,
+    onEnd: () -> Unit
+) {
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (callState == CallState.OUTGOING || callState == CallState.ONGOING) {
+            // one volume icon: grey = ear speaker, green = loudspeaker
+            val loud = CallController.loudspeaker.value
+            CallButton(
+                if (loud) "Use ear speaker" else "Use loudspeaker",
+                if (loud) Color(0xFF34C759) else Color(0xFF8E8E93),
+                icon = R.drawable.volume
+            ) { CallController.toggleLoudspeaker() }
+        }
+        if (callState == CallState.ONGOING) {
+            val held = CallController.onHold.value
+            CallButton(
+                if (held) "Resume call" else "Hold call",
+                if (held) Color(0xFFFF9500) else Color(0xFF8E8E93),
+                icon = R.drawable.hold
+            ) { CallController.toggleHold() }
+        }
+        if (callState == CallState.ONGOING && CallController.isVideo.value && !CallController.onHold.value) {
+            CallButton("Switch camera", Color(0xFF5856D6)) { CallController.switchCamera() }
+        }
+        if (callState == CallState.INCOMING) {
+            CallButton("Decline", Color(0xFFFF3B30), icon = R.drawable.call, turn = 135f, onClick = onDecline)
+            CallButton("Answer", Color(0xFF34C759), icon = R.drawable.call, onClick = onAccept)
+        } else {
+            CallButton("End", Color(0xFFFF3B30), icon = R.drawable.call, turn = 135f, onClick = onEnd)
         }
     }
 }
@@ -266,6 +307,9 @@ object CallController {
     val loudspeaker = mutableStateOf(false)       // always start false = earpiece
     val isVideo = mutableStateOf(false)
     val frontCamera = mutableStateOf(true)
+    val onHold = mutableStateOf(false)            // I put the call on hold
+    val remoteHold = mutableStateOf(false)        // the other person did
+    private var autoHold = false                  // hold caused by a phone call
     val localVideo = mutableStateOf<VideoTrack?>(null)
     val remoteVideo = mutableStateOf<VideoTrack?>(null)
 
@@ -309,7 +353,42 @@ object CallController {
     private val tick = object : Runnable {
         override fun run() {
             seconds.longValue++
+            checkPhoneCall()
             handler.postDelayed(this, 1000)
+        }
+    }
+
+    fun toggleHold() {
+        autoHold = false
+        setHold(!onHold.value)
+    }
+
+    // A normal phone call rings or is active: hold, then resume when it ends
+    private fun checkPhoneCall() {
+        val audio = app?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        val busy = audio.mode == AudioManager.MODE_RINGTONE || audio.mode == AudioManager.MODE_IN_CALL
+        if (busy && !onHold.value) {
+            autoHold = true
+            setHold(true)
+        } else if (!busy && onHold.value && autoHold) {
+            autoHold = false
+            setHold(false)
+        }
+    }
+
+    // Hold leaves the audio room, so neither side hears anything. Resume joins again.
+    private fun setHold(hold: Boolean) {
+        if (currentCallStateGlobal.value != CallState.ONGOING || onHold.value == hold) return
+        onHold.value = hold
+        val node = outgoingCallReceiverUid.value ?: myUid ?: return
+        calls().child(node).child("heldBy").setValue(if (hold) myUid else null)
+        if (hold) {
+            liveKit?.destroy()
+            liveKit = null
+            localVideo.value = null
+            remoteVideo.value = null
+        } else {
+            connectRoom()
         }
     }
 
@@ -346,6 +425,7 @@ object CallController {
         incoming = listen(calls().child(uid)) { data ->
             if (outgoingCallReceiverUid.value != null) return@listen // already calling someone
             val state = currentCallStateGlobal.value
+            remoteHold.value = data?.heldBy != null && data.heldBy != uid
             when {
                 data?.status == "ringing" && data.callerId.isNotEmpty() && data.callerId != uid -> {
                     if (state != CallState.IDLE) return@listen
@@ -385,6 +465,7 @@ object CallController {
         ref.setValue(data)
         CallerTune.start(context) // starts on ear speaker only
         outgoing = listen(ref) { current ->
+            remoteHold.value = current?.heldBy != null && current.heldBy != myUid
             when (current?.status) {
                 "ringing" -> Unit
                 "accepted" -> if (currentCallStateGlobal.value == CallState.OUTGOING) talk()
@@ -432,8 +513,7 @@ object CallController {
 
     private fun talk() {
         val context = app ?: return
-        val me = myUid ?: return
-        val partner = partnerUid ?: return
+        if (myUid == null || partnerUid == null) return
         handler.removeCallbacks(timeout)
         CallRinger.stop()
         CallerTune.stop()
@@ -442,6 +522,13 @@ object CallController {
         handler.postDelayed(tick, 1000)
         // proximity already started during ringing; keep it for whole call
         startProximity(context)
+        connectRoom()
+    }
+
+    private fun connectRoom() {
+        val context = app ?: return
+        val me = myUid ?: return
+        val partner = partnerUid ?: return
         liveKit = LiveKitManager(context, object : LiveKitManager.LiveKitCallListener {
             override fun onConnected() {
                 handler.post { liveKit?.setLoudspeaker(loudspeaker.value) }
@@ -466,6 +553,11 @@ object CallController {
     }
 
     private fun finish() {
+        val wasOnCall = currentCallStateGlobal.value == CallState.OUTGOING ||
+            currentCallStateGlobal.value == CallState.ONGOING
+        onHold.value = false
+        remoteHold.value = false
+        autoHold = false
         handler.removeCallbacks(timeout)
         handler.removeCallbacks(tick)
         CallRinger.stop()
@@ -487,6 +579,7 @@ object CallController {
         currentCallStateGlobal.value = CallState.IDLE
         isCallActiveGlobal.value = false
         app?.let { NotificationHelper.cancelCallNotification(it) }
+        if (wasOnCall) app?.let { CallerTune.playEnd(it) } // 2 second "call cut" beep
     }
 }
 

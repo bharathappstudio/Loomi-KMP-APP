@@ -7,6 +7,8 @@ import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import kotlin.math.PI
 import kotlin.math.sin
@@ -25,9 +27,11 @@ object CallerTune {
     private var audio: AudioManager? = null
     private var track: AudioTrack? = null
     private var isLoud = false
+    private val handler = Handler(Looper.getMainLooper())
+    private val stopLater = Runnable { stop() }
 
     fun start(context: Context) {
-        if (audio != null) return // already ringing
+        stop() // ends a "call cut" beep that is still playing
         audio = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         audio?.mode = AudioManager.MODE_IN_COMMUNICATION
         isLoud = false
@@ -42,7 +46,23 @@ object CallerTune {
         ring()
     }
 
+    /** "beep beep beep" for 2 seconds when a call is cut. */
+    fun playEnd(context: Context) {
+        stop()
+        val manager = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        if (manager.mode == AudioManager.MODE_IN_CALL || manager.mode == AudioManager.MODE_RINGTONE) {
+            return // do not disturb a normal phone call
+        }
+        audio = manager
+        manager.mode = AudioManager.MODE_IN_COMMUNICATION
+        isLoud = false
+        route()
+        play(beepSamples(), repeat = false)
+        handler.postDelayed(stopLater, 2100)
+    }
+
     fun stop() {
+        handler.removeCallbacks(stopLater)
         val manager = audio ?: return
         release()
         if (Build.VERSION.SDK_INT >= 31) {
@@ -70,10 +90,11 @@ object CallerTune {
         }
     }
 
-    private fun ring() {
+    private fun ring() = play(ringSamples(), repeat = true)
+
+    private fun play(samples: ShortArray, repeat: Boolean) {
         release()
         try {
-            val samples = ringSamples()
             val newTrack = AudioTrack.Builder()
                 .setAudioAttributes(
                     AudioAttributes.Builder()
@@ -93,7 +114,7 @@ object CallerTune {
                 .build()
             track = newTrack
             newTrack.write(samples, 0, samples.size)
-            newTrack.setLoopPoints(0, samples.size, -1) // repeat until stopped
+            if (repeat) newTrack.setLoopPoints(0, samples.size, -1) // until stopped
             audio?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
                 ?.firstOrNull { it.type == wantedType }
                 ?.let { newTrack.setPreferredDevice(it) }
@@ -109,6 +130,15 @@ object CallerTune {
         if (t < 0.4 || (t >= 0.6 && t < 1.0)) {
             val wave = sin(2 * PI * 400 * t) * (0.6 + 0.4 * sin(2 * PI * 25 * t))
             (wave * 12000).toInt().toShort()
+        } else {
+            0
+        }
+    }
+
+    // 2 seconds: 0.3s beep, 0.2s silence
+    private fun beepSamples() = ShortArray(RATE * 2) { i ->
+        if (i % (RATE / 2) < RATE * 3 / 10) {
+            (sin(2 * PI * 425 * i / RATE) * 12000).toInt().toShort()
         } else {
             0
         }
