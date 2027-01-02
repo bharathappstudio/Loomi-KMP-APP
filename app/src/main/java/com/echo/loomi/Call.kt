@@ -85,7 +85,7 @@ fun CallBottomSheet(
     onDecline: () -> Unit,
     onEnd: () -> Unit,
     onDismiss: () -> Unit = {},
-    solid: Boolean = false // lock screen: nothing behind to blur
+    solid: Boolean = false // not used now, kept so CallActivity still builds
 ) {
     val context = LocalContext.current
     val imageModel: Any = remember(receiverImage) {
@@ -117,14 +117,14 @@ fun CallBottomSheet(
     }
 
     val seconds = CallController.seconds.longValue
-    val glass = if (!solid && Build.VERSION.SDK_INT >= 31) backdropBlur() else Modifier.background(Color(0xFFF2F2F7))
     val clover = cloverShape()
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(24.dp))
-            .then(glass)
-            .background(tint.copy(alpha = if (solid) 0.96f else 0.3f))
+            // plain overlay card, no blur: light base + photo colour
+            .background(Color(0xFFF2F2F7))
+            .background(tint.copy(alpha = 0.96f))
             .padding(14.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
