@@ -8,7 +8,11 @@ import android.text.format.DateUtils
 import android.util.Base64
 import android.util.Log
 import android.util.LruCache
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.lerp
+import androidx.core.graphics.ColorUtils
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -199,7 +203,7 @@ object StorySongCache {
             out.add(
                 id to SongInfo(
                     preview = item.optString("previewUrl"),
-                    artwork = item.optString("artworkUrl100").replace("100x100bb", "300x300bb"),
+                    artwork = item.optString("artworkUrl100").replace("100x100bb", "600x600bb"),
                     artist = item.optString("artistName"),
                     track = item.optString("trackName")
                 )
@@ -611,7 +615,7 @@ fun StoryCrate(
     val topPlaying = topUrl != null && engine.playingUrl == topUrl
 
     // ---- layout ----------------------------------------------------------------------------
-    val cardH = sleeveSize + 50.dp
+    val cardH = sleeveSize + 60.dp
     val stageW = sleeveSize * 1.5f
     val stageH = cardH + sleeveSize * 0.42f      // extra room on top: the vinyl slides out upwards
 
@@ -757,9 +761,9 @@ private fun CrateSleeve(
         ).toString()
     }
     val songTitle = if (story.songName.isNotEmpty()) story.songName else (song?.track ?: "")
-    val meta = listOf(timeAgo, songTitle).filter { it.isNotEmpty() }.joinToString(" \u00B7 ")
     val labelColor = CrateLabelColors[colorIndex % CrateLabelColors.size]
     val cardShape = RoundedCornerShape(radius)
+    val sleeveColor = rememberCardColor(bitmap, cardColor)
 
     Box(
         modifier = modifier
@@ -843,7 +847,7 @@ private fun CrateSleeve(
                     spotColor = Color.Black.copy(alpha = 0.16f)
                 )
                 .clip(cardShape)
-                .background(cardColor)
+                .background(sleeveColor)
                 .padding(12.dp),
             horizontalAlignment = Alignment.Start
         ) {
@@ -864,32 +868,96 @@ private fun CrateSleeve(
                     )
                 }
             }
-            Spacer(modifier = Modifier.height(10.dp))
-            Text(
-                text = story.userName.ifEmpty { "User" },
-                color = titleColor,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = (-0.2f).sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Start,
-                modifier = Modifier.fillMaxWidth()
-            )
-            Text(
-                text = meta,
-                color = metaColor,
-                fontSize = 12.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Start,
-                modifier = Modifier.fillMaxWidth()
-            )
+            // name and details: centred in the space under the photo
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                // line 1: name + upload time
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = story.userName.ifEmpty { "User" },
+                        color = titleColor,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false).alignByBaseline()
+                    )
+                    if (timeAgo.isNotEmpty()) {
+                        Text(
+                            text = timeAgo,
+                            color = metaColor,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            modifier = Modifier.alignByBaseline()
+                        )
+                    }
+                }
+                // line 2: song name
+                if (songTitle.isNotEmpty()) {
+                    Text(
+                        text = songTitle,
+                        color = metaColor,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
         }
     }
 }
 
-/** The record: black grooves, a label with the song artwork, a light sheen that stays still while it turns. */
+private const val CARD_COLOUR = 0.30f // 0f = white, 1f = full image colour
+
+/** Light card colour taken from the story image. Every card gets its own. */
+@Composable
+private fun rememberCardColor(bitmap: ImageBitmap?, base: Color): Color {
+    val photo by produceState<Color?>(initialValue = null, bitmap) {
+        if (bitmap != null) value = withContext(Dispatchers.Default) { mainColor(bitmap) }
+    }
+    val target = photo?.let { lerp(base, it, CARD_COLOUR) } ?: base
+    val color by animateColorAsState(target, tween(400), label = "card_color")
+    return color
+}
+
+/** Main colour of a photo. Colourful pixels count more than grey ones. */
+private fun mainColor(image: ImageBitmap): Color {
+    val small = Bitmap.createScaledBitmap(image.asAndroidBitmap(), 24, 24, true)
+    val hsl = FloatArray(3)
+    var red = 0f
+    var green = 0f
+    var blue = 0f
+    var total = 0f
+    for (x in 0 until small.width) {
+        for (y in 0 until small.height) {
+            val pixel = small.getPixel(x, y)
+            ColorUtils.colorToHSL(pixel, hsl)
+            val weight = 0.05f + hsl[1] * (1f - abs(hsl[2] - 0.5f) * 2f)
+            red += android.graphics.Color.red(pixel) * weight
+            green += android.graphics.Color.green(pixel) * weight
+            blue += android.graphics.Color.blue(pixel) * weight
+            total += weight
+        }
+    }
+    ColorUtils.RGBToHSL((red / total).toInt(), (green / total).toInt(), (blue / total).toInt(), hsl)
+    // material style: clear colour, medium light; grey photos stay grey
+    hsl[1] = (hsl[1] * 1.4f).coerceAtMost(0.85f)
+    hsl[2] = 0.58f
+    return Color(ColorUtils.HSLToColor(hsl))
+}
+
+/** The record: the song image as a full circle that spins. */
 @Composable
 private fun CrateVinyl(
     diameter: Dp,
@@ -900,98 +968,29 @@ private fun CrateVinyl(
     modifier: Modifier = Modifier
 ) {
     Box(
-        modifier = modifier.size(diameter),
-        contentAlignment = Alignment.Center
+        modifier = modifier
+            .size(diameter)
+            .graphicsLayer { rotationZ = spinDeg.value }
+            .clip(CircleShape)
+            .background(labelColor)
     ) {
-        // turning part
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer { rotationZ = spinDeg.value }
-                .clip(CircleShape)
-                .background(Color(0xFF121212))
-                .border(2.dp, Color(0xFF0A0A0A), CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
-            // grooves
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val step = 3.dp.toPx()
-                val maxRadius = size.minDimension / 2f
-                var r = 2.dp.toPx()
-                while (r < maxRadius) {
-                    drawCircle(
-                        color = Color(0xFF1E1E1E),
-                        radius = r,
-                        style = Stroke(width = 1.4f.dp.toPx())
-                    )
-                    r += step
-                }
-            }
-
-            // label
-            Box(
-                modifier = Modifier
-                    .fillMaxSize(0.36f)
-                    .clip(CircleShape)
-                    .background(labelColor)
-                    .border(2.dp, Color.Black.copy(alpha = 0.35f), CircleShape)
-            ) {
-                if (artworkUrl != null) {
-                    AsyncImage(
-                        model = artworkUrl,
-                        contentDescription = null,
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Crop
-                    )
-                } else if (coverBitmap != null) {
-                    Image(
-                        bitmap = coverBitmap,
-                        contentDescription = null,
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Crop,
-                        filterQuality = FilterQuality.Medium
-                    )
-                } else {
-                    // a mark on the label so the spin reads
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .padding(top = 6.dp)
-                            .size(width = 4.dp, height = 12.dp)
-                            .clip(RoundedCornerShape(2.dp))
-                            .background(Color.White.copy(alpha = 0.55f))
-                    )
-                }
-            }
-
-            // spindle
-            Box(
-                modifier = Modifier
-                    .size(diameter * 0.03f)
-                    .clip(CircleShape)
-                    .background(Color(0xFFE8E4DA))
+        // story photo first, the song image covers it when loaded
+        if (coverBitmap != null) {
+            Image(
+                bitmap = coverBitmap,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+                filterQuality = FilterQuality.High
             )
         }
-
-        // sheen (does not turn: the light stays put while the grooves move)
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val radiusOuter = size.minDimension / 2f
-            rotate(-70f) {
-                drawCircle(
-                    brush = Brush.sweepGradient(
-                        0.00f to Color.White.copy(alpha = 0f),
-                        0.08f to Color.White.copy(alpha = 0f),
-                        0.12f to Color.White.copy(alpha = 0.16f),
-                        0.18f to Color.White.copy(alpha = 0f),
-                        0.50f to Color.White.copy(alpha = 0f),
-                        0.58f to Color.White.copy(alpha = 0.10f),
-                        0.64f to Color.White.copy(alpha = 0f),
-                        1.00f to Color.White.copy(alpha = 0f)
-                    ),
-                    radius = radiusOuter * 0.66f,
-                    style = Stroke(width = radiusOuter * 0.68f)
-                )
-            }
+        if (artworkUrl != null) {
+            AsyncImage(
+                model = artworkUrl,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop
+            )
         }
     }
 }
@@ -1038,7 +1037,7 @@ private fun CrateThumb(
 ) {
     val bitmap = rememberStoryBitmap(story)
     val scale by animateFloatAsState(if (active) 1.12f else 1f, label = "thumb_scale")
-    val shape = RoundedCornerShape(11.dp)
+    val shape = CircleShape
 
     Box(
         modifier = Modifier
